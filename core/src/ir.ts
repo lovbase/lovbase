@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 // ── The IR is the product's real data model. Everything else derives from it. ──
 // Stable ids (`id`) never change once assigned; names are just labels.
-// `dbName` is the physical Postgres identifier (snake_case ascii).
+// `dbName` is the physical SQL identifier (snake_case ascii).
 
 export const DB_NAME_RE = /^[a-z][a-z0-9_]{0,58}$/
 

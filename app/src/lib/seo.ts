@@ -15,35 +15,35 @@ type SeoCopy = { title: string; description: string }
 const COPY: Record<SeoPage, Record<Locale, SeoCopy>> = {
   home: {
     en: {
-      title: 'Lovbase · Build real apps on Postgres',
+      title: 'Lovbase · Build real apps on a real database',
       description:
-        'Describe an app in plain language. Lovbase designs a real Postgres database and Boris writes the interface.',
+        'Describe an app in plain language. Lovbase designs a real database and Boris writes the interface.',
     },
     zh: {
       title: 'Lovbase · 用 AI 构建真实应用',
-      description: '用自然语言描述应用，Lovbase 设计真实的 Postgres 数据库，Boris 编写可运行的界面。',
+      description: '用自然语言描述应用，Lovbase 设计真实的数据库，Boris 编写可运行的界面。',
     },
   },
   pricing: {
     en: {
       title: 'Pricing · Lovbase',
       description:
-        'Priced per usage, not per seat. The free plan already builds a real Postgres database; self-hosting is always free.',
+        'Priced per usage, not per seat. The free plan already builds a real database; self-hosting is always free.',
     },
     zh: {
       title: '价格 · Lovbase',
-      description: '按实际用量计费，不按座位收费。免费版即可构建真实的 Postgres 数据库，自托管始终免费。',
+      description: '按实际用量计费，不按座位收费。免费版即可构建真实的数据库，自托管始终免费。',
     },
   },
   templates: {
     en: {
       title: 'Templates · Lovbase',
       description:
-        'Start with a ready-made Lovbase app template, then make it your own with a real Postgres database.',
+        'Start with a ready-made Lovbase app template, then make it your own with a real database.',
     },
     zh: {
       title: '应用模板 · Lovbase',
-      description: '从 Lovbase 应用模板开始，连接真实的 Postgres 数据库，再按你的需求继续修改。',
+      description: '从 Lovbase 应用模板开始，连接真实的数据库，再按你的需求继续修改。',
     },
   },
 }
@@ -66,11 +66,11 @@ export function templateCopy(template: Template, locale: Locale): SeoCopy {
   return locale === 'zh'
     ? {
         title: `${template.name.zh} · Lovbase 应用模板`,
-        description: `${template.description.zh} 免费的 Lovbase 应用模板，自带真实的 Postgres 数据库与示例数据。`,
+        description: `${template.description.zh} 免费的 Lovbase 应用模板，自带真实的数据库与示例数据。`,
       }
     : {
         title: `${template.name.en} · Lovbase templates`,
-        description: `${template.description.en} A free Lovbase template with its own Postgres database and sample data.`,
+        description: `${template.description.en} A free Lovbase template with its own database and sample data.`,
       }
 }
 

@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common'
-import type pg from 'pg'
-import { InjectPool } from '../../database/pool.provider'
+import { Injectable } from '../../di'
+import { Logger } from '../../common/logger'
+import { InjectPool, type Pool } from '../../database/pool.provider'
+import { NOW } from '../../database/sql'
 import { StorageService } from './storage.service'
 import { FILES_PREFIX } from './attachments.service'
 import { avatarKey, avatarPrefix } from './keys'
@@ -26,7 +27,7 @@ const EXT: Record<string, string> = {
 export class AvatarsService {
   private readonly log = new Logger('avatars')
 
-  constructor(@InjectPool() private readonly pool: pg.Pool, private readonly storage: StorageService) {}
+  constructor(@InjectPool() private readonly pool: Pool, private readonly storage: StorageService) {}
 
   get enabled() { return this.storage.enabled }
 
@@ -44,13 +45,13 @@ export class AvatarsService {
     // Sweep first, then point at the new one: the reverse order would leave the row naming an
     // object that is already gone if the delete succeeded and the update did not.
     await this.sweepExcept(userId, key)
-    await this.pool.query(`UPDATE public."user" SET image = $2, "updatedAt" = now() WHERE id = $1`, [userId, url])
+    await this.pool.query(`UPDATE "user" SET image = $2, "updatedAt" = ${NOW} WHERE id = $1`, [userId, url])
     return url
   }
 
   /** Back to the drawn identicon. */
   async clear(userId: string) {
-    await this.pool.query(`UPDATE public."user" SET image = NULL, "updatedAt" = now() WHERE id = $1`, [userId])
+    await this.pool.query(`UPDATE "user" SET image = NULL, "updatedAt" = ${NOW} WHERE id = $1`, [userId])
     if (this.storage.enabled) await this.storage.deletePrefix(avatarPrefix(userId)).catch(() => 0)
   }
 

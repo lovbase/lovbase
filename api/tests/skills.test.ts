@@ -1,50 +1,33 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { plugin } from 'bun'
-import { readFileSync } from 'node:fs'
-import { PGlite } from '@electric-sql/pglite'
-import type pg from 'pg'
+import { localPool } from '@lovbase/core/platformdb/local'
 import type { UIMessage } from 'ai'
 import type { ProjectCtx } from '../src/modules/auth/access.service'
 import { AccessService } from '../src/modules/auth/access.service'
 import { SchemaService } from '../src/database/schema.service'
+import { ProjectsService } from '../src/modules/projects/projects.service'
 import { parseSkill } from '../src/modules/agent/skill-format'
 import { refreshSkillContext, skillOutput } from '../src/modules/agent/skill-context'
 
-// Production's Rspack rule imports Markdown as source, rather than Bun's rendered HTML.
-plugin({ name: 'skill-markdown-source', setup(build) {
-  build.onLoad({ filter: /\/agent\/skills\/.*\.md$/ }, args => ({ exports: { default: readFileSync(args.path, 'utf8') }, loader: 'object' }))
-} })
+// Skill Markdown loads as source text through tests/preload.ts.
 const { SkillsService } = await import('../src/modules/agent/skills.service')
 const { AgentService } = await import('../src/modules/agent/agent.service')
 
-const db = new PGlite()
-let tail = Promise.resolve()
-async function query(sql: string, params?: unknown[]) {
-  const result = await db.query(sql, params)
-  return { rows: result.rows, rowCount: result.affectedRows || result.rows.length }
-}
-const pool = { query, connect: async () => {
-  const previous = tail
-  let release!: () => void
-  tail = new Promise(resolve => { release = resolve })
-  await previous
-  return { query, release }
-} } as unknown as pg.Pool
+const pool = localPool(':memory:')
 const schema = new SchemaService(pool)
 const service = new SkillsService(pool, schema)
 let count = 0
 async function fixture() {
   const id = `skilltest${++count}`, userId = `${id}user`
-  await pool.query('INSERT INTO public."user"(id,name,email,"createdAt","updatedAt") VALUES($1,$1,$2,now(),now())', [userId, `${id}@test.invalid`])
-  await pool.query('INSERT INTO public.lb_projects(id,owner_id,ir) VALUES($1,$2,$3)', [id, userId, '{"entities":[]}'])
-  const project = (await pool.query('SELECT * FROM public.lb_projects WHERE id=$1', [id])).rows[0]
+  await pool.query('INSERT INTO "user"(id,name,email,"createdAt","updatedAt") VALUES($1,$1,$2,$3,$3)', [userId, `${id}@test.invalid`, new Date().toISOString()])
+  await pool.query('INSERT INTO lb_projects(id,owner_id,ir) VALUES($1,$2,$3)', [id, userId, '{"entities":[]}'])
+  const project = (await new ProjectsService(pool, schema, {} as any, {} as any).get(id))
   return { project, user: { id: userId } } as ProjectCtx
 }
 const markdown = (name = 'project-guide') => `---\nname: ${name}\ndescription: A project-specific guide\n---\nFollow these project conventions.`
 const item = (items: Awaited<ReturnType<typeof service.catalogue>>, name: string) => items.find(s => s.name === name)!
 beforeAll(async () => { await schema.ready() }, 30_000)
-afterAll(async () => { await db.close() })
+afterAll(async () => { await pool.end() })
 
 describe('skill import format', () => {
   test('parses standard YAML scalars, BOM and Windows line endings', () => {
@@ -79,7 +62,7 @@ describe('project skills and personal preferences', () => {
     expect((await fresh.enabledFor(ctx.project.id, ctx.user.id)).some(s => s.name === 'project-guide')).toBe(true)
     expect((await fresh.enabledFor(ctx.project.id, other.user.id)).some(s => s.name === 'project-guide')).toBe(false)
     expect((await fresh.catalogue(other)).some(s => s.name === 'project-guide')).toBe(false)
-    await pool.query('INSERT INTO public.lb_project_skill_preferences(user_id,project_id,enabled_ids) VALUES($1,$2,$3::text[])', [other.user.id, ctx.project.id, [imported.id]])
+    await pool.query('INSERT INTO lb_project_skill_preferences(user_id,project_id,enabled_ids) VALUES($1,$2,$3)', [other.user.id, ctx.project.id, [imported.id]])
     await fresh.setEnabled(ctx, imported.id, false)
     expect((await fresh.enabledFor(ctx.project.id, ctx.user.id)).some(s => s.name === 'project-guide')).toBe(false)
     expect((await fresh.enabledFor(ctx.project.id, other.user.id)).some(s => s.name === 'project-guide')).toBe(true)
@@ -114,15 +97,15 @@ describe('project skills and personal preferences', () => {
   test('deletion clears preferences and reimport does not resurrect another user’s selection; project deletion cascades', async () => {
     const ctx = await fixture(), other = await fixture()
     const custom = item(await service.import(ctx, 'SKILL.md', markdown()), 'project-guide')
-    await pool.query('INSERT INTO public.lb_project_skill_preferences(user_id,project_id,enabled_ids) VALUES($1,$2,$3::text[])', [other.user.id, ctx.project.id, [custom.id]])
+    await pool.query('INSERT INTO lb_project_skill_preferences(user_id,project_id,enabled_ids) VALUES($1,$2,$3)', [other.user.id, ctx.project.id, [custom.id]])
     await service.remove(ctx, custom.id)
     expect((await service.enabledFor(ctx.project.id, other.user.id)).some(s => s.name === 'project-guide')).toBe(false)
     const replaced = item(await service.import(ctx, 'SKILL.md', markdown()), 'project-guide')
     expect(replaced.id).not.toBe(custom.id)
     expect((await service.enabledFor(ctx.project.id, other.user.id)).some(s => s.name === 'project-guide')).toBe(false)
-    await pool.query('DELETE FROM public.lb_projects WHERE id=$1', [ctx.project.id])
-    expect((await pool.query('SELECT * FROM public.lb_project_skills WHERE project_id=$1', [ctx.project.id])).rows).toHaveLength(0)
-    expect((await pool.query('SELECT * FROM public.lb_project_skill_preferences WHERE project_id=$1', [ctx.project.id])).rows).toHaveLength(0)
+    await pool.query('DELETE FROM lb_projects WHERE id=$1', [ctx.project.id])
+    expect((await pool.query('SELECT * FROM lb_project_skills WHERE project_id=$1', [ctx.project.id])).rows).toHaveLength(0)
+    expect((await pool.query('SELECT * FROM lb_project_skill_preferences WHERE project_id=$1', [ctx.project.id])).rows).toHaveLength(0)
   })
   test('agent load_skill uses only the current enabled snapshot, and old tool messages lose disabled instructions', async () => {
     const ctx = await fixture()

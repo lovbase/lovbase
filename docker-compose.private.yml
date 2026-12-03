@@ -1,20 +1,9 @@
-# ── Lovbase, fully self-hosted: app + Postgres + Docker-backed sandbox runner. No Cloudflare. ──
+# ── Lovbase, fully self-hosted: one app process + Docker-backed sandbox runner. No Cloudflare. ──
 #   docker compose -f docker-compose.private.yml up -d
-# The app image is the root Dockerfile (Node); the runner talks to the host's Docker socket to start one
-# container per generated app. Put gVisor under Docker for multi-tenant use.
+# The app image is the root Dockerfile (Node). Its data is SQLite files on one volume: Lovbase's own
+# database and one per project. Jobs run inside the app process. The runner talks to the host's
+# Docker socket to start one container per generated app. Put gVisor under Docker for multi-tenant use.
 services:
-  redis:
-    image: redis:7-alpine
-    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
-    volumes: ["lovbase_redis:/data"]
-    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 20 }
-
-  db:
-    image: postgres:17
-    environment: { POSTGRES_USER: lovbase, POSTGRES_PASSWORD: lovbase, POSTGRES_DB: lovbase }
-    volumes: ["lovbase_pgdata:/var/lib/postgresql/data"]
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U lovbase"], interval: 5s, retries: 20 }
-
   sandbox-runner:
     build: { context: ./sandbox, dockerfile: runner/Dockerfile.runner }
     environment:
@@ -52,20 +41,19 @@ services:
   app:
     build: .
     depends_on:
-      db: { condition: service_healthy }
-      redis: { condition: service_healthy }
       minio: { condition: service_healthy }
     environment:
-      DATABASE_URL: postgres://lovbase:lovbase@db:5432/lovbase
-      DATABASE_PUBLIC_URL: ${DATABASE_PUBLIC_URL:-}
-      REDIS_URL: redis://redis:6379
+      # Lovbase's database and every project's, as SQLite files on the volume below.
+      DATA: local
+      DATA_DIR: /data
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-change-me}
       BETTER_AUTH_URL: ${PUBLIC_URL:-http://localhost:3008}
-      SQL_ROLE_PASSWORD: ${SQL_ROLE_PASSWORD:-change-me}
       SANDBOX_URL: http://sandbox-runner:8788
       SANDBOX_INTERNAL_TOKEN: ${SANDBOX_INTERNAL_TOKEN:-change-me}
+      # The image runs in production mode, which requires an explicit choice here.
+      STRIPE_MODE: ${STRIPE_MODE:-disabled}
       # Without these, attachments fall back to base64 inside the transcript — it works, but every
-      # screenshot then lives in Postgres and is re-sent to the model on every later turn.
+      # screenshot then lives in the database and is re-sent to the model on every later turn.
       S3_ENDPOINT: http://minio:9000
       S3_BUCKET: lovbase-uploads
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-lovbase}
@@ -75,38 +63,9 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
+    volumes: ["lovbase_data:/data"]
     ports: ["3008:3008"]
 
-  worker:
-    build: .
-    command: ["node", "../api/dist/worker.js"]
-    depends_on:
-      db: { condition: service_healthy }
-      redis: { condition: service_healthy }
-      minio: { condition: service_healthy }
-    environment:
-      DATABASE_URL: postgres://lovbase:lovbase@db:5432/lovbase
-      DATABASE_PUBLIC_URL: ${DATABASE_PUBLIC_URL:-}
-      REDIS_URL: redis://redis:6379
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-change-me}
-      BETTER_AUTH_URL: ${PUBLIC_URL:-http://localhost:3008}
-      SQL_ROLE_PASSWORD: ${SQL_ROLE_PASSWORD:-change-me}
-      SANDBOX_URL: http://sandbox-runner:8788
-      SANDBOX_INTERNAL_TOKEN: ${SANDBOX_INTERNAL_TOKEN:-change-me}
-      S3_ENDPOINT: http://minio:9000
-      S3_BUCKET: lovbase-uploads
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-lovbase}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
-      S3_REGION: auto
-      LLM_BASE_URL: ${LLM_BASE_URL:-}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-}
-      SANDBOX_SLOT_COUNT: ${SANDBOX_SLOT_COUNT:-5}
-      CONTAINER_WARM_GRACE_SECONDS: ${CONTAINER_WARM_GRACE_SECONDS:-120}
-      SANDBOX_LEASE_TTL_SECONDS: ${SANDBOX_LEASE_TTL_SECONDS:-45}
-      SANDBOX_LEASE_RENEW_SECONDS: ${SANDBOX_LEASE_RENEW_SECONDS:-10}
-
 volumes:
-  lovbase_redis:
-  lovbase_pgdata:
   lovbase_minio:
+  lovbase_data:

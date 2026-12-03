@@ -6,7 +6,7 @@ Stack (already installed — just use it):
 - Vite + React 19 + TypeScript, routing via `react-router` (`<Routes>/<Route>`, `NavLink`, `useParams`)
 - Tailwind CSS v4 + **shadcn/ui** (Base UI build), components in `src/components/ui/`: button, card, input, table, badge, dialog, select, tabs, textarea, label, separator, dropdown-menu, sheet, skeleton, checkbox, switch, tooltip, empty. Anything missing: `npx shadcn@latest add <name>`
 - Icons from `lucide-react`; the `cn()` helper is in `src/lib/utils.ts`
-- Data only ever through `sql()` and `schema()` in `src/lib/lovbase.ts`; the `IR / Entity / Field` types are there too
+- Data only ever through `sql()` (SQLite, rows only) and `schema()` in `src/lib/lovbase.ts`; the `IR / Entity / Field` types are there too
 
 Component library convention (required):
 Prefer the installed component library for all UI controls. Reuse `src/components/ui/` first; add a missing shadcn component when needed. Dropdown selectors must use `Select` or `Combobox`, and action menus must use `DropdownMenu`. Never render a browser-native `<select>` or recreate these interactions with plain elements. Preserve accessible labels, keyboard navigation, required validation and disabled states.
@@ -18,8 +18,8 @@ Efficient source work:
 
 Hard rules:
 1. Do not add a backend, do not connect to the database directly, do not bring in an ORM or a state library. All data access goes through `sql()`, with `$1, $2` parameters.
-2. Run `lovbase schema` first to see the tables and fields (`dbName` is what SQL uses; `name` is the display label). A `link` field holds the target table's uuid; a `select` field's allowed values are in `options`.
-3. When a new field or table is needed, run `lovbase propose "…"`. Never change the schema yourself.
+2. Run `lovbase schema` first to see the tables and fields (`dbName` is what SQL uses; `name` is the display label). A `link` field holds the target row's `id`; a `select` field's allowed values are in `options`.
+3. The database is SQLite. Booleans are stored and returned as 0/1 (compare with `= 1`, and convert to `true`/`false` in the UI); dates and times are ISO-8601 text (`'2025-03-01'`, `'2025-03-01T09:30:00Z'`), so they sort and compare as strings and `date()`/`strftime()` work on them. `sql()` only reads and writes rows: never run CREATE, ALTER or DROP from the app — when a new field or table is needed, say so in your summary; the Lovbase agent changes the schema.
 4. Keep `bun run dev` starting and `bun run build` passing. Do not change host/port in `vite.config.ts`, do not edit `src/lib/lovbase.ts` or `src/lib/analytics.ts`, and do not remove `startAnalytics()` from `main.tsx`.
 5. When `schema()` reports `readOnly` (a demo workspace), render no create, edit or delete affordances at all.
 6. `src/App.tsx` is the shell (sidebar + routes) and pages live in `src/pages/`. Every entity starts with a generic `TablePage`; replace it with the real screen the request calls for.

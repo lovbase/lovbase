@@ -1,5 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
-import { AppsService, ApplyService, ConversationService, CreditsService, JobQueueService, JobRepository, SandboxLeaseService, SandboxService, parseActivity, svc } from '@lovbase/api'
+import { AppsService, ConversationService, CreditsService, JobQueueService, JobRepository, SandboxLeaseService, SandboxService, parseActivity, svc } from '@lovbase/api'
 import { requireApp, requireProject } from './_ctx'
 
 export const chatCreditBalance = createServerFn({ method: 'POST' })
@@ -20,7 +20,6 @@ export const chatState = createServerFn({ method: 'POST' })
     const live = jobRunning ? null : await conversation.liveRun(project.id)
     return {
       chat: (await conversation.getChat(project.id)) as any,
-      pendingIds: await (await svc(ApplyService)).listPendingIds(project.id),
       running: jobRunning || !!live,
       job,
       progress: live?.progress ?? null,

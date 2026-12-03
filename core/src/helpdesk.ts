@@ -84,23 +84,26 @@ export type HelpdeskClient = {
 }
 
 // ── Statements ──
-// Both the copied app's client and the integration tests build their SQL here. Unqualified table
-// names: the SQL API runs with search_path set to the project's schema. Each statement is one
-// INSERT, UPDATE or SELECT on one table; the triggers installed with the template do the rest.
+// Both the copied app's client and the integration tests build their SQL here. Every statement is
+// SQLite, one INSERT, UPDATE or SELECT on one table, as the workspace SQL API takes them (`$n`
+// placeholders are rewritten to `?` there); the triggers installed with the template do the rest.
 
 export type Statement = { sql: string; params: unknown[]; /** UPDATE … RETURNING: no row means it is gone. */ expectRow?: boolean }
 
 export const readStatements: Record<(typeof helpdeskTables)[number], Statement> = {
   customers: { sql: `SELECT * FROM customers ORDER BY created_at, id LIMIT ${READ_WINDOW}`, params: [] },
   agents: { sql: `SELECT * FROM agents ORDER BY created_at, id LIMIT ${READ_WINDOW}`, params: [] },
-  // numeric arrives as a string over the SQL API; float8 arrives as a number.
-  sla_policies: {
-    sql: `SELECT id, created_at, priority, first_response_minutes::float8 AS first_response_minutes,
-      resolution_minutes::float8 AS resolution_minutes FROM sla_policies ORDER BY created_at, id`,
-    params: [],
-  },
+  sla_policies: { sql: `SELECT * FROM sla_policies ORDER BY created_at, id`, params: [] },
   tickets: { sql: `SELECT * FROM tickets ORDER BY last_activity_at DESC, id LIMIT ${READ_WINDOW}`, params: [] },
   messages: { sql: `SELECT * FROM messages ORDER BY created_at DESC, id DESC LIMIT ${READ_WINDOW}`, params: [] },
+}
+
+/**
+ * Rows as the screens use them. SQLite has no boolean type: `agents.active` arrives as 1 or 0,
+ * from the SQL API and from the gallery preview alike.
+ */
+export function decodeData<T extends Pick<HelpdeskData, 'agents'>>(data: T): T {
+  return { ...data, agents: data.agents.map((a) => ({ ...a, active: !!Number(a.active) })) }
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -190,8 +193,8 @@ export function actionStatements(action: HelpdeskAction): Statement[] {
       return [
         {
           sql: `INSERT INTO sla_policies (priority, first_response_minutes, resolution_minutes) VALUES ($1, $2, $3)
-            ON CONFLICT (priority) DO UPDATE SET first_response_minutes = EXCLUDED.first_response_minutes,
-            resolution_minutes = EXCLUDED.resolution_minutes RETURNING id`,
+            ON CONFLICT (priority) DO UPDATE SET first_response_minutes = excluded.first_response_minutes,
+            resolution_minutes = excluded.resolution_minutes RETURNING id`,
           params: [action.priority, action.firstResponseMinutes, action.resolutionMinutes],
         },
       ]
@@ -210,8 +213,10 @@ export const databaseErrors = [
 export function errorCode(message: string) {
   const known = databaseErrors.find((code) => message.includes(code))
   if (known) return known
-  if (/customers_email/.test(message)) return 'email_taken'
-  if (/violates check constraint/.test(message)) return 'invalid_input'
+  // SQLite names the column of a UNIQUE failure and the constraint (or expression) of a CHECK.
+  if (/UNIQUE constraint failed: customers\.email/.test(message)) return 'email_taken'
+  if (/FOREIGN KEY constraint failed/.test(message)) return 'record_unavailable'
+  if (/(CHECK|NOT NULL) constraint failed/.test(message)) return 'invalid_input'
   return message
 }
 

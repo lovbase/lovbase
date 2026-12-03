@@ -117,10 +117,11 @@ async function packageTemplates() {
       'AGENTS.md',
       `${files.get('AGENTS.md').content}\n\n## ${template.title} template\nThis bilingual template uses the platform ${template.endpoint} API through src/client.ts for transactional business operations. Use that client for business changes; do not split an operation into separate SQL requests. Reads and other general-purpose data access may use src/lib/lovbase.ts. Keep English and Chinese UI translations together. The product studio's procedural model and material colors are intentional; preserve its editorial layout. Read-only previews may change local configuration choices but must never expose persistence commands.${template.note ? ' ' + template.note : ''}\n`,
     )
-    await writeFile(
-      path.join(root, `api/src/modules/templates/${template.id}-files.json`),
-      JSON.stringify([...files.values()]),
-    )
+    // Served as a static asset, not bundled: the files run to megabytes (INKWAVE's art), and code
+    // bundles have a size limit on Cloudflare. The API reads them on use (templates/registry.ts).
+    const packaged = path.join(root, 'app/public/_templates')
+    await mkdir(packaged, { recursive: true })
+    await writeFile(path.join(packaged, `${template.id}.json`), JSON.stringify([...files.values()]))
     if (template.static) {
       const preview = path.join(root, 'app/public/templates', template.id)
       await mkdir(preview, { recursive: true })

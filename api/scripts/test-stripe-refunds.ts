@@ -1,6 +1,6 @@
 import 'reflect-metadata'
 import { config } from 'dotenv'
-import { Pool } from 'pg'
+import { localPool } from '@lovbase/core/platformdb/local'
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { Stripe } from 'stripe'
@@ -15,36 +15,30 @@ import { STRIPE_API_VERSION } from '../src/modules/billing/stripe-contract'
 // Explicit opt-in remote regression. No production database or Live key is accepted.
 config({ path: new URL('../../app/.env', import.meta.url).pathname, quiet: true })
 if (process.env.STRIPE_MODE !== 'test' || !/^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? '')) throw new Error('Stripe Test mode/key required')
-if (!process.env.REFUND_TEST_DATABASE_URL) throw new Error('REFUND_TEST_DATABASE_URL must point to a disposable local PostgreSQL')
-const base = new URL(process.env.REFUND_TEST_DATABASE_URL)
-if (!['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) throw new Error('Only local regression databases are allowed')
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: STRIPE_API_VERSION, maxNetworkRetries: 2 })
-const admin = new Pool({ connectionString: base.href })
-const name = 'refund_e2e_' + randomUUID().replaceAll('-', '')
-let pool: Pool | undefined, customerId: string | undefined
+// A throwaway in-memory platform database: nothing outside this process is touched.
+const pool = localPool(':memory:')
+let customerId: string | undefined
 const subscriptionIds: string[] = []
 const oid = (v: string | { id: string } | null | undefined) => typeof v === 'string' ? v : v?.id
 try {
   const account = await stripe.accounts.retrieve(null)
   assert.equal(account.id, process.env.STRIPE_ACCOUNT_ID, 'Test account mismatch')
-  await admin.query(`CREATE DATABASE "${name}"`)
-  base.pathname = '/' + name
-  pool = new Pool({ connectionString: base.href })
   const cfg = ConfigService.of(process.env), schema = new SchemaService(pool)
   await schema.ready()
-  const direct = { reconcile: async () => {} }, queues = { refreshPriorities: async () => {} }
-  const refunds = new RefundsService(pool, cfg, schema, direct as any, queues as any)
-  const billing = new BillingService(pool, cfg, schema, direct as any, queues as any, refunds)
+  const queues = { refreshPriorities: async () => {} }
+  const refunds = new RefundsService(pool, cfg, schema, queues as any)
+  const billing = new BillingService(pool, cfg, schema, queues as any, refunds)
   const credits = new CreditsService(pool, schema), userId = randomUUID()
   const pm = await stripe.paymentMethods.create({ type: 'card', card: { token: 'tok_visa' } })
   const customer = await stripe.customers.create({ payment_method: pm.id, invoice_settings: { default_payment_method: pm.id }, metadata: { lovbase_refund_regression: userId } })
   customerId = customer.id
-  await pool.query(`INSERT INTO public."user"(id,name,email,"createdAt","updatedAt",stripe_customer_id,stripe_account_id,stripe_mode)
-    VALUES($1,'Refund regression',$2,now(),now(),$3,$4,'test')`, [userId, `${userId}@test.invalid`, customer.id, account.id])
+  await pool.query(`INSERT INTO "user"(id,name,email,stripe_customer_id,stripe_account_id,stripe_mode)
+    VALUES($1,'Refund regression',$2,$3,$4,'test')`, [userId, `${userId}@test.invalid`, customer.id, account.id])
   async function deliver(type: string, id: string) {
     const evt = { id: `evt_local_${randomUUID()}`, livemode: false, type, data: { object: { id, customer: customer.id } } } as Stripe.Event
     await billing.apply(evt); await refunds.retry()
-    const pending = await pool!.query("SELECT action_key,status,review_reason FROM public.lb_billing_actions WHERE status<>'complete'")
+    const pending = await pool.query("SELECT action_key,status,review_reason FROM lb_billing_actions WHERE status<>'complete'")
     assert.equal(pending.rowCount, 0, `Actions incomplete: ${JSON.stringify(pending.rows)}`)
   }
   const purchase = async () => {
@@ -52,15 +46,15 @@ try {
       confirm: true, off_session: true, automatic_payment_methods: { enabled: true, allow_redirects: 'never' }, metadata: { lovbase_refund_regression: userId } })
     assert.equal(pi.status, 'succeeded')
     const chargeId = oid(pi.latest_charge)!
-    const db = await pool!.connect()
+    const db = await pool.connect()
     try {
-      await db.query('BEGIN'); await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`credits:${userId}`])
+      await db.query('BEGIN')
       await walletReady(db, userId)
-      const grant = await db.query(`INSERT INTO public.lb_credit_grants(user_id,credits,source,amount_usd,ref,stripe_payment_intent_id,stripe_charge_id,stripe_account_id,stripe_mode)
+      const grant = await db.query(`INSERT INTO lb_credit_grants(user_id,credits,source,amount_usd,ref,stripe_payment_intent_id,stripe_charge_id,stripe_account_id,stripe_mode)
         VALUES($1,200,'purchase',10,$2,$2,$3,$4,'test') RETURNING id`, [userId, pi.id, chargeId, account.id])
       await addWalletGrant(db, userId, grant.rows[0].id, 200, 'purchase')
       await db.query('COMMIT')
-    } catch (error) { await db.query('ROLLBACK'); throw error }
+    } catch (error) { await db.query('ROLLBACK').catch(() => {}); throw error }
     finally { db.release() }
     return chargeId
   }
@@ -102,6 +96,5 @@ try {
 } finally {
   for (const id of subscriptionIds) await stripe.subscriptions.cancel(id, { prorate: false, invoice_now: false }).catch(() => {})
   if (customerId) await stripe.customers.del(customerId).catch(() => {})
-  if (pool) { await pool.end(); await admin.query(`DROP DATABASE "${name}"`).catch(() => {}) }
-  await admin.end()
+  await pool.end()
 }

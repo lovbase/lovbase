@@ -26,7 +26,7 @@
     // Sequential on purpose everywhere it fires: DDL inside one transaction, seed rows that
     // depend on the previous row's id, files published one at a time. Parallelising would be wrong.
     "no-await-in-loop": "off",
-    // `import 'reflect-metadata'` is required before Nest's DI can resolve anything.
+    // `import 'reflect-metadata'` is required before the DI container (api/src/di.ts) can resolve anything.
     "import/no-unassigned-import": "off",
     // `_ctx.ts`, `_splat`, `_q` — a deliberate marker for "internal to this layer".
     "no-underscore-dangle": "off",

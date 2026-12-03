@@ -1,49 +1,29 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { createServer } from 'node:net'
-import Redis from 'ioredis'
+import 'reflect-metadata'
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
+import { localPool } from '@lovbase/core/platformdb/local'
 import { ConfigService } from '../src/config/config.service'
+import { SchemaService } from '../src/database/schema.service'
 import { SandboxLeaseService } from '../src/modules/sandbox/sandbox-lease.service'
 
-const redisBinary = Bun.which('redis-server')
-const appKey = (appId: string) => `lb:sandbox:{leases}:app:${appId}`
-const slotsKey = 'lb:sandbox:{leases}:slots'
-const generationKey = 'lb:sandbox:{leases}:generation'
+// Sandbox slot leases, on the SQLite platform database.
 
-describe.skipIf(!redisBinary)('sandbox slot leases', () => {
-  let process: ChildProcess
-  let admin: Redis
-  let leases: SandboxLeaseService
+const pool = localPool(':memory:')
+const schema = new SchemaService(pool)
+const leases = new SandboxLeaseService(pool, schema, ConfigService.of({
+  SANDBOX_SLOT_COUNT: '1', SANDBOX_LEASE_TTL_SECONDS: '15',
+  SANDBOX_LEASE_RENEW_SECONDS: '5', CONTAINER_WARM_GRACE_SECONDS: '10',
+}))
 
-  beforeAll(async () => {
-    const socket = createServer()
-    await new Promise<void>((resolve) => socket.listen(0, '127.0.0.1', resolve))
-    const port = (socket.address() as { port: number }).port
-    await new Promise<void>((resolve) => socket.close(() => resolve()))
-    const url = `redis://127.0.0.1:${port}`
-    process = spawn(redisBinary!, ['--bind', '127.0.0.1', '--port', String(port), '--save', '', '--appendonly', 'no'], { stdio: ['ignore', 'pipe', 'pipe'] })
-    await new Promise<void>((resolve, reject) => {
-      process.once('error', reject)
-      process.once('exit', (code) => reject(new Error(`test Redis exited: ${code}`)))
-      process.stdout!.on('data', (data) => { if (String(data).includes('Ready to accept connections')) resolve() })
-    })
-    admin = new Redis(url)
-    leases = new SandboxLeaseService(ConfigService.of({
-      REDIS_URL: url, SANDBOX_SLOT_COUNT: '1', SANDBOX_LEASE_TTL_SECONDS: '15',
-      SANDBOX_LEASE_RENEW_SECONDS: '5', CONTAINER_WARM_GRACE_SECONDS: '10',
-    }))
-  })
+const count = async (table: string) => Number((await pool.query(`SELECT count(*) AS n FROM ${table}`)).rows[0].n)
+const row = async (appId: string) => (await pool.query('SELECT * FROM lb_sandbox_leases WHERE app_id = $1', [appId])).rows[0]
 
-  afterAll(async () => {
-    await leases?.onApplicationShutdown()
-    admin?.disconnect()
-    if (process && process.exitCode === null) {
-      const exited = new Promise<void>((resolve) => process.once('exit', () => resolve()))
-      process.kill('SIGTERM')
-      await exited
-    }
-  })
+beforeEach(async () => {
+  await schema.ready()
+  for (const t of ['lb_sandbox_leases', 'lb_sandbox_waiting', 'lb_sandbox_counters', 'lb_sandbox_marks']) await pool.query(`DELETE FROM ${t}`)
+})
+afterAll(() => pool.end())
 
+describe('sandbox slot leases', () => {
   test('is FIFO, but lets the same app take over its warm slot', async () => {
     const first = (await leases.acquire('app-a', 'job-a', 1))!
     expect(first.slotId).toBe(1)
@@ -51,8 +31,8 @@ describe.skipIf(!redisBinary)('sandbox slot leases', () => {
 
     // A browser preview racing the queued turn must not allocate a second slot for the same app.
     expect(await leases.acquire('app-a', 'web-app-a', 3)).toBeNull()
-    expect(await admin.hlen(slotsKey)).toBe(1)
-    expect(await admin.hget(appKey('app-a'), 'ownerJobId')).toBe('job-a')
+    expect(await count('lb_sandbox_leases')).toBe(1)
+    expect((await row('app-a')).owner_job_id).toBe('job-a')
     expect(await leases.renew(first)).toBe(true)
 
     expect(await leases.markWarm(first, Date.now() + 10_000)).toBe(true)
@@ -68,117 +48,71 @@ describe.skipIf(!redisBinary)('sandbox slot leases', () => {
   })
 
   test('expired ownership cannot renew and must be claimed before force release', async () => {
-    await admin.flushdb()
     const lease = (await leases.acquire('app-c', 'job-c', 1))!
-    const raw = JSON.parse((await admin.hget(slotsKey, '1'))!)
-    raw.leaseUntil = 0
-    await admin.hset(slotsKey, '1', JSON.stringify(raw))
-    await admin.hset(appKey('app-c'), 'leaseUntil', '0')
+    await pool.query('UPDATE lb_sandbox_leases SET lease_until = 0 WHERE app_id = $1', ['app-c'])
 
     expect(await leases.renew(lease)).toBe(false)
     const [stale] = await leases.stale()
     expect(stale.generation).toBe(lease.generation)
     expect(await leases.claimStale(stale)).toBe(true)
     expect(await leases.forceRelease(stale)).toBe(true)
-    expect(await admin.hlen(slotsKey)).toBe(0)
+    expect(await count('lb_sandbox_leases')).toBe(0)
   })
 
-  test('generation stays ahead of persisted sandboxes after the Redis counter resets', async () => {
-    await admin.flushdb()
-    await admin.set(generationKey, '1')
+  test('generation stays ahead of the clock even when the counter is behind', async () => {
+    await pool.query(`INSERT INTO lb_sandbox_counters (name, value) VALUES ('generation', 1)`)
     const before = Date.now()
-
     const lease = (await leases.acquire('app-reset', 'job-reset', 1))!
-
     expect(lease.generation).toBeGreaterThanOrEqual(before)
-    expect(Number(await admin.get(generationKey))).toBe(lease.generation)
+    const stored = (await pool.query(`SELECT value FROM lb_sandbox_counters WHERE name = 'generation'`)).rows[0].value
+    expect(Number(stored)).toBe(lease.generation)
   })
 
-  test('reaper removes an orphaned old slot without touching the newer app lease', async () => {
-    await admin.flushdb()
+  test('a stale claim for an older generation leaves the newer lease alone', async () => {
     const old = (await leases.acquire('app-orphan', 'job-old', 1))!
-    const newer = { appId: 'app-orphan', jobId: 'web-app-orphan', generation: old.generation + 1, state: 'warm', leaseUntil: Date.now() + 60_000 }
-    await admin.hset(slotsKey, '2', JSON.stringify(newer))
-    await admin.hset(appKey('app-orphan'), {
-      slotId: '2', ownerJobId: newer.jobId, generation: String(newer.generation),
-      state: newer.state, leaseUntil: String(newer.leaseUntil), warmUntil: String(Date.now() + 10_000),
-    })
-    const staleRaw = JSON.parse((await admin.hget(slotsKey, String(old.slotId)))!)
-    staleRaw.leaseUntil = 0
-    await admin.hset(slotsKey, String(old.slotId), JSON.stringify(staleRaw))
-
-    const [stale] = await leases.stale()
+    const stale = { ...old, state: 'busy', leaseUntil: 0 }
+    await pool.query('UPDATE lb_sandbox_leases SET generation = $2, owner_job_id = $3 WHERE app_id = $1',
+      ['app-orphan', old.generation + 1, 'web-app-orphan'])
     expect(await leases.claimStale(stale)).toBe(false)
-    expect(await admin.hget(slotsKey, String(old.slotId))).toBeNull()
-    expect(await admin.hget(appKey('app-orphan'), 'generation')).toBe(String(newer.generation))
-    expect(await admin.hget(slotsKey, '2')).not.toBeNull()
+    expect(await leases.forceRelease(stale)).toBe(false)
+    expect(Number((await row('app-orphan')).generation)).toBe(old.generation + 1)
   })
 
-  test('composer activity extends only a warm lease', async () => {
-    await admin.flushdb()
+  test('composer activity extends only a warm lease, with one keepalive per window', async () => {
     const lease = (await leases.acquire('app-d', 'job-d', 1))!
     expect(await leases.composerActivity('app-d')).toBeNull()
     await leases.markWarm(lease, Date.now() + 1_000)
     const activity = await leases.composerActivity('app-d')
     expect(activity?.generation).toBe(lease.generation)
     expect(activity!.warmUntil).toBeGreaterThan(Date.now() + 9_000)
+    expect(activity!.keepalive).toBe(true)
+    expect((await leases.composerActivity('app-d'))!.keepalive).toBe(false)
   })
-  test('Pro overtakes queued Free work; aged Free work retains its original FIFO position',async()=>{
-    await admin.flushdb()
-    const busy=(await leases.acquire('busy','busy',1,1))!
-    expect(await leases.acquire('free','free',2,2)).toBeNull()
-    expect(await leases.acquire('pro','pro',3,1)).toBeNull()
-    await leases.beginRelease(busy);await leases.release(busy)
-    expect(await leases.acquire('free','free',2,2)).toBeNull()
-    const pro=(await leases.acquire('pro','pro',3,1))!
+
+  test('warm release only after the grace period, and removeApp clears everything', async () => {
+    const lease = (await leases.acquire('app-w', 'job-w', 1))!
+    await leases.markWarm(lease, Date.now() + 60_000)
+    expect(await leases.beginWarmRelease('app-w', lease.generation)).toBeNull()
+    await pool.query('UPDATE lb_sandbox_leases SET warm_until = 0 WHERE app_id = $1', ['app-w'])
+    expect((await leases.beginWarmRelease('app-w', lease.generation))?.slotId).toBe(1)
+    await leases.removeApp('app-w')
+    expect(await count('lb_sandbox_leases')).toBe(0)
+  })
+
+  test('Pro overtakes queued Free work; aged Free work keeps its FIFO position', async () => {
+    const busy = (await leases.acquire('busy', 'busy', 1, 1))!
+    expect(await leases.acquire('free', 'free', 2, 2)).toBeNull()
+    expect(await leases.acquire('pro', 'pro', 3, 1)).toBeNull()
+    await leases.beginRelease(busy); await leases.release(busy)
+    expect(await leases.acquire('free', 'free', 2, 2)).toBeNull()
+    const pro = (await leases.acquire('pro', 'pro', 3, 1))!
     expect(pro).not.toBeNull()
-    await leases.beginRelease(pro);await leases.release(pro)
-    // The caller promotes an old Free task using the same ten-minute policy as BullMQ.
-    const aged=(await leases.acquire('free','free',2,1))!
+    await leases.beginRelease(pro); await leases.release(pro)
+    // The caller promotes an old Free task to priority 1 once it has waited long enough.
+    const aged = (await leases.acquire('free', 'free', 2, 1))!
     expect(aged).not.toBeNull()
-    expect(await leases.acquire('new-pro','new-pro',4,1)).toBeNull()
-    await leases.beginRelease(aged);await leases.release(aged)
-    expect(await leases.acquire('new-pro','new-pro',4,1)).not.toBeNull()
-  })
-
-})
-
-// BullMQ and container allocation share the same priority classes and original enqueue time.
-describe.skipIf(!redisBinary)('BullMQ plan priority and aging', () => {
-  let child: ChildProcess
-  let queues: import('../src/modules/jobs/job-queue.service').JobQueueService
-  const rows = new Map<string, any>()
-  const plans = new Map<string, string>()
-  beforeAll(async () => {
-    const socket = createServer()
-    await new Promise<void>(r => socket.listen(0,'127.0.0.1',r))
-    const port = (socket.address() as {port:number}).port
-    await new Promise<void>(r => socket.close(()=>r()))
-    child = spawn(redisBinary!,['--bind','127.0.0.1','--port',String(port),'--save','','--appendonly','no'])
-    await new Promise<void>((resolve,reject)=>{child.once('error',reject);child.stdout!.on('data',d=>{if(String(d).includes('Ready to accept connections'))resolve()})})
-    const {JobQueueService} = await import('../src/modules/jobs/job-queue.service')
-    const {generationPriority} = await import('@lovbase/core/entitlements')
-    queues = new JobQueueService(ConfigService.of({REDIS_URL:`redis://127.0.0.1:${port}`}), {
-      get:async(id:string)=>rows.get(id), markEnqueued:async()=>{}, waiting:async()=>[...rows.values()],
-      priorityFor:async(id:string)=>generationPriority(plans.get(id) ?? 'free',new Date(rows.get(id).created_at).getTime()),
-    } as any)
-  })
-  afterAll(async()=>{await queues?.onApplicationShutdown();if(child && child.exitCode===null){const done=new Promise<void>(r=>child.once('exit',()=>r()));child.kill();await done}})
-  test('Pro leads, an aged Free job moves ahead of newer Pro, and cancellation/requeue preserves order',async()=>{
-    const now=Date.now()
-    for(const [id,age,plan] of [['free-old',60_000,'free'],['pro-new',30_000,'pro'],['free-new',0,'free']] as const){
-      rows.set(id,{id,created_at:new Date(now-age),input:{}});plans.set(id,plan)
-      expect(await queues.enqueue(id)).toBe(true)
-    }
-    expect((await queues.turns.getPrioritized()).map(j=>j.id)).toEqual(['pro-new','free-old','free-new'])
-    rows.get('free-old').created_at=new Date(now-11*60_000)
-    await queues.refreshPriorities()
-    expect((await queues.turns.getPrioritized()).map(j=>j.id)).toEqual(['free-old','pro-new','free-new'])
-    plans.set('free-new','pro');await queues.refreshPriorities()
-    expect((await queues.turns.getPrioritized()).map(j=>j.id)).toEqual(['free-old','pro-new','free-new'])
-    await queues.cancel('pro-new');expect(await queues.turns.getJob('pro-new')).toBeUndefined()
-    expect(await queues.enqueue('pro-new')).toBe(true)
-    expect((await queues.turns.getPrioritized()).map(j=>j.id)).toEqual(['free-old','pro-new','free-new'])
-    await queues.turns.obliterate({force:true})
+    expect(await leases.acquire('new-pro', 'new-pro', 4, 1)).toBeNull()
+    await leases.beginRelease(aged); await leases.release(aged)
+    expect(await leases.acquire('new-pro', 'new-pro', 4, 1)).not.toBeNull()
   })
 })

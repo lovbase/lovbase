@@ -6,18 +6,17 @@ import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, isStaticToolUIPart, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses, type FileUIPart, type ToolUIPart, type UIMessage } from 'ai'
 import { useServerFn } from '@tanstack/react-start'
 import { useRouter } from '@tanstack/react-router'
-import { AlertDialog } from '@base-ui-components/react/alert-dialog'
-import type { Change } from '@lovbase/core/diff'
 import { looksLikeCode } from '@lovbase/core/prose'
-import { appFiles, chatCreditBalance, chatState, composerActivity, confirmPending, discardPending, requestUpgrade, stopTurn, truncateChat, type getProjectState } from '../functions'
+import { appFiles, chatCreditBalance, chatState, composerActivity, requestUpgrade, stopTurn, truncateChat, undoSchemaChange, type getProjectState } from '../functions'
 import type { JobState } from '@lovbase/api'
-import { ChangeList } from './ChangeList'
+import { useDialogs } from './Dialogs'
+import { Button } from './ui/button'
 import { ChatSuggestions } from './ChatSuggestions'
 import type { Pane } from './Workspace'
 import { useT } from '../lib/i18n'
 import { Composer, useComposerHint, useTier } from './Composer'
 import { track } from '../lib/posthog'
-import { Database, FileCode, FilePen, FolderTree, Lightbulb, Sparkles, Table2, Wand2, ArrowUpRight, Check, ChevronDown, ChevronsDownUp, CircleX, Clock, Loader2, Copy, Pencil, RefreshCw, Search, Terminal, X } from 'lucide-react'
+import { Database, FileCode, FilePen, FolderTree, Lightbulb, Sparkles, Table2, Undo2, Wand2, ArrowUpRight, Check, ChevronDown, ChevronsDownUp, CircleX, Clock, Loader2, Copy, Pencil, RefreshCw, Search, Terminal, X } from 'lucide-react'
 import { Logo } from './Logo'
 import { Conversation, ConversationContent, ConversationScrollButton } from './ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from './ai-elements/message'
@@ -37,7 +36,7 @@ const toolLabel = (t: T, type: string): string => {
     case 'tool-read_google_sheet': return t('sheets.readTool', 'Read Google Sheets')
     case 'tool-prepare_sheet_import': return t('sheets.preview', 'Preview import')
     case 'tool-get_schema': return t('chat.tool.getSchema', 'Read schema')
-    case 'tool-query': return t('chat.tool.query', 'Query data')
+    case 'tool-query': return t('chat.tool.query', 'Run SQL')
     case 'tool-propose_schema': return t('chat.tool.proposeSchema', 'Change schema')
     case 'tool-load_skill': return t('chat.tool.loadSkill', 'Load skill')
     case 'tool-list_app_files': return t('chat.tool.listAppFiles', 'List app files')
@@ -67,12 +66,13 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
   const t = useT()
   const projectId = state.project.id
   const router = useRouter()
-  const confirm = useServerFn(confirmPending)
-  const discard = useServerFn(discardPending)
+  const undo = useServerFn(undoSchemaChange)
+  const dialogs = useDialogs()
   const filesFn = useServerFn(appFiles)
   const listFiles = () => filesFn({ data: { projectId, appId } }).then((r) => r.files.map((f) => f.path))
-  const [pending, setPending] = useState<{ pendingId: string; changes: Change[] } | null>(null)
-  const [busy, setBusy] = useState(false)
+  // Restore points already gone back to on this page, so their cards stop offering it.
+  const [undone, setUndone] = useState<string[]>([])
+  const [undoing, setUndoing] = useState(false)
   const appRef = useRef(appId); appRef.current = appId
   // The tier the user picked. Kept in a ref as well, because the transport body is built lazily
   // and would otherwise close over whatever the value was when the chat was created.
@@ -112,7 +112,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
     id: projectId,
     messages: state.chat as UIMessage[],
     transport,
-    // Rejoin the active turn; missing Redis recordings fall back to transcript polling below.
+    // Rejoin the active turn; missing run recordings fall back to transcript polling below.
     resume: !!(state as any).running,
     /**
      * Render at most every 40ms, not on every chunk.
@@ -157,16 +157,25 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
     sendMessage(files.length ? { text: initialPrompt, files } : { text: initialPrompt })
   }, [initialPrompt])
 
-  async function doConfirm() {
-    if (!pending) return
-    setBusy(true)
-    try { await confirm({ data: { projectId, pendingId: pending.pendingId } }) } finally {
-      setPending(null); setBusy(false); router.invalidate()
+  /** Back to just before a schema change. Point-in-time: rows written since then go back too. */
+  async function doUndo(bookmark: string) {
+    const ok = await dialogs.confirm({
+      title: t('chat.undo.title', 'Undo this schema change?'),
+      description: t('chat.undo.desc', 'The database goes back to how it was just before this change. Any rows added or edited since then are rolled back too.'),
+      confirmLabel: t('chat.undo.confirm', 'Undo change'),
+      destructive: true,
+    })
+    if (!ok) return
+    setUndoing(true)
+    try {
+      await undo({ data: { projectId, bookmark } })
+      setUndone((u) => [...u, bookmark])
+    } catch (e) {
+      await dialogs.alert({ title: t('chat.undo.failed', 'Could not undo the change'), description: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setUndoing(false)
+      void router.invalidate()
     }
-  }
-  async function doDiscard(pendingId: string) {
-    setBusy(true)
-    try { await discard({ data: { projectId, pendingId } }) } finally { setBusy(false); router.invalidate() }
   }
 
   const streaming = status === 'submitted' || status === 'streaming'
@@ -268,7 +277,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
       seen.current.add(p.toolCallId)
       const out = p.output as any
       if (p.type === 'tool-edit_app' && out?.previewUrl) { track('ui_generated', { seconds: Math.round((out.duration ?? 0) / 1000) }); onPreview?.(out.previewUrl) }
-      if (p.type === 'tool-propose_schema' && Array.isArray(out?.changes) && out.changes.length) track('schema_applied', { changes: out.changes.length })
+      if (p.type === 'tool-query' && out?.kind === 'ddl') track('schema_applied', { statements: 1 })
       if (p.type === 'tool-write_app_file' && out?.ok) onAppChanged?.()
     }
   }, [messages])
@@ -334,7 +343,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                     )
                   if (g.kind === 'ask')
                     return <AskCard key={i} part={g.part} answered={mi < messages.length - 1} disabled={streaming} onAnswer={(text) => sendMessage({ text })} />
-                  return <ToolRun key={i} parts={g.parts} pendingIds={state.pendingIds} onConfirm={(p) => setPending(p)} onDiscard={doDiscard} onFocus={onFocus} onApproval={addToolApprovalResponse}
+                  return <ToolRun key={i} parts={g.parts} undo={{ done: undone, busy: undoing || streaming, run: doUndo }} onFocus={onFocus} onApproval={addToolApprovalResponse}
                     live={mi === messages.length - 1 ? { projectId, appId } : undefined} />
                 })}
               </MessageContent>
@@ -505,28 +514,6 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
         </div>
       </div>
 
-      <AlertDialog.Root open={!!pending} onOpenChange={(open) => !open && setPending(null)}>
-        <AlertDialog.Portal>
-          <AlertDialog.Backdrop className="fixed inset-0 bg-black/60 backdrop-blur-[2px]" />
-          <AlertDialog.Popup className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[30rem] max-w-[calc(100vw-2rem)]
-                                        bg-panel border border-edge-strong rounded-xl p-5 shadow-2xl">
-            <AlertDialog.Title className="font-mono text-[11px] uppercase tracking-[.14em] text-accent-soft mb-2">
-              {t('chat.destructive.title', 'Destructive — confirmation needed')}
-            </AlertDialog.Title>
-            <AlertDialog.Description className="text-sm text-fg-mid mb-3">{t('chat.destructive.desc', 'These changes affect existing data and run only once you confirm:')}</AlertDialog.Description>
-            {pending && <ChangeList changes={pending.changes} />}
-            <div className="flex justify-end gap-2 mt-4">
-              <AlertDialog.Close className="px-3.5 py-2 border border-edge rounded-lg text-[13px] text-fg-mid hover:text-fg hover:border-edge-strong transition-colors cursor-pointer">
-                {t('dialog.cancel', 'Cancel')}
-              </AlertDialog.Close>
-              <button onClick={doConfirm} disabled={busy}
-                className="px-3.5 py-2 bg-accent text-on-accent rounded-lg text-[13px] font-medium hover:bg-accent-soft disabled:opacity-50 transition-colors cursor-pointer">
-                {t('chat.destructive.confirm', 'Confirm and run')}
-              </button>
-            </div>
-          </AlertDialog.Popup>
-        </AlertDialog.Portal>
-      </AlertDialog.Root>
     </div>
   )
 }
@@ -598,7 +585,7 @@ function statusFor(t: T, last?: UIMessage): string {
   switch (tool.type) {
     case 'tool-get_schema': return t('chat.status.readingSchema', 'Reading the schema…')
     case 'tool-load_skill': return t('chat.status.loadingSkill', 'Loading modelling know-how…')
-    case 'tool-query': return busy ? t('chat.status.querying', 'Querying data…') : wrapping
+    case 'tool-query': return busy ? t('chat.status.querying', 'Running SQL…') : wrapping
     case 'tool-propose_schema': return busy ? t('chat.status.creatingTables', 'Creating tables…') : wrapping
     case 'tool-edit_app': return busy ? t('chat.status.boris', 'Boris is writing the interface, usually two to five minutes…') : wrapping
     case 'tool-edit_app_files': case 'tool-write_app_file': case 'tool-edit_app_file': return t('chat.status.editingCode', 'Editing the interface code…')
@@ -672,31 +659,35 @@ function Radio({ on }: { on: boolean }) {
   )
 }
 
+type Undo = { done: string[]; busy: boolean; run: (bookmark: string) => void }
+
+const isSchemaChange = (p: ToolUIPart) => p.type === 'tool-query' && (p.output as any)?.kind === 'ddl'
+
 /**
- * One run often proposes each table in its own call, which would render three near-identical
- * "Schema updated · 1 change" blocks. Fold them into a single result carrying every change.
+ * One run often changes the schema in several statements — a table, its labels, a second table.
+ * Fold them into one result that undoes back to before the first of them.
  */
 function mergedResults(parts: ToolUIPart[]): ToolUIPart[] {
   const out: ToolUIPart[] = []
-  let schema: ToolUIPart | null = null
+  let schema: { kind: 'ddl'; statements: string[]; bookmark?: string } | null = null
   for (const p of parts) {
-    if (p.type !== 'tool-propose_schema') { out.push(p); continue }
+    if (!isSchemaChange(p)) { out.push(p); continue }
     const o = p.output as any
-    if (!schema) { schema = { ...p, output: { ...o, changes: [...(o.changes ?? [])] } } as ToolUIPart; out.push(schema); continue }
-    const acc = schema.output as any
-    acc.changes.push(...(o.changes ?? []))
-    acc.needsConfirmation = acc.needsConfirmation || o.needsConfirmation
-    acc.pendingId = acc.pendingId ?? o.pendingId
+    const sql = String((p.input as any)?.sql ?? '')
+    if (!schema) {
+      schema = { kind: 'ddl', statements: [sql], bookmark: o.bookmark }
+      out.push({ ...p, output: schema } as ToolUIPart)
+      continue
+    }
+    schema.statements.push(sql)
+    schema.bookmark ??= o.bookmark
   }
   return out
 }
 
-
 /** One run of tool calls: a text progress line, expandable into plain text steps; results as text below. */
-function ToolRun({ parts, pendingIds, onConfirm, onDiscard, onFocus, onApproval, live }: {
-  parts: ToolUIPart[]; pendingIds: string[]
-  onConfirm: (p: { pendingId: string; changes: Change[] }) => void
-  onDiscard: (pendingId: string) => void
+function ToolRun({ parts, undo, onFocus, onApproval, live }: {
+  parts: ToolUIPart[]; undo: Undo
   onApproval: (response: { id: string; approved: boolean }) => void
   onFocus?: (pane: Pane, file?: string) => void
   /** Where a running build shows its work; only the turn on screen has one. */
@@ -705,7 +696,7 @@ function ToolRun({ parts, pendingIds, onConfirm, onDiscard, onFocus, onApproval,
   // A result is something that happened. `ok: false` is not one, whatever else the output carries:
   // the step row already says it failed, and a card under it announcing a finished interface is
   // the transcript arguing with itself.
-  const results = parts.filter((p) => (p.type === 'tool-propose_schema' || p.type === 'tool-edit_app')
+  const results = parts.filter((p) => (isSchemaChange(p) || p.type === 'tool-edit_app')
     && p.state === 'output-available' && !(p.output as any)?.error && (p.output as any)?.ok !== false)
   const runningId = parts.find(isRunning)?.toolCallId
   /**
@@ -735,9 +726,15 @@ function ToolRun({ parts, pendingIds, onConfirm, onDiscard, onFocus, onApproval,
             onToggle={() => setPick({ id: openId === p.toolCallId ? undefined : p.toolCallId, against: runningId })} />
         ))}
       </div>
-      {mergedResults(results).map((p, i) => <ResultCard key={i} part={p} pendingIds={pendingIds} onConfirm={onConfirm} onDiscard={onDiscard} />)}
+      {mergedResults(results).map((p, i) => <ResultCard key={i} part={p} undo={undo} />)}
     </div>
   )
+}
+
+/** A statement's first line, enough to recognise it by: `CREATE TABLE customers (`. */
+const firstLine = (sql: string) => {
+  const line = sql.trim().split('\n')[0] ?? ''
+  return line.length > 120 ? line.slice(0, 120) + '…' : line
 }
 
 const isRunning = (p: ToolUIPart) => p.state !== 'output-available' && p.state !== 'output-error'
@@ -825,30 +822,37 @@ function ToolStep({ part, onFocus, onApproval, open, onToggle, live }: {
         </div>
       )}
       {open && !boris && out && (
-        <div className="mt-1 pl-5.5 text-fg-dim"><ToolOutputView type={part.type} output={out} /></div>
+        <div className="mt-1 pl-5.5 text-fg-dim"><ToolOutputView type={part.type} input={part.input} output={out} /></div>
       )}
     </div>
   )
 }
 
 /** Result of a schema change or UI generation, as text — no card chrome. */
-function ResultCard({ part, pendingIds, onConfirm, onDiscard }: {
-  part: ToolUIPart; pendingIds: string[]; onConfirm: (p: { pendingId: string; changes: Change[] }) => void; onDiscard: (pendingId: string) => void
-}) {
+function ResultCard({ part, undo }: { part: ToolUIPart; undo: Undo }) {
   const t = useT()
   const out = part.output as any
-  if (part.type === 'tool-propose_schema') {
-    const pendingOpen = out.pendingId && pendingIds.includes(out.pendingId)
+  if (isSchemaChange(part)) {
+    const statements: string[] = out.statements ?? []
+    const bookmark: string | undefined = out.bookmark
+    const undone = !!bookmark && undo.done.includes(bookmark)
     return (
       <div className="pl-3.5 border-l border-edge">
-        <p className="text-[12.5px] font-medium mb-1">{out.needsConfirmation ? t('chat.schema.pending', 'Schema change · awaiting confirmation') : t('chat.schema.updated', 'Schema updated')} <span className="text-fg-dim font-normal tabular-nums">· {t('chat.schema.count', '{n} changes').replace('{n}', String(out.changes?.length ?? 0))}</span></p>
-        <ChangeList changes={out.changes ?? []} plain />
-        {pendingOpen && (
-          <div className="pt-2 flex items-center gap-2">
-            <button onClick={() => onConfirm({ pendingId: out.pendingId, changes: out.changes })}
-              className="px-3 py-1.5 bg-accent text-on-accent rounded-lg text-[12.5px] font-medium hover:bg-accent-soft transition-colors cursor-pointer">{t('chat.schema.review', 'Review and confirm')}</button>
-            <button onClick={() => onDiscard(out.pendingId)}
-              className="px-3 py-1.5 border border-edge rounded-lg text-[12.5px] text-fg-mid hover:text-fg hover:border-edge-strong transition-colors cursor-pointer">{t('chat.schema.discard', 'Discard')}</button>
+        <p className="text-[12.5px] font-medium mb-1">
+          {undone ? t('chat.schema.undone', 'Schema change undone') : t('chat.schema.updated', 'Schema updated')}{' '}
+          <span className="text-fg-dim font-normal tabular-nums">· {t('chat.schema.statements', '{n} statements').replace('{n}', String(statements.length))}</span>
+        </p>
+        <ul className="space-y-0.5">
+          {statements.map((sql, i) => (
+            <li key={i} className="font-mono text-[11.5px] text-fg-mid truncate" title={sql}>{firstLine(sql)}</li>
+          ))}
+        </ul>
+        {bookmark && !undone && (
+          <div className="pt-2">
+            <Button variant="outline" size="sm" disabled={undo.busy} onClick={() => undo.run(bookmark)}>
+              <Undo2 data-icon="inline-start" />
+              {t('chat.schema.undo', 'Undo')}
+            </Button>
           </div>
         )}
       </div>
@@ -879,8 +883,10 @@ function summarize(t: T, part: ToolUIPart): string {
   if (out.error) return `${error}: ${String(out.error).slice(0, 60)}`
   switch (part.type) {
     case 'tool-get_schema': return n('chat.sum.tables', '{n} tables', out.ir?.entities?.length ?? 0)
-    case 'tool-query': return out.kind === 'read' ? n('chat.sum.rows', '{n} rows', out.rowCount) : n('chat.sum.rowsWritten', '{n} rows written', out.rowCount)
-    case 'tool-propose_schema': return out.needsConfirmation ? n('chat.sum.changesPending', '{n} changes, awaiting confirmation', out.changes?.length ?? 0) : n('chat.sum.changesApplied', '{n} changes applied', out.changes?.length ?? 0)
+    case 'tool-query': return out.kind === 'ddl' ? t('chat.sum.schemaChanged', 'Schema changed')
+      : out.kind === 'read' ? n('chat.sum.rows', '{n} rows', out.rowCount) : n('chat.sum.rowsWritten', '{n} rows written', out.rowCount)
+    // Conversations from before the agent wrote SQL itself.
+    case 'tool-propose_schema': return n('chat.sum.changesApplied', '{n} changes applied', out.changes?.length ?? 0)
     case 'tool-load_skill': return out.name ?? ''
     case 'tool-list_app_files': return n('chat.sum.files', '{n} files', out.files?.length ?? 0)
     case 'tool-fetch_reference': return n('chat.sum.files', '{n} files', out.fileCount ?? out.files?.length ?? 0)
@@ -929,8 +935,9 @@ function FoldedText({ text, head = 14, tail = 6 }: { text: string; head?: number
   )
 }
 
-function ToolOutputView({ type, output }: { type: string; output: any }) {
+function ToolOutputView({ type, input, output }: { type: string; input: any; output: any }) {
   const t = useT()
+  if (type === 'tool-query' && output.kind === 'ddl' && typeof input?.sql === 'string') return <FoldedText text={input.sql} />
   if (type === 'tool-query' && Array.isArray(output.rows) && output.rows.length > 0) {
     const cols = Object.keys(output.rows[0])
     return (

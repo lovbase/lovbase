@@ -4,27 +4,6 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: lovbase
-          POSTGRES_PASSWORD: lovbase
-          POSTGRES_DB: entitlements
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd pg_isready --health-interval 5s
-          --health-timeout 5s --health-retries 10
-      postgres18:
-        image: postgres:18
-        env:
-          POSTGRES_USER: lovbase
-          POSTGRES_PASSWORD: lovbase
-          POSTGRES_DB: entitlements
-        ports: ['5434:5432']
-        options: >-
-          --health-cmd pg_isready --health-interval 5s
-          --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -45,29 +24,13 @@ jobs:
             sleep 2
           done
           curl -fsS http://localhost:9000/minio/health/live
-      - name: Install Redis and PostgreSQL 18 client
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get update -qq
-          sudo apt-get install -y redis-server postgresql-client-18
-      - name: Test with PostgreSQL 17
+      # The platform and project databases are SQLite (in memory for tests), so the suite needs no
+      # database service; MinIO above is the only one, for the object-storage tests.
+      - name: Test
         run: bun run test
         env:
-          ENTITLEMENTS_TEST_DATABASE_URL: postgres://lovbase:lovbase@localhost:5432/entitlements
-          BILLING_TEST_DATABASE_URL: postgres://lovbase:lovbase@localhost:5432/entitlements
-          TEMPLATE_TEST_DATABASE_URL: postgres://lovbase:lovbase@localhost:5432/entitlements
-          TEST_PG_DUMP_PATH: /usr/lib/postgresql/18/bin/pg_dump
-          TEST_PSQL_PATH: /usr/lib/postgresql/18/bin/psql
           S3_TEST_ENDPOINT: http://localhost:9000
           S3_TEST_BUCKET: lovbase-test
           S3_TEST_KEY: lovbase
           S3_TEST_SECRET: lovbase123
-      - name: Verify production PostgreSQL 18 compatibility
-        run: bun test api/tests/entitlements.test.ts
-        env:
-          ENTITLEMENTS_TEST_DATABASE_URL: postgres://lovbase:lovbase@localhost:5434/entitlements
-          TEST_PG_DUMP_PATH: /usr/lib/postgresql/18/bin/pg_dump
-          TEST_PSQL_PATH: /usr/lib/postgresql/18/bin/psql
       - run: docker build -t lovbase-app:ci .

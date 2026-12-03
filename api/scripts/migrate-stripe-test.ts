@@ -1,24 +1,28 @@
 import 'reflect-metadata'
-import { Pool } from 'pg'
+import { Container } from '../src/di'
+import { PLATFORM_POOL, providePools, type Pool } from '../src/database/pool.provider'
+import { bool } from '../src/database/sql'
 import { Stripe } from 'stripe'
 import { readFileSync, writeFileSync, statSync } from 'node:fs'
 import { STRIPE_API_VERSION } from '../src/modules/billing/stripe-contract'
 import { replayTestWallet, type WalletEntry } from './lib/test-wallet'
 import { TEST_MIGRATION as migration, migrationSnapshot as snapshot, migrationHash as hash, applyTestMigration } from './lib/test-migration'
 
-const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+// The platform database this environment is configured for (DATA_DIR file, or the PlatformDb object).
+const container = new Container()
+providePools(container)
+const pool = container.get<Pool>(PLATFORM_POOL)
 try {
   const [action, file] = process.argv.slice(2)
   if (!['preview', 'apply'].includes(action) || !file?.startsWith('/')) throw new Error('Usage: stripe:migrate preview|apply /private/report.json')
-  if (!process.env.DATABASE_URL) throw new Error('Missing DATABASE_URL')
-  if (!(await pool.query('SELECT paused FROM public.lb_billing_control WHERE id=1')).rows[0]?.paused) throw new Error('Pause generation, purchases and wallet changes first (lb_billing_control.paused)')
-  const active = await pool.query(`SELECT id FROM public.lb_jobs WHERE status IN ('starting','running','finalizing','cancelling')
-    UNION ALL SELECT id FROM public.lb_generation_runs WHERE status='running'
-    UNION ALL SELECT id FROM public.lb_model_requests WHERE status IN ('pending','measured') LIMIT 1`)
+  if (!bool((await pool.query('SELECT paused FROM lb_billing_control WHERE id=1')).rows[0]?.paused)) throw new Error('Pause generation, purchases and wallet changes first (lb_billing_control.paused)')
+  const active = await pool.query(`SELECT id FROM lb_jobs WHERE status IN ('starting','running','finalizing','cancelling')
+    UNION ALL SELECT id FROM lb_generation_runs WHERE status='running'
+    UNION ALL SELECT id FROM lb_model_requests WHERE status IN ('pending','measured') LIMIT 1`)
   if (active.rowCount) throw new Error('Wait for active jobs, model requests and settlement to drain before migration')
   if (action === 'preview') {
-    const ids = (await pool.query(`SELECT id FROM public."user" WHERE stripe_customer_id IS NOT NULL OR stripe_subscription_id IS NOT NULL
-      OR id IN (SELECT user_id FROM public.lb_credit_grants WHERE source='purchase') ORDER BY id`)).rows
+    const ids = (await pool.query(`SELECT id FROM "user" WHERE stripe_customer_id IS NOT NULL OR stripe_subscription_id IS NOT NULL
+      OR id IN (SELECT user_id FROM lb_credit_grants WHERE source='purchase') ORDER BY id`)).rows
     if (!ids.length) {
       writeFileSync(file,JSON.stringify({migration,createdAt:new Date().toISOString(),accounts:[],note:'No Stripe associations or purchase grants; manual plans and grants preserved'},null,2)+'\n',{mode:0o600,flag:'wx'})
       console.log('No test billing associations or purchase grants to migrate. Manual plans and grants are preserved.')
@@ -31,7 +35,7 @@ try {
     if (!process.env.TEST_STRIPE_ACCOUNT_ID || account.id !== process.env.TEST_STRIPE_ACCOUNT_ID) throw new Error('Test Stripe account mismatch')
     const accounts = []
     for (const { id } of ids) {
-      if ((await pool.query('SELECT 1 FROM public.lb_billing_migrations WHERE user_id=$1 AND migration=$2', [id,migration])).rowCount) continue
+      if ((await pool.query('SELECT 1 FROM lb_billing_migrations WHERE user_id=$1 AND migration=$2', [id,migration])).rowCount) continue
       const state = await snapshot(pool,id)
       try {
         const u = state.user

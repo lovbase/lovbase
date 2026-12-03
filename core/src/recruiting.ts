@@ -118,18 +118,18 @@ export type RecruitingClient = {
 }
 
 // ── SQL ────────────────────────────────────────────────────────────────────────────────────────
-// The copy's client and the integration tests run exactly these statements. Names are unqualified:
-// the SQL API sets search_path to the project's schema.
+// The copy's client and the integration tests run exactly these statements, as SQLite: each project
+// has its own database, so names are unqualified, and `$n` placeholders become `?` on the way in.
 
 /**
- * One read per table, shaped the way the gallery preview hands rows to the app: numeric columns
- * cast so they arrive as numbers, timestamps left to the driver, which serializes them as ISO.
+ * One read per table, the same rows the gallery preview reads. Counts and scores are INTEGER
+ * columns and arrive as numbers; timestamps are stored as ISO 8601 text in UTC.
  */
 export const readStatements: Record<(typeof recruitingTables)[number], string> = {
-  jobs: `SELECT id, created_at, title, title_en, department, location, employment, status, headcount::int AS headcount, opened_on FROM jobs ORDER BY created_at, id`,
+  jobs: `SELECT id, created_at, title, title_en, department, location, employment, status, headcount, opened_on FROM jobs ORDER BY created_at, id`,
   candidates: `SELECT id, created_at, name, email, phone, source, current_title, notes FROM candidates ORDER BY created_at, id`,
-  applications: `SELECT id, created_at, job_id, candidate_id, stage, rating::int AS rating, rejected_reason, applied_on, stage_changed_at FROM applications ORDER BY created_at, id`,
-  interviews: `SELECT id, created_at, application_id, kind, scheduled_at, interviewer, score::int AS score, recommendation, feedback FROM interviews ORDER BY created_at, id`,
+  applications: `SELECT id, created_at, job_id, candidate_id, stage, rating, rejected_reason, applied_on, stage_changed_at FROM applications ORDER BY created_at, id`,
+  interviews: `SELECT id, created_at, application_id, kind, scheduled_at, interviewer, score, recommendation, feedback FROM interviews ORDER BY created_at, id`,
   stage_events: `SELECT id, created_at, application_id, from_stage, to_stage, at FROM stage_events ORDER BY created_at, id`,
 }
 
@@ -218,11 +218,11 @@ export const errorCodes = [
 export function errorCode(message: string) {
   const known = errorCodes.find((code) => message.includes(code))
   if (known) return known
-  if (message.includes('applications_once')) return 'already_applied'
+  if (/UNIQUE constraint failed: applications\.job_id, applications\.candidate_id|applications_once/.test(message)) return 'already_applied'
   if (message.includes('candidates_email')) return 'duplicate_email'
-  if (/_pkey/.test(message)) return 'duplicate_id'
-  if (/check constraint|violates|invalid input|out of range/i.test(message)) return 'invalid_input'
-  if (/permission denied|read-only/i.test(message)) return 'read_only'
+  if (/UNIQUE constraint failed: \w+\.id\b/.test(message)) return 'duplicate_id'
+  if (/constraint failed|datatype mismatch/i.test(message)) return 'invalid_input'
+  if (/not authorized|read-only|read_only/i.test(message)) return 'read_only'
   return 'generic_error'
 }
 

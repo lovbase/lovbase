@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@cloudflare/sandbox": "0.12.9",
-    "hono": "^4.13.5"
+    "hono": "^4.13.5",
+    "@lovbase/core": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/puppeteer": "^1.4.0",

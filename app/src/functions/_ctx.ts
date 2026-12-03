@@ -2,7 +2,7 @@ import { redirect } from '@tanstack/react-router'
 import { getRequest } from '@tanstack/react-start/server'
 import { AccessService, Unauthorized, svc, type AppCtx, type ProjectCtx, type UserCtx } from '@lovbase/api'
 
-// ── The seam between TanStack's server functions and the Nest backend ──
+// ── The seam between TanStack's server functions and the backend ──
 // Everything a server function is allowed to touch comes from a context produced here, and the
 // only way to get one is to pass the real request headers through AccessService. A handler that
 // forgets to authorize cannot reach a project: it has nothing to pass on.

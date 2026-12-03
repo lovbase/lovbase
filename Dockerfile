@@ -1,7 +1,8 @@
-# Shared Web/Worker image. Web runs app/server.mjs; the private Worker service overrides the
-# command with ../api/dist/worker.js. Keeping one artifact prevents deployment version skew.
-# Build with Bun, run with Node, next to Postgres. The sandbox that runs generated apps is a
-# separate service (sandbox/), not this image.
+# The self-hosted image (docker-compose.private.yml): one Node process, app/server.mjs, serving the
+# web app and the API and running jobs and maintenance itself. Its databases are SQLite files under
+# DATA_DIR, so mount a volume there. The hosted product does not use this image — it runs as a
+# Cloudflare Worker (app/wrangler.jsonc). Build with Bun, run with Node. The sandbox that runs
+# generated apps is a separate service (sandbox/), not this image.
 FROM oven/bun:1 AS build
 WORKDIR /src
 COPY package.json bun.lock ./
@@ -18,7 +19,7 @@ COPY sandbox/src sandbox/src
 COPY sandbox/template sandbox/template
 COPY templates templates
 COPY api api
-# rspack bundles the backend (SWC emits the decorator metadata Nest's DI needs) and tsc emits the
+# rspack bundles the backend (SWC emits the decorator metadata api/src/di.ts reads) and tsc emits the
 # types the web app compiles against. The app build has to come second: it imports @lovbase/api.
 RUN cd api && bun run build
 
@@ -35,14 +36,8 @@ ENV VITE_POSTHOG_KEY=$VITE_POSTHOG_KEY \
 RUN cd app && bun run build
 
 FROM node:22.22.3-slim
-# PostgreSQL 18 client also supports 17; production currently runs PostgreSQL 18.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
-    && install -d /usr/share/postgresql-common/pgdg \
-    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg \
-    && . /etc/os-release \
-    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
-    && apt-get update && apt-get install -y --no-install-recommends postgresql-client-18 \
-    && apt-get purge -y --auto-remove curl gnupg && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 # Bun installs into a shared store at the workspace root and symlinks each package's node_modules
 # into it, so the runtime keeps the same relative layout: /srv/node_modules + /srv/{api,app,core}.

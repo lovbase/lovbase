@@ -1,4 +1,5 @@
-import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
+import { Injectable, type OnApplicationShutdown } from '../../di'
+import { Logger } from '../../common/logger'
 import { JsonToSseTransformStream, readUIMessageStream, type UIMessage } from 'ai'
 import type { LlmConfig } from '../llm/llm.service'
 import type { Project } from '../projects/project.types'
@@ -243,7 +244,7 @@ export class TurnService implements OnApplicationShutdown {
 
   /**
    * The turn from its beginning, then the rest as it arrives. Null when this process is not
-   * running it — the recording in Redis is the fallback for that.
+   * running it — the run recording (RunStream, or memory locally) is the fallback for that.
    */
   attach(runId: string): ReadableStream<Uint8Array> | null {
     const live = this.live.get(runId)

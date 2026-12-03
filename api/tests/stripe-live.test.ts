@@ -7,7 +7,7 @@ import { STRIPE_API_VERSION, STRIPE_EVENTS, stripeCatalog } from '../src/modules
 const env = {
   NODE_ENV:'production',STRIPE_MODE:'live',STRIPE_ACCOUNT_ID:'acct_example',STRIPE_SECRET_KEY:'sk_live_fixture',
   STRIPE_WEBHOOK_SECRET:'whsec_fixture',STRIPE_PORTAL_CONFIGURATION:'bpc_example',BETTER_AUTH_URL:'https://lovbase.dev',
-  BETTER_AUTH_SECRET:'real-secret',SQL_ROLE_PASSWORD:'real-password',SANDBOX_INTERNAL_TOKEN:'real-token',
+  BETTER_AUTH_SECRET:'real-secret',DATA:'local',SANDBOX_INTERNAL_TOKEN:'real-token',
   ...Object.fromEntries(stripeCatalog.map(p=>[p.env,'price_'+p.key])),
 }
 test('production requires an explicit mode, disabled needs no payment secrets',()=>{

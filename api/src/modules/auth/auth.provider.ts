@@ -1,20 +1,22 @@
 import { betterAuth } from 'better-auth'
 import { captcha } from 'better-auth/plugins'
-import type pg from 'pg'
-import type { Provider } from '@nestjs/common'
+import type { Container } from '../../di'
 import { ConfigService } from '../../config/config.service'
-import { PG_POOL } from '../../database/pool.provider'
+import { PLATFORM_POOL, type Pool } from '../../database/pool.provider'
+import { authDatabase } from './auth-dialect'
 
 export const BETTER_AUTH = Symbol('BETTER_AUTH')
 export type BetterAuth = ReturnType<typeof betterAuth>
 
 /** Better Auth owns sessions, passwords and OAuth; its tables are created by SchemaService. */
-export const authProvider: Provider = {
-  provide: BETTER_AUTH,
-  inject: [ConfigService, PG_POOL],
-  useFactory: (cfg: ConfigService, pool: pg.Pool) =>
-    betterAuth({
-      database: pool,
+export function provideAuth(c: Container) {
+  c.provide(BETTER_AUTH, (di) => createAuth(di.get(ConfigService), di.get<Pool>(PLATFORM_POOL)))
+}
+
+export function createAuth(cfg: ConfigService, pool: Pool) {
+  return betterAuth({
+      // SQLite through the platform pool (see auth-dialect.ts).
+      database: authDatabase(pool),
       secret: cfg.env.BETTER_AUTH_SECRET,
       baseURL: cfg.env.BETTER_AUTH_URL,
       // A deployment usually has more than one hostname — the platform's and the real domain —
@@ -31,7 +33,7 @@ export const authProvider: Provider = {
       // verification mail. The provider is the one vouching for the address, and only trusted
       // ones may link, so the local flag adds nothing but the refusal.
       account: { accountLinking: { enabled: true, trustedProviders: ['github', 'google'], requireLocalEmailVerified: false } },
-      // Behind Cloudflare in front of Railway, the socket address is the proxy's. Without this,
+      // Behind Cloudflare (or any reverse proxy), the socket address is the proxy's. Without this,
       // Better Auth cannot tell callers apart and rate limiting degrades to one shared bucket.
       advanced: { ipAddress: { ipAddressHeaders: ['cf-connecting-ip', 'x-forwarded-for'] } },
       // Each provider appears only when both halves of its credentials are set; the sign-in page
@@ -52,5 +54,5 @@ export const authProvider: Provider = {
       plugins: cfg.authOptions.turnstileSiteKey
         ? [captcha({ provider: 'cloudflare-turnstile', secretKey: cfg.env.TURNSTILE_SECRET_KEY! })]
         : [],
-    }),
+    })
 }

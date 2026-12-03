@@ -106,6 +106,7 @@ export const words = {
   cannot_reverse_reversal: ['冲销凭证不能再冲销。', 'A reversal can’t itself be reversed.'],
   account_locked: ['已有记账的账户不能修改类型和币种。', 'Type and currency are fixed once an account is in use.'],
   category_base_currency: ['收支类别只能使用美元。', 'Categories are kept in USD.'],
+  ledger_unbalanced: ['最新一笔凭证借贷不平，补齐分录后才能继续记账。', 'The latest entry doesn’t balance. Balance it before recording more.'],
   request_conflict: ['请求冲突，请刷新后重试。', 'Request conflict. Refresh and try again.'],
   record_unavailable: ['记录不存在或已变更，请刷新。', 'That record changed or no longer exists. Refresh.'],
   quota_exceeded: ['已达到存储上限。', 'Storage limit reached.'],

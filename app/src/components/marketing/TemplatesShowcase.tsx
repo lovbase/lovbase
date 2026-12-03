@@ -19,7 +19,7 @@ export function TemplatesShowcase() {
               {t('mk.templates.title', 'Or start from an app that already works')}
             </h2>
             <p className="text-[16px] leading-[1.7] text-fg-mid mt-4">
-              {t('mk.templates.sub', 'Templates that are each a real Postgres database with sample data already in it. Open one, try it, then make it yours.')}
+              {t('mk.templates.sub', 'Templates that are each a real database with sample data already in it. Open one, try it, then make it yours.')}
             </p>
           </div>
           <Link to="/templates" className="inline-flex items-center gap-1.5 text-[14px] text-fg-mid hover:text-fg transition-colors">

@@ -150,6 +150,7 @@ describe('recruiting statements', () => {
     for (const s of actions) {
       expect(s.sql).toMatch(/^(INSERT INTO|UPDATE|DELETE FROM) [a-z_]+ /)
       expect(s.sql).not.toContain(';')
+      expect(s.sql).not.toContain('::')
     }
     expect(actions[0].params).toEqual(['j', 'QA', '', 'Eng', 'SZ', 'intern', 2, 'open'])
     expect(actions[1]).toMatchObject({ params: ['a', 'rejected', 'compensation', 'offer'], one: true })
@@ -176,11 +177,14 @@ describe('recruiting statements', () => {
 
   test('database errors become codes the labels know', () => {
     expect(errorCode('headcount_filled')).toBe('headcount_filled')
-    expect(errorCode('duplicate key value violates unique constraint "applications_once"')).toBe('already_applied')
-    expect(errorCode('duplicate key value violates unique constraint "candidates_email"')).toBe('duplicate_email')
-    expect(errorCode('duplicate key value violates unique constraint "jobs_pkey"')).toBe('duplicate_id')
-    expect(errorCode('new row for relation "jobs" violates check constraint "jobs_headcount_check"')).toBe('invalid_input')
-    expect(errorCode('permission denied for table jobs')).toBe('read_only')
+    expect(errorCode('headcount_filled: SQLITE_CONSTRAINT')).toBe('headcount_filled')
+    expect(errorCode('UNIQUE constraint failed: applications.job_id, applications.candidate_id')).toBe('already_applied')
+    expect(errorCode("UNIQUE constraint failed: index 'candidates_email'")).toBe('duplicate_email')
+    expect(errorCode('UNIQUE constraint failed: jobs.id')).toBe('duplicate_id')
+    expect(errorCode('CHECK constraint failed: headcount BETWEEN 1 AND 500')).toBe('invalid_input')
+    expect(errorCode('FOREIGN KEY constraint failed')).toBe('invalid_input')
+    expect(errorCode('NOT NULL constraint failed: jobs.title')).toBe('invalid_input')
+    expect(errorCode('read_only')).toBe('read_only')
     expect(errorCode('socket hang up')).toBe('generic_error')
   })
 })

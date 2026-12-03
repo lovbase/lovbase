@@ -137,7 +137,7 @@ export function MarketingFooter() {
               <span className="font-mono text-[15px] font-medium tracking-tight">lovbase</span>
             </div>
             <p className="text-[13px] leading-relaxed text-fg-dim mt-3">
-              {t('footer.blurb', 'Describe an app in a sentence and get a real Postgres database and a working interface. Change the requirements later and not a row of existing data is lost.')}
+              {t('footer.blurb', 'Describe an app in a sentence and get a real database and a working interface. Change the requirements later, and every schema change can be undone.')}
             </p>
           </div>
 
@@ -163,7 +163,7 @@ export function MarketingFooter() {
 
         <div className="mt-10 pt-6 border-t border-edge flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
           <p className="text-[12px] text-fg-dim">© {new Date().getFullYear()} Lovbase</p>
-          <p className="text-[12px] text-fg-dim">{t('mk.footer.tag', 'Open source · built on Postgres')}</p>
+          <p className="text-[12px] text-fg-dim">{t('mk.footer.tag', 'Open source · SQLite per project')}</p>
         </div>
       </Container>
     </footer>

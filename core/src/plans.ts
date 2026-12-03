@@ -23,10 +23,9 @@ export type PlanSpec = {
   publishedApps: number
   /** Monthly egress allowance for previews and published apps, in GB. */
   bandwidthGb: number
-  /** Bring your own model endpoint and key. Paid plans only. */
-  directDatabase: boolean
   exports: boolean
   priority: boolean
+  /** Bring your own model endpoint and key. Paid plans only. */
   byok: boolean
   /** Choose the published subdomain instead of taking the app id. Paid plans only. */
   customSubdomain: boolean
@@ -51,13 +50,13 @@ export const PLANS: Record<Plan, PlanSpec> = {
     storageMb: 200,
     publishedApps: 1,
     bandwidthGb: 1,
-    directDatabase: false, exports: false, priority: false,
+    exports: false, priority: false,
     byok: false,
     customSubdomain: false,
     features: [
       '30 credits a month, metered by actual model usage',
       '2 projects, 200 MB of data',
-      'Real Postgres tables and a data API',
+      'Real database tables and a data API',
       'Public share links',
     ],
   },
@@ -72,7 +71,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
     storageMb: 5000,
     publishedApps: 25,
     bandwidthGb: 50,
-    directDatabase: true, exports: true, priority: true,
+    exports: true, priority: true,
     byok: true,
     customSubdomain: true,
     featured: true,
@@ -80,9 +79,8 @@ export const PLANS: Record<Plan, PlanSpec> = {
       '500 credits a month, metered by actual model usage',
       '25 projects, 5 GB of data',
       'BYOK: your own model and key',
-      'Direct database access (read-only role)',
       'Publish on a subdomain you choose',
-      'Export SQL and project source',
+      'Export the database (SQL) and project source',
       'Priority generation queue',
     ],
   },
@@ -97,7 +95,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
     storageMb: 20000,
     publishedApps: 200,
     bandwidthGb: 500,
-    directDatabase: true, exports: true, priority: true,
+    exports: true, priority: true,
     byok: true,
     customSubdomain: true,
     features: [

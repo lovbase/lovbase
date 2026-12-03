@@ -10,7 +10,6 @@ describe('plan entitlements and payment return paths', () => {
       storageMb: 200,
       publishedApps: 1,
       exports: false,
-      directDatabase: false,
       priority: false,
     })
     expect(PLANS.pro).toMatchObject({
@@ -19,7 +18,6 @@ describe('plan entitlements and payment return paths', () => {
       storageMb: 5000,
       publishedApps: 25,
       exports: true,
-      directDatabase: true,
       priority: true,
     })
   })

@@ -17,10 +17,16 @@ export type Field = { id: string; name: string; dbName: string; type: 'text' | '
 export type Entity = { id: string; name: string; dbName: string; fields: Field[] }
 export type IR = { appName: string; entities: Entity[]; readOnly?: boolean }
 
-/** One SQL statement (SELECT/INSERT/UPDATE/DELETE) with $1.. params, run as the workspace role. Reads are capped at 1000 rows. */
+/**
+ * One SQLite statement with $1.. params: SELECT, INSERT, UPDATE or DELETE. Rows only — schema
+ * changes (CREATE/ALTER/DROP) are refused from the app. Reads are capped at 1000 rows.
+ * Booleans come back as 0/1 and dates as ISO-8601 text; insert without an id and read it back
+ * with `RETURNING id`.
+ */
 export async function sql<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {
   const r = await call<{ rows: T[] }>('/sql', { method: 'POST', body: JSON.stringify({ sql: text, params }) })
   return r.rows
 }
 
+/** The tables as entities: `dbName` is what SQL uses, `name` the label to show. */
 export const schema = () => call<{ ir: IR; readOnly?: boolean }>('/schema').then((r) => ({ ...r.ir, readOnly: !!r.readOnly }))

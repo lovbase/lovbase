@@ -1,10 +1,14 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { templateDefinition } from '../src/modules/templates/registry'
+import { ProjectDatabase, dispatch } from '@lovbase/core/projectdb'
+import { LocalEngine } from '@lovbase/core/projectdb/local'
 
-test('INKWAVE copies preserve binary assets and omit source-project configuration', () => {
-  const template = templateDefinition('inkwave')
-  expect(template.ir.entities).toEqual([])
+test('INKWAVE copies preserve binary assets and omit source-project configuration', async () => {
+  const template = { files: await templateDefinition('inkwave').files() }
+  const db = new ProjectDatabase(new LocalEngine(':memory:'))
+  dispatch(db, { op: 'template', template: 'inkwave', action: 'install', locale: 'zh' })
+  expect(db.describe().entities).toEqual([])
   expect(template.files.some((file) => /(^|\/)\.env/.test(file.path))).toBe(false)
   expect(template.files.find((file) => file.path === 'index.html')!.content)
     .not.toContain('https://inkwave.lovbase.app')

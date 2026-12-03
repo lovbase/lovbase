@@ -1,7 +1,6 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { PGlite } from '@electric-sql/pglite'
-import pg from 'pg'
+import { localPool } from '@lovbase/core/platformdb/local'
 import { randomUUID } from 'node:crypto'
 import { Stripe } from 'stripe'
 import { ConfigService } from '../src/config/config.service'
@@ -9,18 +8,9 @@ import { SchemaService } from '../src/database/schema.service'
 import { BillingService } from '../src/modules/billing/billing.service'
 import { RefundsService } from '../src/modules/billing/refunds.service'
 import { CreditsService } from '../src/modules/credits/credits.service'
-import { DirectDatabaseService } from '../src/modules/entitlements/direct-database.service'
-import { LimitsService } from '../src/modules/limits/limits.service'
 
-// CI runs this entire suite with PostgreSQL 17. Local fallback exercises identical SQL on PGlite.
-const url = process.env.BILLING_TEST_DATABASE_URL
-const database = `refund_test_${randomUUID().replaceAll('-', '')}`
-const admin = url ? new pg.Pool({ connectionString: url }) : undefined
-const memory = url ? undefined : new PGlite()
-let tail = Promise.resolve()
-async function acquire() { const prior = tail; let release!: () => void; tail = new Promise(r => { release = r }); await prior; return release }
-async function memoryQuery(sql: string, values?: unknown[]) { const r = await memory!.query(sql, values); return { rows: r.rows, rowCount: r.affectedRows || r.rows.length } }
-let pool: pg.Pool, schema: SchemaService, billing: BillingService, refunds: RefundsService, credits: CreditsService
+const pool = localPool(':memory:')
+let schema: SchemaService, billing: BillingService, refunds: RefundsService, credits: CreditsService
 const cfg = ConfigService.of({
   STRIPE_MODE: 'test', STRIPE_ACCOUNT_ID: 'acct_refunds', STRIPE_PORTAL_CONFIGURATION: 'bpc_refunds',
   STRIPE_SECRET_KEY: 'sk_test_fixture', STRIPE_WEBHOOK_SECRET: 'whsec_fixture', BETTER_AUTH_URL: 'http://localhost:3008',
@@ -29,8 +19,8 @@ const cfg = ConfigService.of({
 })
 const charges = new Map<string, any>(), refundMap = new Map<string, any>(), sessions = new Map<string, any>()
 const subscriptions = new Map<string, any>(), invoices = new Map<string, any>(), disputes = new Map<string, any>()
-const cancelFailures = new Set<string>(), directFailures = new Set<string>()
-const canceled: string[] = [], directSynced: string[] = []
+const cancelFailures = new Set<string>()
+const canceled: string[] = []
 let refundApiFails = 0, queueFails = 0
 const fake = {
   accounts: { retrieve: async () => ({ id: 'acct_refunds', charges_enabled: true }) },
@@ -64,35 +54,21 @@ const fake = {
   } },
 }
 beforeAll(async () => {
-  if (admin) {
-    await admin.query(`CREATE DATABASE "${database}"`)
-    const connection = new URL(url!); connection.pathname = '/' + database
-    pool = new pg.Pool({ connectionString: connection.href, max: 12 })
-  } else {
-    pool = {
-      query: memoryQuery,
-      connect: async () => ({ query: memoryQuery, release: await acquire() }),
-    } as unknown as pg.Pool
-  }
   schema = new SchemaService(pool)
   await schema.ready()
-  const direct = { reconcile: async (id: string) => { if (directFailures.has(id)) throw new Error('direct db unavailable'); directSynced.push(id) } }
-  const queues = { refreshPriorities: async () => { if (queueFails-- > 0) throw new Error('redis unavailable') } }
-  refunds = new RefundsService(pool, cfg, schema, direct as any, queues as any)
-  billing = new BillingService(pool, cfg, schema, direct as any, queues as any, refunds)
+  const queues = { refreshPriorities: async () => { if (queueFails-- > 0) throw new Error('queue unavailable') } }
+  refunds = new RefundsService(pool, cfg, schema, queues as any)
+  billing = new BillingService(pool, cfg, schema, queues as any, refunds)
   credits = new CreditsService(pool, schema)
   Object.assign(refunds, { client: fake }); Object.assign(billing, { client: fake })
 }, 30_000)
-afterAll(async () => {
-  if (admin) { await pool.end(); await admin.query(`DROP DATABASE "${database}"`); await admin.end() }
-  else await memory!.close()
-})
+afterAll(async () => { await pool.end() })
 
 const event = (type: string, id: string, eventId = `evt_${randomUUID()}`) => ({ id: eventId, livemode: false, type, data: { object: { id } } }) as Stripe.Event
 async function user() {
   const id = randomUUID()
-  await pool.query(`INSERT INTO public."user"(id,name,email,"createdAt","updatedAt",stripe_customer_id,stripe_account_id,stripe_mode)
-    VALUES($1,$1,$2,now(),now(),$3,'acct_refunds','test')`, [id, `${id}@test.invalid`, `cus_${id}`])
+  await pool.query(`INSERT INTO "user"(id,name,email,stripe_customer_id,stripe_account_id,stripe_mode)
+    VALUES($1,$1,$2,$3,'acct_refunds','test')`, [id, `${id}@test.invalid`, `cus_${id}`])
   return id
 }
 function charge(userId: string, amount = 1000) {
@@ -125,7 +101,7 @@ async function sub(userId: string, yearly = false) {
   await billing.apply({ ...event('invoice.paid', invoiceId), data: { object: { id: invoiceId, customer: c.customer } } } as any)
   return { id, c }
 }
-async function due() { await pool.query("UPDATE public.lb_billing_actions SET available_at=now() WHERE status='pending'"); await refunds.retry() }
+async function due() { await pool.query("UPDATE lb_billing_actions SET available_at=$1 WHERE status='pending'", [new Date().toISOString()]); await refunds.retry() }
 async function spend(userId: string, walletAmount: number) {
   expect(await credits.charge(userId, { kind: 'message', credits: 30 + walletAmount, idempotencyKey: randomUUID() })).toBe(true)
 }
@@ -134,8 +110,8 @@ test('full pack refund revokes all unspent credits without rewriting the grant',
   const u = await user(), c = await pack(u)
   await deliver(refund(c, 1000))
   expect(await credits.balanceOf(u)).toMatchObject({ bonus: 0, debt: 0, lockedPurchased: 0 })
-  expect((await pool.query('SELECT credits FROM public.lb_credit_grants WHERE user_id=$1', [u])).rows[0].credits).toBe(200)
-  expect((await pool.query('SELECT revoked_unused_credits FROM public.lb_credit_reversals WHERE user_id=$1', [u])).rows[0].revoked_unused_credits).toBe(200)
+  expect((await pool.query('SELECT credits FROM lb_credit_grants WHERE user_id=$1', [u])).rows[0].credits).toBe(200)
+  expect((await pool.query('SELECT revoked_unused_credits FROM lb_credit_reversals WHERE user_id=$1', [u])).rows[0].revoked_unused_credits).toBe(200)
 })
 
 test('used purchase becomes debt; gifts are protected, and later purchases settle debt first', async () => {
@@ -164,7 +140,7 @@ test('cumulative partial refunds use floor and do not double count repeated/olde
   expect((await credits.balanceOf(u)).bonus).toBe(100)
   await deliver(refund(c, 500))
   expect(await credits.balanceOf(u)).toMatchObject({ bonus: 0, debt: 0 })
-  expect((await pool.query('SELECT sum(revoked_unused_credits)::int AS n FROM public.lb_credit_reversals WHERE user_id=$1', [u])).rows[0].n).toBe(200)
+  expect((await pool.query('SELECT sum(revoked_unused_credits) AS n FROM lb_credit_reversals WHERE user_id=$1', [u])).rows[0].n).toBe(200)
 })
 
 test('refunds pending or failed never revoke; pagination accounts for every successful refund', async () => {
@@ -189,11 +165,11 @@ test('a refund delivered before the paid webhook automatically recovers after th
     const r = refund(c, 1000), evt = event('refund.created', r.id)
     eventId = evt.id
     await billing.apply(evt); await refunds.retry()
-    expect((await pool.query('SELECT status FROM public.lb_billing_actions WHERE action_key=$1', [`event:${evt.id}`])).rows[0].status).toBe('pending')
+    expect((await pool.query('SELECT status FROM lb_billing_actions WHERE action_key=$1', [`event:${evt.id}`])).rows[0].status).toBe('pending')
   })
   expect((await credits.balanceOf(u)).bonus).toBe(0)
   await due()
-  expect((await pool.query('SELECT status FROM public.lb_billing_actions WHERE action_key=$1', [`event:${eventId}`])).rows[0].status).toBe('complete')
+  expect((await pool.query('SELECT status FROM lb_billing_actions WHERE action_key=$1', [`event:${eventId}`])).rows[0].status).toBe('complete')
 })
 
 test('purchased credits freeze while debt exists; gifts can still fund work', async () => {
@@ -216,7 +192,7 @@ test('Refund API failures persist retryable work and duplicate webhook cannot du
   expect(await billing.apply(evt)).toBe(true)
   await refunds.retry()
   expect((await credits.balanceOf(u)).bonus).toBe(125)
-  expect((await pool.query('SELECT status,attempts FROM public.lb_billing_actions WHERE action_key=$1', [`event:${evt.id}`])).rows[0]).toMatchObject({ status: 'pending', attempts: 1 })
+  expect((await pool.query('SELECT status,attempts FROM lb_billing_actions WHERE action_key=$1', [`event:${evt.id}`])).rows[0]).toMatchObject({ status: 'pending', attempts: 1 })
   expect(await billing.apply(evt)).toBe(false)
   await due()
   expect(await credits.balanceOf(u)).toMatchObject({ bonus: 0, debt: 75 })
@@ -227,17 +203,15 @@ test('Refund API failures persist retryable work and duplicate webhook cannot du
 test('a failed reversal transaction keeps wallet intact, persists refund facts and retries atomically', async () => {
   const u = await user(), c = await pack(u), r = refund(c, 1000)
   const suffix = randomUUID().replaceAll('-', '')
-  await pool.query(`CREATE FUNCTION public.refund_fail_${suffix}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-    IF NEW.user_id='${u}' THEN RAISE EXCEPTION 'simulated reversal storage failure'; END IF; RETURN NEW; END $$`)
-  await pool.query(`CREATE TRIGGER refund_fail_${suffix} BEFORE INSERT ON public.lb_credit_reversals FOR EACH ROW EXECUTE FUNCTION public.refund_fail_${suffix}()`)
+  await pool.query(`CREATE TRIGGER refund_fail_${suffix} BEFORE INSERT ON lb_credit_reversals
+    FOR EACH ROW WHEN NEW.user_id='${u}' BEGIN SELECT RAISE(ABORT, 'simulated reversal storage failure'); END`)
   try {
     await deliver(r)
     expect((await credits.balanceOf(u)).bonus).toBe(200)
-    expect((await pool.query('SELECT * FROM public.lb_billing_refunds WHERE stripe_refund_id=$1', [r.id])).rowCount).toBe(1)
-    expect((await pool.query('SELECT * FROM public.lb_credit_reversals WHERE user_id=$1', [u])).rowCount).toBe(0)
+    expect((await pool.query('SELECT * FROM lb_billing_refunds WHERE stripe_refund_id=$1', [r.id])).rowCount).toBe(1)
+    expect((await pool.query('SELECT * FROM lb_credit_reversals WHERE user_id=$1', [u])).rowCount).toBe(0)
   } finally {
-    await pool.query(`DROP TRIGGER refund_fail_${suffix} ON public.lb_credit_reversals`)
-    await pool.query(`DROP FUNCTION public.refund_fail_${suffix}()`)
+    await pool.query(`DROP TRIGGER refund_fail_${suffix}`)
   }
   await due()
   expect((await credits.balanceOf(u)).bonus).toBe(0)
@@ -246,9 +220,9 @@ test('a failed reversal transaction keeps wallet intact, persists refund facts a
 test('exhausted external retries stop for explicit manual review', async () => {
   const u = await user(), c = await pack(u), r = refund(c, 1000), evt = event('refund.created', r.id)
   await billing.apply(evt)
-  await pool.query('UPDATE public.lb_billing_actions SET attempts=19 WHERE action_key=$1', [`event:${evt.id}`])
+  await pool.query('UPDATE lb_billing_actions SET attempts=19 WHERE action_key=$1', [`event:${evt.id}`])
   refundApiFails = 1; await refunds.retry()
-  expect((await pool.query('SELECT status,attempts FROM public.lb_billing_actions WHERE action_key=$1', [`event:${evt.id}`])).rows[0]).toMatchObject({ status: 'manual_review', attempts: 20 })
+  expect((await pool.query('SELECT status,attempts FROM lb_billing_actions WHERE action_key=$1', [`event:${evt.id}`])).rows[0]).toMatchObject({ status: 'manual_review', attempts: 20 })
   await expect(refunds.retryReviewed(`event:${evt.id}`, 'admin', '')).rejects.toThrow('reason')
   await refunds.retryReviewed(`event:${evt.id}`, 'admin', 'Stripe API restored')
   await refunds.retry()
@@ -257,11 +231,11 @@ test('exhausted external retries stop for explicit manual review', async () => {
 
 test('maintenance pause accepts the refund inbox but holds wallet mutations until resumed', async () => {
   const u = await user(), c = await pack(u), r = refund(c, 1000)
-  await pool.query('UPDATE public.lb_billing_control SET paused=true WHERE id=1')
+  await pool.query('UPDATE lb_billing_control SET paused=1 WHERE id=1')
   try {
     await deliver(r)
     expect((await credits.balanceOf(u)).bonus).toBe(200)
-  } finally { await pool.query('UPDATE public.lb_billing_control SET paused=false WHERE id=1') }
+  } finally { await pool.query('UPDATE lb_billing_control SET paused=0 WHERE id=1') }
   await refunds.retry()
   expect((await credits.balanceOf(u)).bonus).toBe(0)
 })
@@ -269,19 +243,18 @@ test('maintenance pause accepts the refund inbox but holds wallet mutations unti
 test('full Pro invoice refund revokes locally even if remote cancellation and permission sync fail', async () => {
   const u = await user(), s = await sub(u)
   expect((await credits.balanceOf(u)).plan).toBe('pro')
-  cancelFailures.add(s.id); directFailures.add(u); queueFails = 1
+  cancelFailures.add(s.id); queueFails = 1
   await deliver(refund(s.c, 2500))
   expect((await credits.balanceOf(u)).plan).toBe('free')
   expect(subscriptions.get(s.id).status).toBe('active')
   // Late invoice/subscription events cannot restore the refunded subscription.
   await billing.apply({ ...event('customer.subscription.updated', s.id), data: { object: { id: s.id, customer: s.c.customer } } } as any)
   expect((await credits.balanceOf(u)).plan).toBe('free')
-  cancelFailures.delete(s.id); directFailures.delete(u)
+  cancelFailures.delete(s.id)
   await due()
   expect(subscriptions.get(s.id).status).toBe('canceled')
   expect(canceled.filter(id => id === s.id)).toHaveLength(1)
-  expect(directSynced).toContain(u)
-  expect((await pool.query("SELECT * FROM public.lb_billing_actions WHERE user_id=$1 AND status<>'complete'", [u])).rows).toHaveLength(0)
+  expect((await pool.query("SELECT * FROM lb_billing_actions WHERE user_id=$1 AND status<>'complete'", [u])).rows).toHaveLength(0)
 })
 
 test('partial annual Pro refund retains rights until cumulative full invoice refund', async () => {
@@ -296,13 +269,13 @@ test('partial annual Pro refund retains rights until cumulative full invoice ref
 
 test('old subscription refund leaves replacement subscription and manual Business intact', async () => {
   const u = await user(), old = await sub(u), replacement = await sub(u)
-  await pool.query('UPDATE public."user" SET stripe_subscription_id=$2 WHERE id=$1', [u, replacement.id])
+  await pool.query('UPDATE "user" SET stripe_subscription_id=$2 WHERE id=$1', [u, replacement.id])
   await deliver(refund(old.c, 2500))
   expect((await credits.balanceOf(u)).plan).toBe('pro')
   expect(canceled).not.toContain(replacement.id)
   await credits.setPlan(u, 'business')
   await deliver(refund(replacement.c, 2500))
-  expect((await pool.query('SELECT plan FROM public."user" WHERE id=$1', [u])).rows[0].plan).toBe('business')
+  expect((await pool.query('SELECT plan FROM "user" WHERE id=$1', [u])).rows[0].plan).toBe('business')
   expect((await credits.balanceOf(u)).plan).toBe('business')
 })
 
@@ -316,13 +289,13 @@ test('open/won disputes are review-only; lost Pro dispute revokes without invent
   expect((await credits.balanceOf(u)).plan).toBe('pro')
   dispute.status = 'lost'; await deliver(dispute, 'charge.dispute.closed')
   expect((await credits.balanceOf(u)).plan).toBe('free')
-  expect((await pool.query('SELECT * FROM public.lb_billing_refunds WHERE stripe_charge_id=$1', [s.c.id])).rows).toHaveLength(0)
+  expect((await pool.query('SELECT * FROM lb_billing_refunds WHERE stripe_charge_id=$1', [s.c.id])).rows).toHaveLength(0)
 })
 
 test('historical unassociated purchase is reviewed and never deducts protected opening balance', async () => {
   const u = await user(), c = charge(u), r = refund(c, 1000)
-  await pool.query('UPDATE public."user" SET credits_bonus=150 WHERE id=$1', [u])
-  await pool.query("INSERT INTO public.lb_credit_grants(user_id,credits,source,amount_usd,ref) VALUES($1,200,'purchase',10,'legacy_'||$1)", [u])
+  await pool.query('UPDATE "user" SET credits_bonus=150 WHERE id=$1', [u])
+  await pool.query("INSERT INTO lb_credit_grants(user_id,credits,source,amount_usd,ref) VALUES($1,200,'purchase',10,'legacy_'||$1)", [u])
   await deliver(r)
   expect(await credits.balanceOf(u)).toMatchObject({ bonus: 150, debt: 0 })
   const overview = await refunds.overview()
@@ -337,19 +310,19 @@ test('admin debt forgiveness is separate, idempotent, and cannot exceed actual d
   await refunds.forgiveDebt(u, 25, key, 'admin@test.invalid', 'same operation')
   expect((await credits.balanceOf(u)).debt).toBe(50)
   await expect(refunds.forgiveDebt(u, 51, randomUUID(), 'admin', 'reviewed')).rejects.toThrow('exceeds')
-  expect((await pool.query('SELECT * FROM public.lb_credit_debt_entries WHERE entry_key=$1', [`admin:${key}`])).rows).toHaveLength(1)
+  expect((await pool.query('SELECT * FROM lb_credit_debt_entries WHERE entry_key=$1', [`admin:${key}`])).rows).toHaveLength(1)
 })
 
 test('expired worker lease recovers after restart and manual retries record the reviewer', async () => {
   const u = await user(), c = await pack(u), r = refund(c, 1000), evt = event('refund.created', r.id)
   await billing.apply(evt)
-  await pool.query("UPDATE public.lb_billing_actions SET status='running',lease_until=now()-interval '1 second' WHERE action_key=$1", [`event:${evt.id}`])
+  await pool.query("UPDATE lb_billing_actions SET status='running',lease_until=$2 WHERE action_key=$1", [`event:${evt.id}`, new Date(Date.now() - 1000).toISOString()])
   await refunds.retry()
   expect((await credits.balanceOf(u)).bonus).toBe(0)
   const unknown = event('charge.refunded', charge(u).id)
   await billing.apply(unknown); await refunds.retry()
   await refunds.retryReviewed(`event:${unknown.id}`, 'reviewer@test.invalid', 'checked records')
-  expect((await pool.query('SELECT actor FROM public.lb_billing_admin_audit WHERE action_key=$1', [`event:${unknown.id}`])).rows[0].actor).toBe('reviewer@test.invalid')
+  expect((await pool.query('SELECT actor FROM lb_billing_admin_audit WHERE action_key=$1', [`event:${unknown.id}`])).rows[0].actor).toBe('reviewer@test.invalid')
 })
 
 test('wrong-mode refund events and customer mismatches never change a wallet', async () => {
@@ -368,40 +341,5 @@ test('concurrent spending and refunds serialize without negative balances or dup
   const b = await credits.balanceOf(u)
   expect(b.bonus).toBe(0)
   expect([0, 75]).toContain(b.debt)
-  expect((await pool.query('SELECT count(*)::int AS n FROM public.lb_credit_reversals WHERE user_id=$1', [u])).rows[0].n).toBe(1)
-})
-
-test.skipIf(!url)('real PostgreSQL refund disables login, terminates existing direct connections and keeps project data', async () => {
-  const u = await user(), s = await sub(u), projectId = 'refund_' + randomUUID().replaceAll('-', '')
-  const current = new URL(url!); current.pathname = '/' + database
-  const directCfg = ConfigService.of({ ...cfg.env, DATABASE_URL: current.href, DATABASE_PUBLIC_HOST: current.hostname,
-    DATABASE_PUBLIC_PORT: Number(current.port || 5432), DATABASE_PUBLIC_NAME: database, DATABASE_PUBLIC_SSLMODE: 'disable' })
-  const direct = new DirectDatabaseService(pool, directCfg, schema, new LimitsService(pool, directCfg, schema))
-  await pool.query('UPDATE public.lb_billing_control SET storage_ready=true WHERE id=1')
-  await pool.query('INSERT INTO public.lb_projects(id,owner_id,ir) VALUES($1,$2,$3)', [projectId, u, '{}'])
-  await pool.query(`CREATE SCHEMA "p_${projectId}"`)
-  await pool.query(`CREATE TABLE "p_${projectId}".kept_data(id integer)`)
-  await pool.query(`INSERT INTO "p_${projectId}".kept_data VALUES(1)`)
-  const ctx = { user: { id: u }, project: { id: projectId } } as any
-  const info = await direct.create(ctx)
-  const readUrl = new URL(current); readUrl.username = info.username; readUrl.password = info.password
-  const client = new pg.Client({ connectionString: readUrl.href })
-  client.on('error', () => {}) // The refund intentionally terminates this session.
-  try {
-    await client.connect()
-    expect((await client.query(`SELECT * FROM "p_${projectId}".kept_data`)).rows).toHaveLength(1)
-    const handler = new RefundsService(pool, cfg, schema, direct, { refreshPriorities: async () => {} } as any)
-    Object.assign(handler, { client: fake })
-    const r = refund(s.c, 2500)
-    await handler.accept(event('refund.created', r.id)); await handler.retry()
-    expect((await pool.query('SELECT rolcanlogin FROM pg_roles WHERE rolname=$1', [info.username])).rows[0].rolcanlogin).toBe(false)
-    await expect(client.query('SELECT 1')).rejects.toThrow()
-    expect((await pool.query(`SELECT * FROM "p_${projectId}".kept_data`)).rows).toHaveLength(1)
-    expect((await pool.query('SELECT enabled FROM public.lb_direct_connections WHERE project_id=$1', [projectId])).rows[0].enabled).toBe(false)
-  } finally {
-    await client.end().catch(() => {})
-    await pool.query(`DROP SCHEMA "p_${projectId}" CASCADE`)
-    await pool.query(`DROP OWNED BY "${info.username}"`)
-    await pool.query(`DROP ROLE "${info.username}"`)
-  }
+  expect((await pool.query('SELECT count(*) AS n FROM lb_credit_reversals WHERE user_id=$1', [u])).rows[0].n).toBe(1)
 })

@@ -1,23 +1,25 @@
 import 'reflect-metadata'
 import { afterAll, expect, test } from 'bun:test'
-import { PGlite } from '@electric-sql/pglite'
+import { localPool } from '@lovbase/core/platformdb/local'
 import { ModelMeterService } from '../src/modules/billing/model-meter.service'
 import { RatesService } from '../src/modules/billing/rates.service'
 
-const db = new PGlite()
-afterAll(() => db.close())
+const pool = localPool(':memory:')
+afterAll(() => pool.end())
 
 test('turn ledger includes delegated models and container costs exactly once, with user isolation', async () => {
-  await db.exec(`CREATE TABLE lb_generation_runs(id text,parent_run_id text,user_id text,container_credits int,container_cost float8,container_ms bigint);
-    CREATE TABLE lb_model_requests(run_id text,user_id text,usage jsonb,credits int,cost_usd float8,pricing jsonb);
-    INSERT INTO lb_generation_runs VALUES ('child','turn','u',2,0.01,30000),('foreign','turn','other',1000,10,1);
-    INSERT INTO lb_model_requests VALUES
+  for (const sql of [
+    `CREATE TABLE lb_generation_runs(id TEXT,parent_run_id TEXT,user_id TEXT,container_credits INTEGER,container_cost REAL,container_ms INTEGER)`,
+    `CREATE TABLE lb_model_requests(run_id TEXT,user_id TEXT,usage TEXT,credits INTEGER,cost_usd REAL,pricing TEXT)`,
+    `INSERT INTO lb_generation_runs VALUES ('child','turn','u',2,0.01,30000),('foreign','turn','other',1000,10,1)`,
+    `INSERT INTO lb_model_requests VALUES
       ('turn','u','{"inTokens":1000,"outTokens":50,"cachedTokens":800}',3,0.02,'{"fallback":false}'),
       ('child','u','{"inTokens":2000,"outTokens":100,"cachedTokens":1500}',5,0.03,'{"fallback":true}'),
       ('turn','u',null,0,0,null),
       ('unrelated','u','{"inTokens":999999}',900,9,null),
-      ('turn','other','{"inTokens":999999}',900,9,null);`)
-  const meter = new ModelMeterService({ query: (sql: string, params: any[]) => db.query(sql, params) } as any, {} as any, {} as any, {} as any)
+      ('turn','other','{"inTokens":999999}',900,9,null)`,
+  ]) await pool.query(sql)
+  const meter = new ModelMeterService(pool, {} as any, {} as any, {} as any)
   expect(await meter.summarizeRun('turn', 'u')).toEqual({
     runId: 'turn', requests: 3, unmeasuredRequests: 1, inTokens: 3000, outTokens: 150, cachedTokens: 2300,
     modelCredits: 8, containerCredits: 2, credits: 10, modelCostUsd: 0.05, containerCostUsd: 0.01, containerMs: 30000, fallbackRequests: 1,

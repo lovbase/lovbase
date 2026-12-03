@@ -29,11 +29,11 @@ function Consent() {
       <p className="text-sm leading-6">{t('mcpServer.consentIntro','This client is requesting access to all projects you own, including future projects:')}</p>
       <ul className="list-disc pl-5 text-sm leading-7 space-y-1">
         <li>{t('mcpServer.permProjects','View and create projects and applications')}</li>
-        <li>{t('mcpServer.permData','Read and modify database records and propose schema changes')}</li>
+        <li>{t('mcpServer.permData','Read and modify database records and change the schema; schema changes can be undone in Lovbase')}</li>
         <li>{t('mcpServer.permCode','Read and edit application source code, build, preview and publish')}</li>
         <li>{t('mcpServer.permAgent','Run the Lovbase Agent using your conversation and credits')}</li>
       </ul>
-      <p className="text-xs text-fg-dim leading-6">{t('mcpServer.consentBoundary','Project and application deletion, unpublishing, and destructive schema confirmations stay in Lovbase. Revoke access at any time in Account settings.')}</p>
+      <p className="text-xs text-fg-dim leading-6">{t('mcpServer.consentBoundary','Project and application deletion and unpublishing stay in Lovbase. Revoke access at any time in Account settings.')}</p>
       {error && <p role="alert" className="text-sm text-warn">{error}</p>}
       <div className="flex justify-end gap-3"><Button variant="outline" disabled={busy} onClick={() => void submit(false)}>{t('mcpServer.deny','Deny')}</Button><Button disabled={busy} onClick={() => void submit(true)}>{busy ? '…' : t('mcpServer.authorize','Authorize')}</Button></div>
     </div>

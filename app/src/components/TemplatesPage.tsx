@@ -66,7 +66,7 @@ function TemplateIntro({ template, onOpen }: { template: Template; onOpen: () =>
           ))}
         </ul>
         <p className="text-[14.5px] leading-[1.7] text-fg-dim mt-5 max-w-[32rem]">
-          {t('tpl.page.note', 'A working app on its own Postgres database, with sample data already in it. Try it here, then remix it into a project of your own.')}
+          {t('tpl.page.note', 'A working app on its own database, with sample data already in it. Try it here, then remix it into a project of your own.')}
         </p>
         <div className="flex flex-wrap items-center gap-4 mt-8">
           <button type="button" onClick={onOpen}

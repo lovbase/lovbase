@@ -1,6 +1,7 @@
 import { LimitsService } from '../limits/limits.service'
 import { parseKey } from './keys'
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable } from '../../di'
+import { Logger } from '../../common/logger'
 import { AwsClient } from 'aws4fetch'
 import { ConfigService } from '../../config/config.service'
 

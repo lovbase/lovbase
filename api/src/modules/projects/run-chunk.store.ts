@@ -1,79 +1,69 @@
-import { Injectable, Logger } from '@nestjs/common'
-import Redis from 'ioredis'
+import { Inject, Injectable, Optional } from '../../di'
 import { ConfigService } from '../../config/config.service'
+import { RunLog, type RunChunk } from '@lovbase/core/runtime'
+import { LocalEngine } from '@lovbase/core/projectdb/local'
+import { CLOUDFLARE, stubOf, type CloudflareBindings, type RunStreamStub } from '../../runtime/cloudflare'
 
-type Entry = [string, string[]]
-export type RunChunk = { id: string; kind: string; chunk: string }
+export type { RunChunk } from '@lovbase/core/runtime'
 
-// Explicit IDs make retries idempotent. Reject missing history and bound memory without
-// trimming the prefix that the UI protocol needs to reconstruct the message.
-const APPEND = `
-local key, id, kind, chunk = KEYS[1], ARGV[1], ARGV[2], ARGV[3]
-local existing = redis.call('XRANGE', key, id, id)
-if #existing > 0 then
-  local fields = existing[1][2]
-  if fields[2] ~= kind or fields[4] ~= chunk then return redis.error_reply('conflicting chunk') end
-  redis.call('EXPIRE', key, ARGV[4])
-  return id
-end
-local last = redis.call('XREVRANGE', key, '+', '-', 'COUNT', 1)
-local total = string.len(chunk)
-if kind == 'start' then
-  if #last > 0 then return redis.error_reply('run already exists') end
-else
-  if #last == 0 then return redis.error_reply('run expired') end
-  if last[1][1] ~= ARGV[6] then return redis.error_reply('chunk sequence gap') end
-  if last[1][2][2] == 'end' then return redis.error_reply('run already ended') end
-  total = total + tonumber(last[1][2][6])
-end
-if total > tonumber(ARGV[5]) then return redis.error_reply('run recording exceeds byte limit') end
-redis.call('XADD', key, id, 'kind', kind, 'chunk', chunk, 'bytes', total)
-redis.call('EXPIRE', key, ARGV[4])
-return id
-`
+// ── Live run recordings ──
+// Every chunk an agent turn streams is recorded so a reconnecting browser can replay the run and
+// follow it (core/src/runtime/runlog.ts has the rules). On Cloudflare each run is its own
+// RunStream Durable Object; locally (one process) the recordings live in memory.
+
+type Backend = {
+  write(runId: string, n: number, kind: string, chunk: string): Promise<void>
+  touch(runId: string): Promise<boolean>
+  discard(runId: string): Promise<void>
+  available(runId: string): Promise<boolean>
+  read(runId: string, cursor: string): Promise<RunChunk[]>
+}
+
+const POLL_MS = 150
+const BLOCK_MS = 1000
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 @Injectable()
 export class RunChunkStore {
-  private readonly log = new Logger('run-chunks')
-  private readonly client: Redis
-  private connecting: Promise<void> | null = null
+  private readonly backend: Backend
   private closed = false
-  private readonly readers = new Set<Redis>()
+  /** Locally, the in-memory database holding the recordings (tests look inside it). */
+  readonly localEngine?: LocalEngine
 
-  constructor(private readonly cfg: ConfigService) { this.client = this.connection() }
-
-  private connection(): Redis {
-    const client = new Redis(this.cfg.env.REDIS_URL, {
-      lazyConnect: true,
-      enableOfflineQueue: false,
-      maxRetriesPerRequest: 1,
-      connectTimeout: 1500,
-      commandTimeout: 3000,
-      retryStrategy: () => null,
-    })
-    // Operations report failures; never log credentials from a connection URL.
-    client.on('error', () => {})
-    return client
-  }
-
-  private async ready() {
-    if (this.closed) throw new Error('run recording store closed')
-    if (this.client.status === 'ready') return
-    this.connecting ??= this.client.connect().finally(() => { this.connecting = null })
-    await this.connecting
-  }
-
-  private key(runId: string) { return `lb:run:{${runId}}:chunks` }
-
-  private async write(runId: string, index: number, kind: string, chunk = '') {
-    await this.ready()
-    const args = [this.key(runId), `${index}-0`, kind, chunk,
-      this.cfg.env.RUN_CHUNKS_TTL_SECONDS, this.cfg.env.RUN_CHUNKS_MAX_BYTES, `${index - 1}-0`]
-    // A timed-out write may have succeeded. The same ID cannot duplicate its bytes.
-    try { await this.client.eval(APPEND, 1, ...args) } catch (err) {
-      if (!(err instanceof Error) || !/timeout/i.test(err.message)) throw err
-      await this.client.eval(APPEND, 1, ...args)
+  constructor(cfg: ConfigService, @Optional() @Inject(CLOUDFLARE) cf?: CloudflareBindings) {
+    const ttlMs = cfg.env.RUN_CHUNKS_TTL_SECONDS * 1000, maxBytes = cfg.env.RUN_CHUNKS_MAX_BYTES
+    if (cf?.RunStream) {
+      const ns = cf.RunStream
+      const stub = (runId: string): RunStreamStub => stubOf(ns, runId)
+      this.backend = {
+        write: async (runId, n, kind, chunk) => {
+          const r = await stub(runId).write(runId, n, kind, chunk, ttlMs, maxBytes)
+          if (r && 'error' in r) throw new Error(r.error)
+        },
+        touch: (runId) => stub(runId).touch(runId, ttlMs),
+        discard: (runId) => stub(runId).discard(runId),
+        available: (runId) => stub(runId).available(runId),
+        read: (runId, cursor) => stub(runId).read(runId, cursor, 64),
+      }
+    } else {
+      this.localEngine = new LocalEngine(':memory:')
+      const log = new RunLog(this.localEngine)
+      this.backend = {
+        write: async (runId, n, kind, chunk) => log.write(runId, n, kind, chunk, { ttlMs, maxBytes }),
+        touch: async (runId) => log.touch(runId, ttlMs),
+        discard: async (runId) => { log.discard(runId) },
+        available: async (runId) => log.available(runId),
+        read: async (runId, cursor) => log.read(runId, cursor, 64),
+      }
+      // Expired recordings are dropped even if nobody reads them again.
+      const sweep = setInterval(() => log.sweep(), 60_000)
+      ;(sweep as { unref?: () => void }).unref?.()
     }
+  }
+
+  private async write(runId: string, n: number, kind: string, chunk = '') {
+    if (this.closed) throw new Error('run recording store closed')
+    await this.backend.write(runId, n, kind, chunk)
   }
 
   begin(runId: string) { return this.write(runId, 1, 'start') }
@@ -81,51 +71,34 @@ export class RunChunkStore {
   finish(runId: string, count: number) { return this.write(runId, count + 2, 'end') }
 
   async touch(runId: string) {
-    await this.ready()
-    if (!await this.client.expire(this.key(runId), this.cfg.env.RUN_CHUNKS_TTL_SECONDS))
-      throw new Error('run recording expired')
+    if (!await this.backend.touch(runId)) throw new Error('run recording expired')
   }
 
   async discard(runId: string) {
-    try { await this.ready(); await this.client.del(this.key(runId)) } catch {
-      this.log.warn(`could not discard recording for ${runId}; TTL will remove it`)
-    }
+    try { await this.backend.discard(runId) } catch { /* expiry removes it anyway */ }
   }
 
   async available(runId: string): Promise<boolean> {
-    try {
-      await this.ready()
-      const first = await this.client.xrange(this.key(runId), '-', '+', 'COUNT', 1)
-      return first[0]?.[0] === '1-0' && first[0]?.[1]?.[1] === 'start'
-    } catch { return false }
+    try { return await this.backend.available(runId) } catch { return false }
   }
 
-  /** Each reader has its own connection and cursor: BLOCK must not block writers or peers. */
+  /** A cursor over one run. A blocking read waits up to a second for something new. */
   async reader(runId: string) {
     if (this.closed) throw new Error('run recording store closed')
-    const client = this.connection()
-    this.readers.add(client)
-    const close = () => { this.readers.delete(client); client.disconnect() }
-    try { await client.connect() } catch (err) { close(); throw err }
+    let open = true
     return {
       read: async (cursor: string, block = true): Promise<RunChunk[]> => {
-        const result = block
-          ? await client.xread('COUNT', 64, 'BLOCK', 1000, 'STREAMS', this.key(runId), cursor)
-          : await client.xread('COUNT', 64, 'STREAMS', this.key(runId), cursor)
-        return ((result?.[0]?.[1] ?? []) as Entry[]).map(([id, fields]) => {
-          const data = Object.fromEntries(Array.from({ length: fields.length / 2 }, (_, i) => [fields[i * 2], fields[i * 2 + 1]]))
-          return { id, kind: data.kind, chunk: data.chunk }
-        })
+        const deadline = Date.now() + (block ? BLOCK_MS : 0)
+        for (;;) {
+          const got = await this.backend.read(runId, cursor)
+          if (got.length || !open || this.closed || Date.now() >= deadline) return got
+          await sleep(POLL_MS)
+        }
       },
-      close,
+      close: () => { open = false },
     }
   }
 
   /** Called after TurnService has drained in-flight recordings. */
-  close() {
-    this.closed = true
-    for (const reader of this.readers) reader.disconnect()
-    this.readers.clear()
-    this.client.disconnect()
-  }
+  close() { this.closed = true }
 }

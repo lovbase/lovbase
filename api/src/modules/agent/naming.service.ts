@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable } from '../../di'
+import { Logger } from '../../common/logger'
 import type { UIMessage } from 'ai'
 import { AppsService, DEFAULT_APP_NAME } from '../apps/apps.service'
 import { LlmService } from '../llm/llm.service'

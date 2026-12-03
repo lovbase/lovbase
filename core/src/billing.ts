@@ -134,7 +134,7 @@ export const CONTAINER_USD_PER_MIN = 0.0013
  */
 export const PREVIEW_WINDOW_MIN = 5
 
-/** Managed Postgres, per GB per month. This is a standing cost: the tenant pays it while idle. */
+/** Database storage (each project's SQLite), per GB per month. This is a standing cost: the tenant pays it while idle. */
 export const DB_STORAGE_USD_PER_GB_MONTH = 0.25
 
 /** Object storage holding published apps. Small per app, but it never stops. */

@@ -1,4 +1,4 @@
-# ── Sandbox runner only: the main app lives on Railway, this machine runs the generated apps' containers ──
+# ── Sandbox runner only: the main app runs elsewhere, this machine runs the generated apps' containers ──
 #
 # Why this exists: Cloudflare Containers bill per vCPU-second and memory-second, with no hard spending cap.
 # Moving the sandbox to a fixed-price server leaves Cloudflare with no metered line item of any size,
@@ -7,7 +7,7 @@
 #   docker build -f sandbox/runner/Dockerfile -t lovbase-sandbox:local sandbox   # the image generated apps run in
 #   docker compose -f docker-compose.runner.yml up -d
 #
-# Then in the main app's (Railway) environment variables:
+# Then in the main app's environment (a Worker secret, or the app container's environment):
 #   SANDBOX_URL=https://sandbox.your-domain
 #   SANDBOX_INTERNAL_TOKEN=the same value as INTERNAL_TOKEN below
 #

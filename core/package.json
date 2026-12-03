@@ -1,7 +1,7 @@
 {
   "name": "@lovbase/core",
   "version": "0.1.0",
-  "description": "Natural language to a Postgres schema, by way of an IR with stable ids: renames stay renames and no row is lost.",
+  "description": "Natural language to a working database: one SQLite database per project, described back as entities and fields.",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -10,14 +10,6 @@
     "./ir": {
       "types": "./src/ir.ts",
       "default": "./src/ir.ts"
-    },
-    "./diff": {
-      "types": "./src/diff.ts",
-      "default": "./src/diff.ts"
-    },
-    "./ddl": {
-      "types": "./src/ddl.ts",
-      "default": "./src/ddl.ts"
     },
     "./plans": {
       "types": "./src/plans.ts",
@@ -91,6 +83,26 @@
     "./product-3d": {
       "types": "./src/product-3d.ts",
       "default": "./src/product-3d.ts"
+    },
+    "./projectdb": {
+      "types": "./src/projectdb/index.ts",
+      "default": "./src/projectdb/index.ts"
+    },
+    "./projectdb/local": {
+      "types": "./src/projectdb/local.ts",
+      "default": "./src/projectdb/local.ts"
+    },
+    "./platformdb": {
+      "types": "./src/platformdb/index.ts",
+      "default": "./src/platformdb/index.ts"
+    },
+    "./platformdb/local": {
+      "types": "./src/platformdb/local.ts",
+      "default": "./src/platformdb/local.ts"
+    },
+    "./runtime": {
+      "types": "./src/runtime/index.ts",
+      "default": "./src/runtime/index.ts"
     }
   },
   "dependencies": {

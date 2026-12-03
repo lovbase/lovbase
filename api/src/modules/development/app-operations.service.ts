@@ -1,5 +1,5 @@
 import { LimitsService } from '../limits/limits.service'
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import { randomUUID } from 'node:crypto'
 import { ConfigService } from '../../config/config.service'
 import { DomainError } from '../../common/errors'
@@ -21,7 +21,7 @@ export class AppOperationsService {
     private readonly leases: SandboxLeaseService, private readonly queues: JobQueueService,
     private readonly jobs: JobRepository, private readonly covers: CoversService, private readonly limits: LimitsService) {}
 
-  /** Persist first; the queue reconciler also recovers submissions during a Redis outage. */
+  /** Persist first; the job reconciler re-sends submissions whose queue nudge was lost. */
   async submitPublish(ctx: AppCtx, requestId: string) {
     if (!/^[\w-]{8,100}$/.test(requestId)) throw new DomainError('Invalid publish request ID')
     const input = { requestId: `web:publish:${ctx.user.id}:${requestId}`, projectId: ctx.project.id,

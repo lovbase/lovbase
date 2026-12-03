@@ -1,9 +1,9 @@
-import { Injectable } from '@nestjs/common'
-import type pg from 'pg'
+import { Injectable } from '../../di'
 import type { SkillCatalogueItem } from '@lovbase/core/skills'
 import { DomainError, NotFound } from '../../common/errors'
 import { randomId } from '../../common/ids'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool, type Queryable } from '../../database/pool.provider'
+import { json } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import type { ProjectCtx } from '../auth/access.service'
 import { parseSkill, type Skill } from './skill-format'
@@ -25,7 +25,7 @@ export class SkillsService {
   private readonly defaultIds = this.all.filter(s => !INLINED.has(s.name)).map(s => s.id)
 
   constructor(
-    @InjectPool() private readonly pool: pg.Pool,
+    @InjectPool() private readonly pool: Pool,
     private readonly schema: SchemaService,
   ) {}
 
@@ -64,7 +64,7 @@ export class SkillsService {
     const client = await this.pool.connect()
     try {
       await client.query('BEGIN')
-      await client.query(`INSERT INTO public.lb_project_skills(id,project_id,name,description,body) VALUES($1,$2,$3,$4,$5)`,
+      await client.query(`INSERT INTO lb_project_skills(id,project_id,name,description,body) VALUES($1,$2,$3,$4,$5)`,
         [id, ctx.project.id, skill.name, skill.description, skill.body])
       await this.writeEnabled(client, ctx, id, true)
       await client.query('COMMIT')
@@ -91,9 +91,10 @@ export class SkillsService {
     const client = await this.pool.connect()
     try {
       await client.query('BEGIN')
-      const result = await client.query('DELETE FROM public.lb_project_skills WHERE id=$1 AND project_id=$2 RETURNING id', [id, ctx.project.id])
+      const result = await client.query('DELETE FROM lb_project_skills WHERE id=$1 AND project_id=$2 RETURNING id', [id, ctx.project.id])
       if (!result.rowCount) throw new NotFound('Custom skill not found.')
-      await client.query('UPDATE public.lb_project_skill_preferences SET enabled_ids=array_remove(enabled_ids,$1) WHERE project_id=$2', [id, ctx.project.id])
+      await client.query(`UPDATE lb_project_skill_preferences
+        SET enabled_ids=(SELECT json_group_array(value) FROM json_each(enabled_ids) WHERE value <> $1) WHERE project_id=$2`, [id, ctx.project.id])
       await client.query('COMMIT')
     } catch (error) {
       await client.query('ROLLBACK')
@@ -104,29 +105,31 @@ export class SkillsService {
 
   private async authorize(ctx: ProjectCtx) {
     await this.schema.ready()
-    const result = await this.pool.query('SELECT 1 FROM public.lb_projects WHERE id=$1 AND owner_id=$2', [ctx.project.id, ctx.user.id])
+    const result = await this.pool.query('SELECT 1 FROM lb_projects WHERE id=$1 AND owner_id=$2', [ctx.project.id, ctx.user.id])
     if (!result.rowCount) throw new NotFound('Project not found')
   }
 
   private async state(projectId: string, userId: string) {
     await this.schema.ready()
     const [custom, preferences] = await Promise.all([
-      this.pool.query('SELECT id,name,description,body FROM public.lb_project_skills WHERE project_id=$1 ORDER BY created_at,id', [projectId]),
-      this.pool.query('SELECT enabled_ids FROM public.lb_project_skill_preferences WHERE project_id=$1 AND user_id=$2', [projectId, userId]),
+      this.pool.query('SELECT id,name,description,body FROM lb_project_skills WHERE project_id=$1 ORDER BY created_at,id', [projectId]),
+      this.pool.query('SELECT enabled_ids FROM lb_project_skill_preferences WHERE project_id=$1 AND user_id=$2', [projectId, userId]),
     ])
     const skills: StoredSkill[] = [...this.all, ...custom.rows.map(s => ({ id: s.id, name: s.name, description: s.description, body: s.body, source: 'project' as const }))]
-    const enabled: string[] = preferences.rows[0]?.enabled_ids ?? this.defaultIds
+    const enabled: string[] = preferences.rows[0] ? json<string[]>(preferences.rows[0].enabled_ids, []) : this.defaultIds
     return { skills, enabled }
   }
 
-  private async writeEnabled(db: Pick<pg.Pool, 'query'>, ctx: ProjectCtx, id: string, enabled: boolean) {
+  private async writeEnabled(db: Queryable, ctx: ProjectCtx, id: string, enabled: boolean) {
     const initial = this.defaultIds.filter(value => value !== id)
     if (enabled) initial.push(id)
     // One atomic upsert preserves other selections when tabs change different skills at once.
-    await db.query(`INSERT INTO public.lb_project_skill_preferences(user_id,project_id,enabled_ids) VALUES($1,$2,$3::text[])
-      ON CONFLICT(user_id,project_id) DO UPDATE SET enabled_ids = CASE WHEN $5 THEN
-        array_append(array_remove(lb_project_skill_preferences.enabled_ids,$4),$4)
-        ELSE array_remove(lb_project_skill_preferences.enabled_ids,$4) END`,
+    await db.query(`INSERT INTO lb_project_skill_preferences(user_id,project_id,enabled_ids) VALUES($1,$2,$3)
+      ON CONFLICT(user_id,project_id) DO UPDATE SET enabled_ids = (
+        SELECT json_group_array(value) FROM (
+          SELECT value, CAST(key AS INTEGER) AS k FROM json_each(lb_project_skill_preferences.enabled_ids) WHERE value <> $4
+          UNION ALL SELECT $4, 1e18 WHERE $5
+          ORDER BY k))`,
     [ctx.user.id, ctx.project.id, initial, id, enabled])
   }
 }

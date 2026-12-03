@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable } from '../../di'
+import { Logger } from '../../common/logger'
 import { RunChunkStore } from './run-chunk.store'
 
 const FLUSH_MS = 250
@@ -75,7 +76,7 @@ export class RunStreamService {
     terminalError?: () => Promise<string | null>,
   ): Promise<ReadableStream<Uint8Array> | null> {
     // A queued turn has no stream yet. Its HTTP reader may arrive before a worker writes the start
-    // marker, so keep the blocking Redis reader open while PostgreSQL says the run is active.
+    // marker, so keep the blocking reader open while the job row says the run is active.
     let seenStart = await this.store.available(runId)
     if (!seenStart && (!waitForStart || !await isLive())) {
       const error = waitForStart ? await terminalError?.().catch(() => null) : null
@@ -109,8 +110,8 @@ export class RunStreamService {
               if (seenStart || !waitForStart || !await isLive()) throw new Error('recording expired')
               continue
             }
-            // The end marker can arrive between XREAD timing out and the status query.
-            // Once PostgreSQL says closed, drain Redis once more before declaring a crash.
+            // The end marker can arrive between a blocking read timing out and the status query.
+            // Once the job row says closed, drain the recording once more before declaring a crash.
             stopped = !await isLive()
           }
         } catch (err) {

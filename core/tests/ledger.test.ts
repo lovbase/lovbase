@@ -16,6 +16,9 @@ import {
   type Currency,
   type LedgerData,
 } from '../src/ledger'
+import { ProjectDatabase } from '../src/projectdb/database'
+import { LocalEngine } from '../src/projectdb/local'
+import { ledger } from '../src/projectdb/templates/ledger'
 
 const account = (id: string, kind: AccountKind, currency: Currency = 'USD'): Account => ({
   id,
@@ -164,5 +167,39 @@ describe('reports', () => {
     expect(csv.split('\n')[0]).toBe('date,kind,payee,memo,account,currency,amount,amount_usd')
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`)
     expect(csv.trim().split('\n')).toHaveLength(7)
+  })
+})
+
+describe('ledger handler on SQLite', () => {
+  const install = (now: Date) => {
+    const db = new ProjectDatabase(new LocalEngine(':memory:'))
+    db.atomic(() => ledger.install(db, { locale: 'en', now }))
+    return db
+  }
+
+  test('seeds seven months up to `now`, every entry balanced, typed for the UI', () => {
+    const now = new Date('2026-03-04T12:00:00Z')
+    const data = ledger.read!(install(now), { readOnly: true }) as LedgerData
+    expect(data.readOnly).toBe(true)
+    const days = data.entries.map((e) => e.occurred_on).sort()
+    expect(days[0]).toBe('2025-09-01')
+    expect(days.at(-1)! <= '2026-03-04').toBe(true)
+    expect(data.accounts.every((a) => a.archived === false)).toBe(true)
+    expect(data.budgets.map((b) => b.month).sort().at(-1)).toBe('2026-03')
+    for (const e of data.entries) expect(isBalanced(data.postings.filter((p) => p.entry_id === e.id))).toBe(true)
+    expect(data.postings.every((p) => Number.isInteger(p.amount_cents) && Number.isInteger(p.base_cents))).toBe(true)
+  })
+
+  test('commands keep their codes; the database refuses edits to the books', () => {
+    const db = install(new Date())
+    const data = ledger.read!(db, { readOnly: false }) as LedgerData
+    const find = (name: string) => data.accounts.find((a) => a.name_en === name)!.id
+    const run = (input: Record<string, unknown>) => db.atomic(() => ledger.command!(db, { requestId: crypto.randomUUID(), ...input }))
+    const base = { action: 'record', kind: 'expense', occurredOn: '2026-10-20', payee: '', memo: '', amountCents: 100 }
+    expect(() => run({ ...base, fromAccountId: find('Savings'), toAccountId: find('Savings') })).toThrow('same_account')
+    expect(() => run({ action: 'nope' })).toThrow('invalid_input')
+    const { id } = run({ ...base, fromAccountId: find('Savings'), toAccountId: find('Groceries') }) as { id: string }
+    expect(() => db.query('DELETE FROM entries WHERE id=$1', [id], { scope: 'app' })).toThrow('ledger_append_only')
+    expect(() => db.query('UPDATE postings SET base_cents=1 WHERE entry_id=$1', [id], { scope: 'app' })).toThrow('ledger_append_only')
   })
 })

@@ -1,28 +1,15 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../di'
 import { z } from 'zod'
 
 // ── Every environment variable the backend reads, in one place ──
 // Before this module they were scattered across ten files, each with its own inline default, so
 // nothing failed until the code path that needed a missing value ran. Now the shape is declared
-// once and parsed at boot: a typo in a Railway variable is a startup error, not a 500 at 3am.
+// once and parsed at boot: a typo in a Worker secret is a startup error, not a 500 at 3am.
 
 const Env = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(3008),
 
-  DATABASE_URL: z.string().default('postgres://lovbase:lovbase@localhost:5433/lovbase'),
-  /** Public connection coordinates shown to Pro users. Railway exposes this as a full URL. */
-  DATABASE_PUBLIC_URL: z.string().url().optional(),
-  DATABASE_PUBLIC_HOST: z.string().optional(),
-  DATABASE_PUBLIC_PORT: z.coerce.number().int().min(1).max(65535).optional(),
-  DATABASE_PUBLIC_NAME: z.string().optional(),
-  DATABASE_PUBLIC_SSLMODE: z.enum(['require','verify-full','disable']).optional(),
-  PG_DUMP_PATH: z.string().default('pg_dump'),
-  DATABASE_SQL_URL: z.string().optional(),
-  PG_POOL_MAX: z.coerce.number().default(10),
-  PG_SQL_POOL_MAX: z.coerce.number().default(10),
-  SQL_ROLE_PASSWORD: z.string().default('lovbase_sql'),
-  REDIS_URL: z.string().url().regex(/^rediss?:\/\//).default('redis://localhost:6379'),
   RUN_CHUNKS_TTL_SECONDS: z.coerce.number().int().min(60).default(7200),
   RUN_CHUNKS_MAX_BYTES: z.coerce.number().int().min(8192).default(32 * 1024 * 1024),
   TURN_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
@@ -55,6 +42,12 @@ const Env = z.object({
   ADMIN_EMAILS: z.string().default(''),
 
   SANDBOX_URL: z.string().optional(),
+  // Where the data lives — Lovbase's own database and each project's: `cloudflare` (SQLite
+  // Durable Objects in the sandbox Worker, bound directly or reached at SANDBOX_URL) or `local`
+  // (SQLite files under DATA_DIR — development, tests, self-hosting). No default in production:
+  // guessing `local` on a host with an ephemeral disk would lose everything at the next deploy.
+  DATA: z.enum(['local', 'cloudflare']).optional(),
+  DATA_DIR: z.string().default('.data'),
   SANDBOX_INTERNAL_TOKEN: z.string().default('dev-internal-token'),
   APPS_DOMAIN: z.string().default('lovbase.app'),
 
@@ -101,7 +94,7 @@ const Env = z.object({
 
   // Object storage for chat attachments. Any S3 API will do: R2 in the hosted product, MinIO in
   // the self-hosted compose file. Unset means attachments stay inline, which still works — it is
-  // just the thing that puts base64 in Postgres, so production should always set these.
+  // just the thing that puts base64 in the platform database, so production should always set these.
   S3_ENDPOINT: z.string().optional(),
   S3_BUCKET: z.string().default('lovbase-uploads'),
   /**
@@ -134,7 +127,7 @@ const Env = z.object({
 
   // How many builds may run at once. The hard ceiling is `max_instances` in
   // sandbox/wrangler.jsonc, which is Cloudflare's and needs a Worker deploy to change; this is the
-  // one the application enforces, so it can be turned down from the Railway dashboard in a moment
+  // one the application enforces, so it can be turned down with `wrangler secret put` (or the dashboard) in a moment
   // — during an incident, or while watching the bill — without deploying anything. Keep it at or
   // below the hard ceiling: above it, the extra turns queue inside Cloudflare instead, where the
   // user sees a stall rather than a sentence explaining it.
@@ -160,7 +153,6 @@ export type Env = z.infer<typeof Env>
  */
 const DEV_DEFAULTS: Record<string, string> = {
   BETTER_AUTH_SECRET: 'dev-only-secret-change-me',
-  SQL_ROLE_PASSWORD: 'lovbase_sql',
   SANDBOX_INTERNAL_TOKEN: 'dev-internal-token',
 }
 
@@ -173,6 +165,8 @@ function parse(source: Record<string, string | undefined>): Env {
   const env = parsed.data
   if (env.NODE_ENV === 'production' && !source.STRIPE_MODE)
     throw new Error('Production requires explicit STRIPE_MODE=disabled|test|live')
+  if (env.NODE_ENV === 'production' && !env.DATA)
+    throw new Error('Production requires explicit DATA=cloudflare|local (where the databases live)')
   if (env.STRIPE_MODE !== 'disabled') {
     const required = ['STRIPE_ACCOUNT_ID', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PRICE_PRO_MONTHLY',
       'STRIPE_PRICE_PRO_YEARLY', 'STRIPE_PRICE_CREDITS_SMALL', 'STRIPE_PRICE_CREDITS_MEDIUM',
@@ -214,15 +208,8 @@ export class ConfigService {
   }
 
   get isProduction() { return this.env.NODE_ENV === 'production' }
-
-  /** Connection string for the low-privilege executor role used by the data API. */
-  get sqlUrl(): string {
-    if (this.env.DATABASE_SQL_URL) return this.env.DATABASE_SQL_URL
-    const u = new URL(this.env.DATABASE_URL)
-    u.username = 'lovbase_sql'
-    u.password = this.env.SQL_ROLE_PASSWORD
-    return u.toString()
-  }
+  /** Development and tests default to local files. */
+  get data(): 'local' | 'cloudflare' { return this.env.DATA ?? 'local' }
 
   get billingEnabled() { return this.env.STRIPE_MODE !== 'disabled' && this.env.BILLING_MAINTENANCE !== 'true' }
   get billingOrigin() { return new URL(this.env.BETTER_AUTH_URL).origin }
@@ -260,30 +247,6 @@ export class ConfigService {
   }
   get adminEmails() { return this.env.ADMIN_EMAILS.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean) }
   get quotaMb(): Record<string, number> { return { free: this.env.FREE_QUOTA_MB, pro: this.env.PRO_QUOTA_MB } }
-
-  /**
-   * Coordinates for the read-only connection users may copy into a database client.
-   *
-   * The host form remains useful for self-hosted deployments, while hosted PostgreSQL services
-   * commonly expose a `DATABASE_PUBLIC_URL`. Credentials from that URL are deliberately discarded
-   * before anything reaches the browser.
-   */
-  get databasePublicConnection() {
-    let url: URL | undefined
-    if (this.env.DATABASE_PUBLIC_URL) {
-      try {
-        const parsed = new URL(this.env.DATABASE_PUBLIC_URL)
-        if (parsed.protocol === 'postgres:' || parsed.protocol === 'postgresql:') url = parsed
-      } catch {
-        // The schema rejects malformed URLs; keep this guard for callers that mutate cfg.env in tests.
-      }
-    }
-    const host = this.env.DATABASE_PUBLIC_HOST?.trim() || url?.hostname || ''
-    const port = this.env.DATABASE_PUBLIC_PORT ?? Number(url?.port || 5432)
-    const database = this.env.DATABASE_PUBLIC_NAME?.trim() || url?.pathname.replace(/^\//, '') || ''
-    const sslmode = this.env.DATABASE_PUBLIC_SSLMODE || url?.searchParams.get('sslmode') || 'require'
-    return { configured: !!host, host, port, database, sslmode }
-  }
 
   stripePriceId(plan: string, yearly: boolean): string {
     if (plan !== 'pro') return ''

@@ -149,6 +149,7 @@ export const translate = (locale: Locale, key: string) => words[key as Word]?.[l
 export function errorKey(message: string) {
   if (message in words) return message
   if (message.includes('crm_contact_company')) return 'crm_contact_company'
-  if (/violates|invalid input/i.test(message)) return 'rejected'
+  // SQLite's CHECK / NOT NULL / FOREIGN KEY failures, and the triggers' other rule names.
+  if (/constraint failed|^crm_/i.test(message)) return 'rejected'
   return message || 'generic_error'
 }

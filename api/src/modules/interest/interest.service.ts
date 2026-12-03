@@ -1,6 +1,5 @@
-import { Injectable } from '@nestjs/common'
-import type pg from 'pg'
-import { InjectPool } from '../../database/pool.provider'
+import { Injectable } from '../../di'
+import { InjectPool, type Pool } from '../../database/pool.provider'
 import { SchemaService } from '../../database/schema.service'
 import { randomId } from '../../common/ids'
 
@@ -30,14 +29,14 @@ export type IntentRow = Intent & { email: string | null; plan: string | null }
 
 @Injectable()
 export class InterestService {
-  constructor(@InjectPool() private readonly pool: pg.Pool, private readonly schema: SchemaService) {}
+  constructor(@InjectPool() private readonly pool: Pool, private readonly schema: SchemaService) {}
 
   /** Never throws into the caller: a lost row must not turn a button into an error. */
   async record(userId: string | null, i: { kind: string; target?: string; source: string }) {
     try {
       await this.schema.ready()
       await this.pool.query(
-        `INSERT INTO public.lb_interest (id, user_id, kind, target, source) VALUES ($1, $2, $3, $4, $5)`,
+        `INSERT INTO lb_interest (id, user_id, kind, target, source) VALUES ($1, $2, $3, $4, $5)`,
         ['i' + randomId(11), userId, i.kind, i.target ?? '', i.source])
     } catch { /* the signal is nice to have; the click is not worth failing over */ }
   }
@@ -47,9 +46,9 @@ export class InterestService {
     await this.schema.ready()
     const r = await this.pool.query(
       `SELECT i.*, u.email, u.plan
-         FROM public.lb_interest i
-         LEFT JOIN public."user" u ON u.id = i.user_id
-        ORDER BY i.created_at DESC
+         FROM lb_interest i
+         LEFT JOIN "user" u ON u.id = i.user_id
+        ORDER BY i.created_at DESC, i.rowid DESC
         LIMIT $1`, [limit])
     return r.rows as IntentRow[]
   }
@@ -64,8 +63,8 @@ export class InterestService {
   async summary(): Promise<{ kind: string; target: string; clicks: number; people: number }[]> {
     await this.schema.ready()
     const r = await this.pool.query(
-      `SELECT kind, target, count(*)::int AS clicks, count(DISTINCT user_id)::int AS people
-         FROM public.lb_interest
+      `SELECT kind, target, count(*) AS clicks, count(DISTINCT user_id) AS people
+         FROM lb_interest
         GROUP BY kind, target
         ORDER BY people DESC, clicks DESC`)
     return r.rows

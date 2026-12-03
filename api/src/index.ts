@@ -1,37 +1,40 @@
 import 'reflect-metadata'
-import type { INestApplication, Type } from '@nestjs/common'
-import { createApi } from './bootstrap'
+import type { Token } from './di'
+import { createApi, type Api } from './bootstrap'
 
 // ── What the web app imports ──
-// The API and the React app run in one process, so the app's server functions reach Nest providers
+// The API and the React app run in one process, so the app's server functions reach services
 // directly instead of making an HTTP call to themselves. `useApi` hands over the instance the HTTP
 // server already created, so there is exactly one container — one set of pools, one Better Auth.
 //
 // Nothing here is required for the API to run on its own (see main.ts); this is only the in-process
 // door, and it is the single line to delete if the two ever become separate services.
 
-let instance: INestApplication | null = null
-let booting: Promise<INestApplication> | null = null
+let instance: Api | null = null
+let booting: Promise<Api> | null = null
 
 /** Register the running application (called by the web server once, at startup). */
-export function useApi(app: INestApplication) {
+export function useApi(app: Api) {
   instance = app
 }
 
 /** The application, bootstrapping one on first use if nobody registered one (dev, tests, scripts). */
-export function api(): Promise<INestApplication> {
+export function api(): Promise<Api> {
   if (instance) return Promise.resolve(instance)
   booting ??= createApi().then((app) => (instance = app))
   return booting
 }
 
-/** Resolve a provider. `const projects = await svc(ProjectsService)` */
-export async function svc<T>(token: Type<T>): Promise<T> {
+/** Resolve a service. `const projects = await svc(ProjectsService)` */
+export async function svc<T>(token: Token<T>): Promise<T> {
   return (await api()).get(token)
 }
 
-export { createApi } from './bootstrap'
-export { AppModule } from './app.module'
+export { createApi, API_PATHS } from './bootstrap'
+// The Worker form (app/src/server.ts): the same bundle, so services are the same classes.
+export { workerApi } from './worker-entry'
+export type { WorkerApi, WorkerEnv } from './worker-entry'
+export type { Api, ApiOptions } from './bootstrap'
 export { ConfigService } from './config/config.service'
 export { EventsService } from './common/events.service'
 export { PushService } from './modules/push/push.service'
@@ -77,25 +80,20 @@ export { RowsService } from './modules/data/rows.service'
 export { LimitsService } from './modules/limits/limits.service'
 export { LlmService } from './modules/llm/llm.service'
 export type { LlmConfig, PlatformLlm, TierLlm, TierOption, LlmCatalogEntry, LlmPing } from './modules/llm/llm.service'
-export { ApplyService } from './modules/modeling/apply.service'
-export { GenerateService } from './modules/modeling/generate.service'
-export type { HistoryItem, Turn } from './modules/modeling/generate.service'
-export { ProposeService } from './modules/modeling/propose.service'
-export type { ProposalResult } from './modules/modeling/propose.service'
 export { ConversationService } from './modules/projects/conversation.service'
 export type { RunProgress } from './modules/projects/conversation.service'
 export { FoldersService } from './modules/projects/folders.service'
 export type { Folder } from './modules/projects/folders.service'
-export { ProjectsService, schemaFor } from './modules/projects/projects.service'
+export { ProjectsService } from './modules/projects/projects.service'
 export type { LogEntry, Project } from './modules/projects/project.types'
 export { RatesService } from './modules/billing/rates.service'
-export { RolesService } from './modules/roles/roles.service'
 export { SandboxService } from './modules/sandbox/sandbox.service'
 export { SandboxLeaseService } from './modules/sandbox/sandbox-lease.service'
 export type { SandboxLease, StaleSandboxLease } from './modules/sandbox/sandbox-lease.service'
-export { SqlService } from './modules/sql/sql.service'
-export type { SqlResult, TableInfo } from './modules/sql/sql.service'
-export { PG_POOL, PG_SQL_POOL } from './database/pool.provider'
+export { ProjectDataService } from './modules/projectdb/project-data.service'
+export { ProjectDbService } from './modules/projectdb/project-db.service'
+export type { SqlResult, TableInfo } from '@lovbase/core/projectdb'
+export { PG_POOL } from './database/pool.provider'
 
 // The Express ⇄ fetch bridge, shared with the web server so both speak the same dialect.
 export { requestHeaders, requestUrl, sendFetchResponse, toFetchRequest } from './common/http'
@@ -112,7 +110,6 @@ export { InventoryService } from './modules/templates/inventory.service'
 export { AppOperationsService } from './modules/development/app-operations.service'
 export { McpOAuthService } from './modules/mcp-server/oauth.service'
 
-export { DirectDatabaseService } from './modules/entitlements/direct-database.service'
 
 export { GenerationService } from './modules/agent/generation.service'
 export { Product3dService } from './modules/templates/product-3d.service'

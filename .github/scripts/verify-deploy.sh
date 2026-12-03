@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Confirm the thing that just deployed is actually serving.
 #
-# `railway up --ci` returns when the build log ends, which is not the same as the container being
-# up: a build can succeed and the process still fail to serve. That exact case happened here —
-# Railway injects PORT=8080, the service domain was pointing at 3008, and the result was a green
-# build, a SUCCESS deployment and a 502 for every request. A green pipeline has to mean the site
-# answers, so this asks the site.
+# `wrangler deploy` returns once the upload is accepted, which is not the same as the site
+# answering: a Worker can deploy cleanly and still throw on every request (a missing secret fails
+# the config check at first use, a missing binding fails the first database call). This happened
+# before, on the previous host — a green build, a SUCCESS deployment and a 502 for every request.
+# A green pipeline has to mean the site answers, so this asks the site.
 set -euo pipefail
 
 : "${DEPLOY_URL:?}"

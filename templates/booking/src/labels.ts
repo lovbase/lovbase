@@ -153,7 +153,6 @@ export const words = {
   ],
   resource_inactive: ['该人员或房间已停用，不能新建预约。', 'That person or room is paused and takes no new bookings.'],
   service_inactive: ['该服务已停用，不能新建预约。', 'That service is paused and takes no new bookings.'],
-  booking_isolation: ['数据库拒绝了这次写入，请重试。', 'The database refused this write. Please try again.'],
   customer_required: ['请选择或新建客户。', 'Choose a customer or add a new one.'],
   name_required: ['请填写名称。', 'Enter a name.'],
   invalid_time: ['请选择有效的日期和时间。', 'Choose a valid date and time.'],

@@ -32,17 +32,12 @@ const compareRows = (t: T): Row[] => [
     values: rec((p) => t('pricing.compare.projects.value', '{n}').replace('{n}', String(PLANS[p].projects))),
   },
   { label: t('pricing.compare.storage', 'Data storage'), values: rec((p) => fmtStorage(PLANS[p].storageMb)) },
-  { label: t('pricing.compare.tables', 'Real Postgres tables'), values: { free: true, pro: true, business: true } },
+  { label: t('pricing.compare.tables', 'Real database tables'), values: { free: true, pro: true, business: true } },
   { label: t('pricing.compare.api', 'Data API (REST)'), values: { free: true, pro: true, business: true } },
   { label: t('pricing.compare.share', 'Public share links'), values: { free: true, pro: true, business: true } },
   {
     label: t('pricing.compare.byok', 'BYOK: your own model and key'),
     values: { free: false, pro: PLANS.pro.byok, business: PLANS.business.byok },
-  },
-  {
-    label: t('pricing.compare.direct', 'Direct database connection'),
-    note: t('pricing.compare.direct.note', 'Connection string for a read-only account'),
-    values: { free: false, pro: true, business: true },
   },
   {
     label: t('pricing.compare.export', 'Export SQL and project source'),
@@ -105,21 +100,21 @@ const faq = (t: T): { q: string; a: string }[] => [
     q: t('pricing.faq.ownership.q', 'Who actually owns the data?'),
     a: t(
       'pricing.faq.ownership.a',
-      'You do. Every project is its own Postgres schema, and paid plans hand you the connection string, so any Postgres client can connect. You can export the whole thing as SQL at any time, without going through our UI. We also never train models on your business data.',
+      'You do. Every project has its own SQLite database. Your own frontend can read and write it through the data API, and paid plans can export the whole thing as SQL at any time and rebuild it with sqlite3. We also never train models on your business data.',
     ),
   },
   {
     q: t('pricing.faq.safety.q', 'Can the AI drop my tables?'),
     a: t(
       'pricing.faq.safety.a',
-      'The model never changes structure directly. It only emits IR with stable IDs; deterministic code computes the diff and compiles it into whitelisted DDL. Renaming a field is recognized as a RENAME rather than a drop and recreate. Destructive changes such as dropping a table or a column or changing a type stop and wait for you to confirm them in the UI.',
+      'It can get a change wrong, and every schema change can be taken back. The agent writes SQL one statement at a time, through a scanner that rejects PRAGMA, ATTACH and the like; generated apps can only touch rows, never the schema. Before every schema change Lovbase takes a bookmark, so you can undo it from the chat and the database returns to exactly how it was, including any rows written since.',
     ),
   },
   {
     q: t('pricing.faq.selfhost.q', 'Can I self-host it?'),
     a: t(
       'pricing.faq.selfhost.a',
-      'Lovbase is open source and runs entirely on your own machines: docker compose for Postgres, the main app started locally, and the sandbox runner that executes generated code on your own Docker host. Self-hosting needs no paid plan; the "assisted private deployment" in Business means we help you deploy and maintain it.',
+      'Lovbase is open source and runs entirely on your own machines: one docker compose file for the main app (its databases are SQLite files on your own disk) and the sandbox runner that executes generated code on your own Docker host. Self-hosting needs no paid plan; the "assisted private deployment" in Business means we help you deploy and maintain it.',
     ),
   },
   {

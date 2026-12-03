@@ -1,9 +1,9 @@
 import { LimitsService } from '../limits/limits.service'
 import { Forbidden } from '../../common/errors'
-import { Injectable, Logger, Optional } from '@nestjs/common'
-import type pg from 'pg'
+import { Injectable, Optional } from '../../di'
+import { Logger } from '../../common/logger'
 import { randomUUID } from 'node:crypto'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool } from '../../database/pool.provider'
 import { CreditsService, isOutOfCredits } from '../credits/credits.service'
 import { JobRepository } from '../jobs/job.repository'
 import { RatesService } from './rates.service'
@@ -17,7 +17,7 @@ export type ModelContext = { userId: string; projectId: string; runId: string; o
 export class ModelMeterService {
   private readonly log = new Logger('model-meter')
   constructor(
-    @InjectPool() private readonly pool: pg.Pool,
+    @InjectPool() private readonly pool: Pool,
     private readonly credits: CreditsService,
     private readonly rates: RatesService,
     private readonly limits: LimitsService,
@@ -27,21 +27,21 @@ export class ModelMeterService {
   /** Actual ledger totals, including the sandbox coding runs delegated by this chat turn. */
   async summarizeRun(runId: string, userId: string) {
     const { rows } = await this.pool.query(`WITH runs AS (
-      SELECT id,container_credits,container_cost,container_ms FROM public.lb_generation_runs
+      SELECT id,container_credits,container_cost,container_ms FROM lb_generation_runs
       WHERE parent_run_id=$1 AND user_id=$2
     ), requests AS (
-      SELECT * FROM public.lb_model_requests WHERE user_id=$2 AND (run_id=$1 OR run_id IN (SELECT id FROM runs))
-    ) SELECT count(*)::int AS requests,
-      count(*) FILTER (WHERE usage IS NULL)::int AS unmeasured,
-      coalesce(sum((usage->>'inTokens')::bigint),0)::float8 AS input,
-      coalesce(sum((usage->>'outTokens')::bigint),0)::float8 AS output,
-      coalesce(sum((usage->>'cachedTokens')::bigint),0)::float8 AS cached,
-      coalesce(sum(credits),0)::int AS model_credits,
-      coalesce(sum(cost_usd),0)::float8 AS model_cost,
-      count(*) FILTER (WHERE (pricing->>'fallback')::boolean)::int AS fallback_requests,
-      coalesce((SELECT sum(container_credits) FROM runs),0)::int AS container_credits,
-      coalesce((SELECT sum(container_cost) FROM runs),0)::float8 AS container_cost,
-      coalesce((SELECT sum(container_ms) FROM runs),0)::float8 AS container_ms
+      SELECT * FROM lb_model_requests WHERE user_id=$2 AND (run_id=$1 OR run_id IN (SELECT id FROM runs))
+    ) SELECT count(*) AS requests,
+      count(*) FILTER (WHERE usage IS NULL) AS unmeasured,
+      coalesce(sum(CAST(usage->>'inTokens' AS INTEGER)),0) AS input,
+      coalesce(sum(CAST(usage->>'outTokens' AS INTEGER)),0) AS output,
+      coalesce(sum(CAST(usage->>'cachedTokens' AS INTEGER)),0) AS cached,
+      coalesce(sum(credits),0) AS model_credits,
+      coalesce(sum(cost_usd),0) AS model_cost,
+      count(*) FILTER (WHERE pricing->>'fallback' IN (1,'true')) AS fallback_requests,
+      coalesce((SELECT sum(container_credits) FROM runs),0) AS container_credits,
+      coalesce((SELECT sum(container_cost) FROM runs),0) AS container_cost,
+      coalesce((SELECT sum(container_ms) FROM runs),0) AS container_ms
       FROM requests`, [runId, userId])
     const row = rows[0]
     return {
@@ -69,7 +69,7 @@ export class ModelMeterService {
         byok = cfg.source === 'user'
       const pricer = await this.rates.pricerFor(cfg.model, cfg.tier)
       await this.pool.query(
-        `INSERT INTO public.lb_model_requests(id,run_id,user_id,project_id,model,byok,kind,pricing)
+        `INSERT INTO lb_model_requests(id,run_id,user_id,project_id,model,byok,kind,pricing)
         VALUES($1,$2,$3,$4,$5,$6,'message',$7)`,
         [id, ctx.runId, ctx.userId, ctx.projectId, cfg.model, byok, JSON.stringify(pricer.pricing)],
       )
@@ -79,7 +79,7 @@ export class ModelMeterService {
         measured = true
         if (!usage) {
           await this.pool.query(
-            "UPDATE public.lb_model_requests SET status='usage_missing' WHERE id=$1 AND status='pending'",
+            "UPDATE lb_model_requests SET status='usage_missing' WHERE id=$1 AND status='pending'",
             [id],
           )
           this.log.warn(`Provider usage missing for request ${id}; no estimated charge`)
@@ -87,7 +87,7 @@ export class ModelMeterService {
         }
         const charge = pricer.charge(usage, byok)
         await this.pool.query(
-          `UPDATE public.lb_model_requests SET usage=$2,credits=$3,cost_usd=$4,status='measured'
+          `UPDATE lb_model_requests SET usage=$2,credits=$3,cost_usd=$4,status='measured'
           WHERE id=$1 AND status='pending'`,
           [id, JSON.stringify(usage), charge.credits, charge.costUsd],
         )
@@ -103,7 +103,7 @@ export class ModelMeterService {
             projectId: ctx.projectId,
             model: cfg.model,
           })
-          if (charged) await this.pool.query("UPDATE public.lb_model_requests SET status='charged' WHERE id=$1", [id])
+          if (charged) await this.pool.query("UPDATE lb_model_requests SET status='charged' WHERE id=$1", [id])
         } catch {
           this.log.error(`Request ${id} debit pending reconciliation`)
         }

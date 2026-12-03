@@ -377,9 +377,9 @@ export function checkProject(fields: ProjectFields) {
 }
 
 /**
- * The SQL for one action, with unqualified table names: the SQL API runs it with the project's
- * schema on the search path. Numbering, completion time, history and the default position of a
- * new task are left to the triggers.
+ * The SQL (SQLite) for one action, run as-is against the project's database by the SQL API.
+ * Numbering, completion time, history and the default position of a new task are left to the
+ * triggers.
  */
 export function statement(action: ProjectsAction): Statement {
   switch (action.action) {
@@ -437,28 +437,34 @@ export const readStatements = Object.fromEntries(
   projectsTables.map((table) => [table, `SELECT * FROM ${table} ORDER BY created_at, id`]),
 ) as Record<(typeof projectsTables)[number], string>
 
-/** The gallery demo's role may only read; a copy's role may write. */
-export const READ_ONLY_PROBE = `SELECT NOT has_table_privilege('tasks', 'INSERT') AS read_only`
-
-const numericColumns =new Set(['number', 'points', 'position'])
+const numericColumns = new Set(['number', 'points', 'position'])
 const timeColumns = new Set(['created_at', 'completed_at', 'at'])
+const booleanColumns = new Set(['archived'])
 /**
- * The SQL API returns numeric columns as strings and timestamps as JSON dates; the app wants
- * numbers and ISO strings, the same as the gallery preview hands it.
+ * Rows the way the app wants them: numbers as numbers, timestamps as ISO strings, and booleans as
+ * booleans (SQLite stores them as 0 and 1). Safe to apply twice.
  */
 export function normalizeRow(row: Record<string, unknown>) {
   return Object.fromEntries(
     Object.entries(row).map(([key, value]) => [
       key,
-      value === null || value === undefined
-        ? null
-        : numericColumns.has(key)
-          ? Number(value)
-          : timeColumns.has(key)
-            ? new Date(value as string | Date).toISOString()
-            : value,
+      booleanColumns.has(key)
+        ? !!value
+        : value === null || value === undefined
+          ? null
+          : numericColumns.has(key)
+            ? Number(value)
+            : timeColumns.has(key)
+              ? new Date(value as string | Date).toISOString()
+              : value,
     ]),
   )
+}
+/** A whole dataset normalized, e.g. the gallery preview's rows as read straight from the tables. */
+export function normalizeData(data: ProjectsData): ProjectsData {
+  const out = { ...data } as Record<string, unknown>
+  for (const table of projectsTables) out[table] = (data[table] ?? []).map((row) => normalizeRow(row))
+  return out as ProjectsData
 }
 
 export const localeOf = (locale: Locale) => (locale === 'zh' ? 'zh-CN' : 'en-US')

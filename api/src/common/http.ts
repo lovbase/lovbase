@@ -1,12 +1,10 @@
 import type { Request, Response } from 'express'
 import { Readable } from 'node:stream'
-import { DomainError } from './errors'
 
-// The handlers here were fetch handlers before they were controllers, and several of them need the
-// body exactly as it arrived (Stripe signs the raw bytes; Better Auth parses it itself). The Nest
-// app therefore runs with `bodyParser: false` and these two helpers bridge Express and fetch.
+// The API is a fetch handler (Hono). On Node it sits behind Express, which still serves static
+// assets; these helpers bridge the two in both directions.
 
-/** Absolute URL of the request, honouring the proxy headers Railway and Cloudflare set. */
+/** Absolute URL of the request, honouring the proxy headers Cloudflare or a reverse proxy sets. */
 export function requestUrl(req: Request): URL {
   const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0] ?? req.protocol ?? 'http'
   const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0] ?? req.headers.host ?? 'localhost'
@@ -23,16 +21,22 @@ export function requestHeaders(req: Request): Headers {
 }
 
 /** Buffer the raw body. Bodies here are small (JSON payloads, webhooks), so this never streams. */
-export async function rawBody(req: Request): Promise<Buffer> {
+async function rawBody(req: Request): Promise<Buffer> {
   const chunks: Buffer[] = []
   for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
   return Buffer.concat(chunks)
 }
 
-export async function toFetchRequest(req: Request): Promise<Request_> {
+/**
+ * The Express request as a fetch Request. With `res`, the request's `signal` aborts when the
+ * client goes away before the response finished — the fetch-side equivalent of `res.on('close')`.
+ */
+export async function toFetchRequest(req: Request, res?: Response): Promise<Request_> {
   const method = req.method.toUpperCase()
   const body = method === 'GET' || method === 'HEAD' ? undefined : new Uint8Array(await rawBody(req))
-  return new Request(requestUrl(req), { method, headers: requestHeaders(req), body })
+  const abort = new AbortController()
+  res?.once('close', () => { if (!res.writableFinished) abort.abort() })
+  return new Request(requestUrl(req), { method, headers: requestHeaders(req), body, signal: abort.signal })
 }
 type Request_ = globalThis.Request
 
@@ -47,23 +51,8 @@ export function sendFetchResponse(res: Response, out: globalThis.Response) {
   // acceptance immediately instead of waiting for the model or a 15-second heartbeat.
   if (out.headers.get('content-type')?.startsWith('text/event-stream')) res.flushHeaders()
   const source = Readable.fromWeb(out.body as any)
-  // Propagate a browser disconnect into the Web stream's cancel hook (Redis BLOCK reader).
+  // Propagate a browser disconnect into the Web stream's cancel hook (the run recording's polling reader).
   res.once('close', () => source.destroy())
   source.once('error', (err) => res.destroy(err))
   source.pipe(res)
-}
-
-/** JSON with a fixed header set (the data API's CORS, for instance). */
-export function sendJson(res: Response, body: unknown, status = 200, headers: Record<string, string> = {}) {
-  res.status(status).set({ 'Content-Type': 'application/json', ...headers }).send(JSON.stringify(body))
-}
-
-/** Parse a JSON body, answering with the caller-facing message when it is not JSON. */
-export async function jsonBody<T>(req: Request, onError: string): Promise<T> {
-  const raw = (await rawBody(req)).toString('utf8')
-  try { return JSON.parse(raw) as T } catch { throw new BadJson(onError) }
-}
-
-export class BadJson extends DomainError {
-  readonly status = 400
 }

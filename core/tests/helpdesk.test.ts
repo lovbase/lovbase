@@ -7,6 +7,7 @@ import {
   breachRate,
   clockOf,
   dailyVolume,
+  decodeData,
   duration,
   errorCode,
   inboxTickets,
@@ -17,6 +18,7 @@ import {
   median,
   medianFirstResponse,
   parseTags,
+  readStatements,
   slaState,
   solvedByAgent,
   thread,
@@ -26,6 +28,9 @@ import {
   type Message,
   type Ticket,
 } from '../src/helpdesk'
+import { ProjectDatabase } from '../src/projectdb/database'
+import { LocalEngine } from '../src/projectdb/local'
+import { helpdesk } from '../src/projectdb/templates/helpdesk'
 
 const T0 = Date.parse('2026-11-01T00:00:00Z')
 const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString()
@@ -224,8 +229,55 @@ describe('statements', () => {
   })
   test('database errors map to their codes', () => {
     expect(errorCode('helpdesk_ticket_closed (at position 3)')).toBe('helpdesk_ticket_closed')
-    expect(errorCode('duplicate key value violates unique constraint "customers_email_key"')).toBe('email_taken')
-    expect(errorCode('new row violates check constraint "x"')).toBe('invalid_input')
+    expect(errorCode('UNIQUE constraint failed: customers.email')).toBe('email_taken')
+    expect(errorCode('CHECK constraint failed: customers_email_format')).toBe('invalid_input')
+    expect(errorCode('NOT NULL constraint failed: tickets.subject')).toBe('invalid_input')
+    expect(errorCode('FOREIGN KEY constraint failed')).toBe('record_unavailable')
     expect(errorCode('something else')).toBe('something else')
+  })
+  test('agents.active arrives from SQLite as 0 or 1 and is decoded to a boolean', () => {
+    const rows = [agent('a', 'A'), agent('b', 'B')].map((a, i) => ({ ...a, active: i as unknown as boolean }))
+    expect(decodeData({ agents: rows }).agents.map((a) => a.active)).toEqual([false, true])
+  })
+})
+
+describe('installed on SQLite', () => {
+  const install = (now = new Date('2026-11-20T12:00:00.000Z')) => {
+    const db = new ProjectDatabase(new LocalEngine(':memory:'))
+    helpdesk.install(db, { locale: 'en', now })
+    return db
+  }
+  const app = { scope: 'app' as const }
+  test('every statement the app issues is valid SQLite, and the seed follows opts.now', () => {
+    const db = install()
+    for (const statement of Object.values(readStatements)) expect(db.query(statement.sql, statement.params, app).rows.length).toBeGreaterThan(0)
+    const latest = db.query('SELECT max(created_at) AS at FROM tickets', [], app).rows[0].at as string
+    expect(Date.parse('2026-11-20T12:00:00.000Z') - Date.parse(latest)).toBe(12 * 60_000)
+    const customer = String(db.query('SELECT id FROM customers LIMIT 1', [], app).rows[0].id)
+    const agentId = String(db.query('SELECT id FROM agents WHERE active = 1 LIMIT 1', [], app).rows[0].id)
+    const id = '6f1d3c3e-8a51-4d55-9a3c-1a2b3c4d5e6f'
+    const actions = [
+      { type: 'create-ticket', id, customerId: customer, subject: 'Help', body: 'It broke', priority: 'high', channel: 'phone', assigneeId: agentId, tags: 'bug' },
+      { type: 'reply', ticketId: id, agentId, body: 'On it', note: false },
+      { type: 'update-ticket', ticketId: id, status: 'solved', priority: 'urgent' },
+      { type: 'save-customer', name: 'New', email: 'new@example.com', company: '', plan: 'pro' },
+      { type: 'save-customer', id: customer, name: 'Renamed', email: 'renamed@example.com', company: 'X', plan: 'free' },
+      { type: 'set-sla', priority: 'low', firstResponseMinutes: 60, resolutionMinutes: 600 },
+    ] as const
+    for (const action of actions)
+      for (const s of actionStatements(action)) expect(db.query(s.sql, s.params, app).rows).toHaveLength(1)
+    const ticket = db.query('SELECT * FROM tickets WHERE id = ?', [id], app).rows[0]
+    expect(ticket).toMatchObject({ status: 'solved', priority: 'urgent', assignee_id: agentId })
+    expect(Date.parse(String(ticket.response_due_at)) - Date.parse(String(ticket.created_at))).toBe(30 * 60_000)
+    expect(db.query(`SELECT count(*) AS n FROM sla_policies`, [], app).rows[0].n).toBe(4)
+  })
+  test('labels and select options describe the tables', () => {
+    const { entities } = install().describe()
+    expect(entities.map((e) => e.name)).toEqual(['客户', '客服', 'SLA 策略', '工单', '消息'])
+    const tickets = entities.find((e) => e.dbName === 'tickets')!
+    expect(tickets.fields.find((f) => f.dbName === 'status')).toMatchObject({ type: 'select', options: ['new', 'open', 'pending', 'solved', 'closed'] })
+    expect(tickets.fields.find((f) => f.dbName === 'customer_id')).toMatchObject({ type: 'link', linkTo: 'customers' })
+    expect(tickets.fields.find((f) => f.dbName === 'due_at')).toMatchObject({ type: 'date' })
+    expect(entities.find((e) => e.dbName === 'agents')!.fields.find((f) => f.dbName === 'active')).toMatchObject({ type: 'boolean' })
   })
 })

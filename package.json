@@ -10,17 +10,15 @@
     "templates"
   ],
   "scripts": {
-    "dev": "bun run --cwd api build && concurrently -n api,web,worker -c cyan,magenta,yellow \"bun run --cwd api dev\" \"bun run --cwd app dev\" \"node --watch api/dist/worker.js\"",
+    "dev": "bun run --cwd api build && concurrently -n api,web -c cyan,magenta \"bun run --cwd api dev\" \"bun run --cwd app dev\"",
     "start:web": "bun run --cwd app start",
-    "start:worker": "bun run --cwd api start:worker",
     "runner": "bun run --cwd sandbox/runner dev",
     "test": "node api/scripts/package-templates.mjs && bun test core/tests api/tests app/tests sandbox/tests",
     "lint": "oxlint",
-    "typecheck": "bun run --cwd api typecheck && bun run --cwd app typecheck",
+    "typecheck": "bun run --cwd api typecheck && bun run --cwd api types && bun run --cwd app typecheck",
     "build": "bun run --cwd api build && bun run --cwd app build",
     "start": "bun run --cwd app start",
     "deploy:sandbox": "bun run --cwd sandbox deploy",
-    "eval": "bun run --cwd api eval",
     "stripe:setup": "bun api/scripts/setup-stripe-test.ts",
     "stripe:listen": "bun api/scripts/stripe-listen.ts",
     "stripe:preflight": "bun api/scripts/stripe-preflight.ts",
@@ -30,7 +28,6 @@
     "stripe:test-refunds": "bun api/scripts/test-stripe-refunds.ts"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.5.9",
     "concurrently": "^9.2.1",
     "oxlint": "^1.83.0"
   }
