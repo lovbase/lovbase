@@ -1,5 +1,5 @@
 import { schema, sql } from '@/lib/lovbase'
-import { crmReads, crmStatement, type CrmClient, type CrmData } from '@lovbase/core/crm'
+import { crmData, crmReads, crmStatement, type CrmClient } from '@lovbase/core/crm'
 
 /**
  * One SELECT per table to read, exactly one statement per action to write. The statements live
@@ -12,7 +12,8 @@ export const crmClient: CrmClient = {
     crmReads.forEach((read, i) => {
       data[read.table] = tables[i]
     })
-    return data as CrmData
+    // SQLite sends `done` as 0/1.
+    return crmData(data)
   },
   async run(action) {
     const statement = crmStatement(action)

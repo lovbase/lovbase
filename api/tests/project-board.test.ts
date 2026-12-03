@@ -1,19 +1,22 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { Pool, type PoolClient } from 'pg'
+import { localPool } from '@lovbase/core/platformdb/local'
 import { randomUUID } from 'node:crypto'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { SchemaService } from '../src/database/schema.service'
 import { ConfigService } from '../src/config/config.service'
-import { RolesService, roleFor, schemaFor } from '../src/modules/roles/roles.service'
-import { TemplatesService } from '../src/modules/templates/templates.service'
-import { ProjectsService } from '../src/modules/projects/projects.service'
 import { LimitsService } from '../src/modules/limits/limits.service'
-import { SqlService } from '../src/modules/sql/sql.service'
+import { ProjectDbService } from '../src/modules/projectdb/project-db.service'
+import { ProjectDataService } from '../src/modules/projectdb/project-data.service'
+import { ProjectsService } from '../src/modules/projects/projects.service'
+import { TemplatesService } from '../src/modules/templates/templates.service'
 import {
   POSITION_STEP,
-  READ_ONLY_PROBE,
   byEventTime,
   column,
+  normalizeData,
   normalizeRow,
   projectsTables,
   readStatements,
@@ -28,27 +31,29 @@ const taskByTitle = (data: ProjectsData, title: string) => data.tasks.find((t) =
 const eventsOf = (data: ProjectsData, task: Task) =>
   data.task_events.filter((e) => e.task_id === task.id).sort(byEventTime)
 
-const url = process.env.TEMPLATE_TEST_DATABASE_URL
-const suite = url ? describe : describe.skip
-suite('Project Board template on PostgreSQL', () => {
-  const pool = new Pool({ connectionString: url, max: 30 })
+describe('Project Board template on per-project SQLite', () => {
+  const pool = localPool(':memory:')
+  const dir = join(tmpdir(), 'lovbase-project-board-' + randomUUID())
+  const cfg = ConfigService.of({ DATA_DIR: dir })
   const schema = new SchemaService(pool)
-  const cfg = ConfigService.of({ DATABASE_URL: url, SQL_ROLE_PASSWORD: 'templates-sql-test' })
-  const roles = new RolesService(pool, cfg)
   const limits = new LimitsService(pool, cfg, schema)
-  const templates = new TemplatesService(pool, schema, roles, limits)
-  const projects = new ProjectsService(pool, schema, roles, limits)
-  // The SQL API itself, the way data.controller.ts serves a copy's sql() calls.
-  const sqlApi = new SqlService(pool, pool, limits)
+  const db = new ProjectDbService(cfg)
+  const data = new ProjectDataService(pool, schema, db, limits)
+  const projects = new ProjectsService(pool, schema, data, limits)
+  const templates = new TemplatesService(pool, schema, limits, data, db)
   const users: string[] = []
   const ids = new Set<string>()
 
+  async function ref(id: string) {
+    const row = (await pool.query('SELECT id, owner_id, read_only FROM lb_projects WHERE id=$1', [id])).rows[0]
+    return { id: String(row.id), owner_id: String(row.owner_id), read_only: !!Number(row.read_only) }
+  }
   async function fixture() {
     const userId = `projects-test-${randomUUID()}`
     users.push(userId)
     await pool.query(
-      'INSERT INTO public."user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',now(),now())',
-      [userId, `${userId}@example.invalid`],
+      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',$3,$3)',
+      [userId, `${userId}@example.invalid`, new Date().toISOString()],
     )
     const created = await templates.create(userId, {
       templateId: 'projects',
@@ -58,40 +63,26 @@ suite('Project Board template on PostgreSQL', () => {
       requestId: randomUUID(),
     })
     ids.add(created.projectId)
-    const data = (await templates.readTables(created.projectId, 'projects')) as unknown as ProjectsData
+    const data = normalizeData((await templates.readTables(created.projectId, 'projects')) as unknown as ProjectsData)
     const project = (key: string) => data.projects.find((p) => p.key === key)!
     return { id: created.projectId, data, project }
   }
-  /** Exactly what src/client.ts sends: one statement through the SQL API as the workspace role. */
+  /** Any statement through the SQL API, the way a copy's `sql()` call reaches it. */
+  async function sql(id: string, text: string, params: unknown[] = []) {
+    return data.query(await ref(id), text, params, 'app')
+  }
+  /** Exactly what src/client.ts sends: one statement per action. */
   async function run(id: string, action: ProjectsAction) {
-    const { sql, params } = statement(action)
-    return sqlApi.run(await roles.ensureWorkspaceRole(id), schemaFor(id), sql, params)
+    const { sql: text, params } = statement(action)
+    return sql(id, text, params)
   }
   /** Exactly what src/client.ts reads, normalized the way it normalizes. */
   async function read(id: string): Promise<ProjectsData> {
-    const role = await roles.ensureWorkspaceRole(id)
-    const probe = await sqlApi.run(role, schemaFor(id), READ_ONLY_PROBE)
-    const tables = await Promise.all(projectsTables.map((t) => sqlApi.run(role, schemaFor(id), readStatements[t])))
+    const tables = await Promise.all(projectsTables.map((t) => sql(id, readStatements[t])))
     return {
-      readOnly: !!probe.rows[0].read_only,
+      readOnly: (await ref(id)).read_only,
       ...Object.fromEntries(projectsTables.map((t, i) => [t, tables[i].rows.map(normalizeRow)])),
     } as ProjectsData
-  }
-  // Runs as the project's own database role, the way the SQL console and data API reach it.
-  async function asProject<T>(id: string, body: (c: PoolClient, table: (n: string) => string) => Promise<T>) {
-    const c = await pool.connect()
-    try {
-      await c.query('BEGIN')
-      await c.query(`SET LOCAL ROLE "${roleFor(id)}"`)
-      const result = await body(c, (n) => `"${schemaFor(id)}"."${n}"`)
-      await c.query('COMMIT')
-      return result
-    } catch (error) {
-      await c.query('ROLLBACK')
-      throw error
-    } finally {
-      c.release()
-    }
   }
   const fields = {
     title: 'Write the launch email',
@@ -104,9 +95,11 @@ suite('Project Board template on PostgreSQL', () => {
   }
   beforeAll(() => schema.ready(), 30000)
   afterAll(async () => {
-    for (const id of ids) await projects.remove(id)
-    for (const id of users) await pool.query('DELETE FROM public."user" WHERE id=$1', [id])
+    for (const id of ids) await projects.remove(id).catch(() => {})
+    for (const id of users) await pool.query('DELETE FROM "user" WHERE id=$1', [id])
     await pool.end()
+    db.onApplicationShutdown()
+    await rm(dir, { recursive: true, force: true })
   })
 
   test('seeded board: realistic volume, numbers in order, history consistent with every task', async () => {
@@ -114,6 +107,7 @@ suite('Project Board template on PostgreSQL', () => {
     expect(data.readOnly).toBe(false)
     expect(data.members).toHaveLength(6)
     expect(data.projects.map((p) => p.key)).toEqual(['WEB', 'MOB', 'API'])
+    expect(data.projects.every((p) => p.archived === false)).toBe(true)
     expect(data.tasks.length).toBeGreaterThanOrEqual(55)
     expect(data.comments.length).toBeGreaterThan(20)
     for (const s of statuses) expect(data.tasks.some((t) => t.status === s)).toBe(true)
@@ -123,7 +117,7 @@ suite('Project Board template on PostgreSQL', () => {
     }
     for (const task of data.tasks) {
       const events = eventsOf(data, task)
-      // Replay the trigger-written history: it must arrive exactly at the task's current state.
+      // Replay the history: it must arrive exactly at the task's current state.
       expect(events[0].kind).toBe('created')
       expect(events[0].at).toBe(task.created_at)
       let status = events[0].to_value
@@ -152,6 +146,10 @@ suite('Project Board template on PostgreSQL', () => {
     expect(weeks.size).toBeGreaterThanOrEqual(7)
     expect(data.task_events.some((e) => e.kind === 'assignee' && e.from_value !== null)).toBe(true)
     for (const c of data.comments) expect(c.created_at >= data.tasks.find((t) => t.id === c.task_id)!.created_at).toBe(true)
+    // Labels and select options for the table editor.
+    const entity = (await projects.get([...ids].at(-1)!)).ir.entities.find((e) => e.dbName === 'tasks')!
+    expect(entity.name).toBe('任务')
+    expect(entity.fields.find((f) => f.dbName === 'status')?.options).toEqual(statuses)
   })
 
   test('client statements run through the SQL API; triggers number, stamp and record', async () => {
@@ -161,12 +159,14 @@ suite('Project Board template on PostgreSQL', () => {
     const member = data.members[1]
     await run(id, { action: 'create-task', projectId: web.id, ...fields, assigneeId: member.id })
     let now = await read(id)
-    expect(now).toEqual((await templates.readTables(id, 'projects')) as unknown as ProjectsData)
+    expect(now).toEqual(normalizeData((await templates.readTables(id, 'projects')) as unknown as ProjectsData))
     const created = taskByTitle(now, fields.title)
+    expect(created.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
     expect(created.number).toBe(Math.max(...before.map((t) => t.number)) + 1)
     expect(created.position).toBe(Math.max(...before.filter((t) => t.status === 'todo').map((t) => t.position)) + POSITION_STEP)
     expect(created.completed_at).toBeNull()
     expect(eventsOf(now, created).map((e) => [e.kind, e.to_value])).toEqual([['created', 'todo']])
+    expect(eventsOf(now, created)[0].at).toBe(created.created_at)
 
     // Drag to the top of review, between nothing and the current first card.
     const top = column(now.tasks, web.id, 'review')[0]
@@ -178,6 +178,8 @@ suite('Project Board template on PostgreSQL', () => {
     now = await read(id)
     const done = taskByTitle(now, fields.title)
     expect(done.completed_at).not.toBeNull()
+    expect(done.completed_at).toBe(eventsOf(now, done).at(-1)!.at)
+    await new Promise((resolve) => setTimeout(resolve, 5))
     await run(id, { action: 'move-task', taskId: created.id, status: 'done', position: 0.75 })
     now = await read(id)
     expect(taskByTitle(now, fields.title).completed_at).toBe(done.completed_at)
@@ -223,85 +225,91 @@ suite('Project Board template on PostgreSQL', () => {
     now = await read(id)
     const ds = now.projects.find((p) => p.key === 'DS')!
     expect(ds.color).toBe('#8e4ec6')
+    expect(ds.archived).toBe(false)
     await run(id, { action: 'create-task', projectId: ds.id, ...fields })
     now = await read(id)
     expect(now.tasks.find((t) => t.project_id === ds.id)?.number).toBe(1)
+    expect(now.tasks.find((t) => t.project_id === ds.id)?.position).toBe(POSITION_STEP)
     await run(id, { action: 'save-project', id: ds.id, name: 'Design system', key: 'DS', description: 'Shelved', color: '#8e4ec6', archived: true })
+    expect((await read(id)).projects.find((p) => p.key === 'DS')!.archived).toBe(true)
     await expect(run(id, { action: 'create-task', projectId: ds.id, ...fields })).rejects.toThrow('project_archived')
+    await expect(run(id, { action: 'save-project', name: 'Again', key: 'WEB', description: '', color: '#8e4ec6', archived: false })).rejects.toThrow(
+      'UNIQUE constraint failed: projects.key',
+    )
+    // A departed member leaves the task unassigned, and the history says so.
+    const assigned = now.tasks.find((t) => t.assignee_id === now.members[5].id && t.status !== 'done')!
+    await sql(id, 'DELETE FROM members WHERE id = $1', [now.members[5].id])
+    now = await read(id)
+    expect(now.tasks.find((t) => t.id === assigned.id)!.assignee_id).toBeNull()
+    expect(eventsOf(now, assigned).at(-1)).toMatchObject({ kind: 'assignee', from_value: assigned.assignee_id, to_value: null })
   })
 
-  test('concurrent inserts into one project get distinct, consecutive numbers', async () => {
+  test('a burst of inserts into one project gets distinct, consecutive numbers', async () => {
     const { id, data, project } = await fixture()
     const api = project('API')
     const start = Math.max(...data.tasks.filter((t) => t.project_id === api.id).map((t) => t.number))
-    // Two open transactions: the second insert waits on the project row until the first commits,
-    // then reads the new maximum instead of the stale one.
-    const first = await pool.connect()
-    const second = await pool.connect()
-    const insert = (c: PoolClient, title: string) =>
-      c.query(`INSERT INTO "${schemaFor(id)}".tasks(project_id, title) VALUES($1, $2) RETURNING number`, [api.id, title])
-    try {
-      for (const c of [first, second]) {
-        await c.query('BEGIN')
-        await c.query(`SET LOCAL ROLE "${roleFor(id)}"`)
-      }
-      const a = await insert(first, 'Race A')
-      let settled = false
-      const b = insert(second, 'Race B').then((r) => ((settled = true), r))
-      await new Promise((resolve) => setTimeout(resolve, 150))
-      expect(settled).toBe(false)
-      await first.query('COMMIT')
-      const rows = (await b).rows
-      await second.query('COMMIT')
-      expect([Number(a.rows[0].number), Number(rows[0].number)]).toEqual([start + 1, start + 2])
-    } finally {
-      first.release()
-      second.release()
-    }
-    // And a burst through the SQL API, each request its own transaction.
     await Promise.all(
       Array.from({ length: 12 }, (_, i) => run(id, { action: 'create-task', projectId: api.id, ...fields, title: `Burst ${i}` })),
     )
     const now = await read(id)
     const burst = now.tasks.filter((t) => t.title.startsWith('Burst ')).map((t) => t.number).sort((a, b) => a - b)
-    expect(burst).toEqual(Array.from({ length: 12 }, (_, i) => start + 3 + i))
+    expect(burst).toEqual(Array.from({ length: 12 }, (_, i) => start + 1 + i))
+    const positions = now.tasks.filter((t) => t.title.startsWith('Burst ')).map((t) => t.position)
+    expect(new Set(positions).size).toBe(12)
   }, 20000)
 
   test('the database rejects what the board would never write', async () => {
     const { id, data, project } = await fixture()
     const web = project('WEB')
     const task = data.tasks.find((t) => t.status === 'doing')!
-    const write = (sql: string, params: unknown[] = []) => asProject(id, (c, t) => c.query(sql.replaceAll('$T', t('tasks')).replaceAll('$E', t('task_events')).replaceAll('$P', t('projects')), params))
-    const insert = (name: string, value: unknown) =>
-      write(`INSERT INTO $T(project_id, title, ${name}) VALUES($1, 'x', $2)`, [web.id, value])
-    await expect(insert('status', 'blocked')).rejects.toThrow('check constraint')
-    await expect(insert('priority', 'critical')).rejects.toThrow('check constraint')
-    await expect(insert('points', 4)).rejects.toThrow('check constraint')
-    await expect(insert('due_on', '2026/12/01')).rejects.toThrow('check constraint')
-    await expect(insert('due_on', '2026-02-30')).rejects.toThrow()
-    await expect(write(`INSERT INTO $T(project_id, title) VALUES($1, '   ')`, [web.id])).rejects.toThrow('check constraint')
-    await expect(write(`INSERT INTO $P(name, key) VALUES('Lower', 'web2')`)).rejects.toThrow('check constraint')
-    await expect(write(`INSERT INTO $P(name, key) VALUES('Duplicate', 'WEB')`)).rejects.toThrow('duplicate key')
-    // Identity is fixed, a hand-written number or completion time is overwritten by the trigger.
-    await expect(write(`UPDATE $T SET number = 999 WHERE id = $1`, [task.id])).rejects.toThrow('task_identity_locked')
-    await expect(write(`UPDATE $T SET project_id = $2 WHERE id = $1`, [task.id, project('MOB').id])).rejects.toThrow('task_identity_locked')
-    const forged = await write(`INSERT INTO $T(project_id, title, number, completed_at) VALUES($1, 'Forged', 1, '2020-01-01') RETURNING number, completed_at`, [web.id])
-    expect(Number(forged.rows[0].number)).toBeGreaterThan(1)
-    expect(forged.rows[0].completed_at).toBeNull()
-    const stamped = await write(`UPDATE $T SET completed_at = '2020-01-01' WHERE id = $1 RETURNING completed_at`, [task.id])
-    expect(stamped.rows[0].completed_at).toBeNull()
-    // History is append-only.
+    const write = (text: string, params: unknown[] = []) => sql(id, text, params)
+    const insert = (name: string, value: unknown) => write(`INSERT INTO tasks(project_id, title, ${name}) VALUES($1, 'x', $2)`, [web.id, value])
+    await expect(insert('status', 'blocked')).rejects.toThrow('CHECK constraint failed')
+    await expect(insert('priority', 'critical')).rejects.toThrow('CHECK constraint failed')
+    await expect(insert('points', 4)).rejects.toThrow('CHECK constraint failed')
+    await expect(insert('due_on', '2026/12/01')).rejects.toThrow('CHECK constraint failed')
+    await expect(insert('due_on', '2026-02-30')).rejects.toThrow('CHECK constraint failed')
+    await expect(write(`INSERT INTO tasks(project_id, title) VALUES($1, '   ')`, [web.id])).rejects.toThrow('CHECK constraint failed')
+    await expect(write(`INSERT INTO tasks(project_id, title) VALUES('nope', 'x')`)).rejects.toThrow('FOREIGN KEY constraint failed')
+    await expect(write(`INSERT INTO projects(name, key) VALUES('Lower', 'web2')`)).rejects.toThrow('CHECK constraint failed')
+    await expect(write(`INSERT INTO projects(name, key) VALUES('Long', 'ABCDEFG')`)).rejects.toThrow('CHECK constraint failed')
+    await expect(write(`INSERT INTO projects(name, key, color) VALUES('Red', 'RED', 'red')`)).rejects.toThrow('CHECK constraint failed')
+    await expect(write(`INSERT INTO projects(name, key) VALUES('Duplicate', 'WEB')`)).rejects.toThrow('UNIQUE constraint failed')
+    await expect(write(`INSERT INTO members(name) VALUES('  ')`)).rejects.toThrow('CHECK constraint failed')
+    await expect(write(`INSERT INTO comments(task_id, body) VALUES($1, ' ')`, [task.id])).rejects.toThrow('CHECK constraint failed')
+    // Identity is fixed and numbers are the database's; a hand-written completion time is overwritten.
+    await expect(write(`UPDATE tasks SET number = 999 WHERE id = $1`, [task.id])).rejects.toThrow('task_identity_locked')
+    await expect(write(`UPDATE tasks SET number = NULL WHERE id = $1`, [task.id])).rejects.toThrow('task_identity_locked')
+    await expect(write(`UPDATE tasks SET project_id = $2 WHERE id = $1`, [task.id, project('MOB').id])).rejects.toThrow('task_identity_locked')
+    await expect(write(`INSERT INTO tasks(project_id, title, number) VALUES($1, 'Forged', 1)`, [web.id])).rejects.toThrow('task_identity_locked')
+    await expect(write(`UPDATE tasks SET position = NULL WHERE id = $1`, [task.id])).rejects.toThrow('invalid_position')
+    await write(`INSERT INTO tasks(project_id, title, completed_at) VALUES($1, 'Forged', '2020-01-01')`, [web.id])
+    await write(`INSERT INTO tasks(project_id, title, status, completed_at) VALUES($1, 'Forged done', 'done', '2020-01-01')`, [web.id])
+    await write(`UPDATE tasks SET completed_at = '2020-01-01' WHERE id = $1`, [task.id])
+    const doneTask = data.tasks.find((t) => t.status === 'done')!
+    await write(`UPDATE tasks SET completed_at = NULL WHERE id = $1`, [doneTask.id])
+    await write(`UPDATE tasks SET completed_at = '2020-01-01', title = 'Renamed' WHERE id = $1`, [doneTask.id])
+    let now = await read(id)
+    expect(taskByTitle(now, 'Forged').completed_at).toBeNull()
+    expect(taskByTitle(now, 'Forged').number).toBe(Math.max(...data.tasks.filter((t) => t.project_id === web.id).map((t) => t.number)) + 1)
+    expect(taskByTitle(now, 'Forged done').completed_at! > '2020-01-02').toBe(true)
+    expect(now.tasks.find((t) => t.id === task.id)!.completed_at).toBeNull()
+    expect(now.tasks.find((t) => t.id === doneTask.id)!.completed_at).toBe(doneTask.completed_at)
+    // History is append-only and written only by the triggers.
     const event = data.task_events.find((e) => e.task_id === task.id)!
-    await expect(write(`UPDATE $E SET to_value = 'done' WHERE id = $1`, [event.id])).rejects.toThrow('history_append_only')
-    await expect(write(`DELETE FROM $E WHERE id = $1`, [event.id])).rejects.toThrow('history_append_only')
-    await expect(write(`INSERT INTO $E(task_id, kind) VALUES($1, 'renamed')`, [task.id])).rejects.toThrow('check constraint')
+    await expect(write(`UPDATE task_events SET to_value = 'done' WHERE id = $1`, [event.id])).rejects.toThrow('history_append_only')
+    await expect(write(`DELETE FROM task_events WHERE id = $1`, [event.id])).rejects.toThrow('history_append_only')
+    await expect(write(`INSERT INTO task_events(task_id, kind) VALUES($1, 'status')`, [task.id])).rejects.toThrow('history_append_only')
+    await expect(write(`INSERT INTO _lovbase_task_history_gate(open) VALUES(1)`)).rejects.toThrow('managed by Lovbase')
     // The client checks first, with the same rules.
     expect(() => statement({ action: 'create-task', projectId: web.id, ...fields, points: 4 })).toThrow('invalid_points')
     expect(() => statement({ action: 'create-task', projectId: web.id, ...fields, dueOn: '2026-02-30' })).toThrow('invalid_date')
-    expect((await read(id)).tasks).toHaveLength(data.tasks.length + 1)
+    now = await read(id)
+    expect(now.tasks).toHaveLength(data.tasks.length + 2)
+    expect(now.task_events).toHaveLength(data.task_events.length + 2)
   })
 
-  test('the gallery demo is read-only and reads back numbers', async () => {
+  test('the gallery demo is read-only and reads back typed values', async () => {
     const demoId = await templates.ensureDemo('projects')
     const demo = (await templates.readTables(demoId, 'projects')) as unknown as ProjectsData
     expect(demo.readOnly).toBe(true)
@@ -314,19 +322,9 @@ suite('Project Board template on PostgreSQL', () => {
     }
     expect(typeof demo.task_events[0].at).toBe('string')
     // The copy's client sees the same rows the gallery does, and knows it may not write.
-    expect(await read(demoId)).toEqual(demo)
+    expect(await read(demoId)).toEqual(normalizeData(demo))
     const task = demo.tasks[0]
-    const move = statement({ action: 'move-task', taskId: task.id, status: 'done', position: 1 })
-    await expect(run(demoId, { action: 'move-task', taskId: task.id, status: 'done', position: 1 })).rejects.toThrow()
-    // Even past the API's account checks, the demo's role itself holds no write privilege.
-    await expect(
-      asProject(demoId, async (c) => {
-        await c.query(`SET LOCAL search_path = "${schemaFor(demoId)}"`)
-        return c.query(move.sql, move.params)
-      }),
-    ).rejects.toThrow('permission denied')
-    await expect(
-      asProject(demoId, (c, t) => c.query(`INSERT INTO ${t('comments')}(task_id, body) VALUES($1, 'hi')`, [task.id])),
-    ).rejects.toThrow('permission denied')
+    await expect(run(demoId, { action: 'move-task', taskId: task.id, status: 'done', position: 1 })).rejects.toThrow('read_only')
+    await expect(sql(demoId, `INSERT INTO comments(task_id, body) VALUES($1, 'hi')`, [task.id])).rejects.toThrow('read_only')
   })
 })

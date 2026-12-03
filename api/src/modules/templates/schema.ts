@@ -38,6 +38,20 @@ export const templateSchema = [
     uses INTEGER NOT NULL DEFAULT 0,
     created_at ${CREATED}, updated_at ${CREATED}
   )`,
+  // The snapshot's schema as SQLite DDL (the project's tables and indexes). Templates published
+  // before projects moved to SQLite have none: their `ir` is turned into tables when remixed.
+  `ALTER TABLE lb_community_templates ADD COLUMN ddl TEXT`,
+  // Large file contents of a snapshot, in pieces, as app sources keep theirs
+  // (api/src/modules/apps/source-store.ts): one database value has a size ceiling.
+  `CREATE TABLE IF NOT EXISTS lb_community_template_parts (
+    template_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (template_id, path, seq)
+  )`,
+  `CREATE TRIGGER IF NOT EXISTS lb_community_templates_parts_gc AFTER DELETE ON lb_community_templates
+   BEGIN DELETE FROM lb_community_template_parts WHERE template_id = old.id; END`,
   `CREATE INDEX IF NOT EXISTS lb_community_templates_listing ON lb_community_templates(status, featured DESC, uses DESC)`,
   `CREATE TABLE IF NOT EXISTS lb_community_template_uses (
     user_id TEXT NOT NULL, request_id TEXT NOT NULL,

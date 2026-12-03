@@ -30,6 +30,7 @@ import {
   channels,
   clockOf,
   dailyVolume,
+  decodeData,
   duration,
   errorCode,
   firstResponseMinutes,
@@ -136,7 +137,7 @@ export function HelpdeskApp({
   const [localLocale, setLocalLocale] = useState<Locale>(initialLocale)
   const locale = controlledLocale ?? localLocale
   const t: T = (key) => translate(locale, key)
-  const [data, setData] = useState<HelpdeskData | null>(initialData ?? null)
+  const [data, setData] = useState<HelpdeskData | null>(initialData ? decodeData(initialData) : null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(!initialData)
   const [busy, setBusy] = useState(false)
@@ -154,7 +155,7 @@ export function HelpdeskApp({
   const read = useCallback(async () => {
     setLoading(true)
     try {
-      setData(await client.read())
+      setData(decodeData(await client.read()))
       setError('')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'generic_error')
@@ -178,7 +179,7 @@ export function HelpdeskApp({
     setActionError('')
     try {
       await client.run(action)
-      setData(await client.read())
+      setData(decodeData(await client.read()))
       return true
     } catch (e) {
       setActionError(errorCode(e instanceof Error ? e.message : 'generic_error'))

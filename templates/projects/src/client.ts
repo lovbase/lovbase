@@ -1,9 +1,8 @@
-import { sql } from '@/lib/lovbase'
+import { schema, sql } from '@/lib/lovbase'
 import {
   normalizeRow,
   projectsTables,
   readStatements,
-  READ_ONLY_PROBE,
   statement,
   type ProjectsClient,
   type ProjectsData,
@@ -15,12 +14,9 @@ import {
  */
 export const projectsClient: ProjectsClient = {
   async read() {
-    const [probe, ...tables] = await Promise.all([
-      sql<{ read_only: boolean }>(READ_ONLY_PROBE),
-      ...projectsTables.map((table) => sql(readStatements[table])),
-    ])
+    const [info, ...tables] = await Promise.all([schema(), ...projectsTables.map((table) => sql(readStatements[table]))])
     return {
-      readOnly: !!probe[0]?.read_only,
+      readOnly: info.readOnly,
       ...Object.fromEntries(projectsTables.map((table, i) => [table, tables[i].map(normalizeRow)])),
     } as ProjectsData
   },

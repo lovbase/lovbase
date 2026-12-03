@@ -25,6 +25,7 @@ import {
 import {
   activityKinds,
   addDays,
+  crmData,
   daysInStage,
   forecast,
   historyOf,
@@ -130,7 +131,8 @@ export function CrmApp({ client, initialLocale = 'en', locale: controlledLocale,
   const [localLocale, setLocalLocale] = useState<Locale>(initialLocale)
   const locale = controlledLocale ?? localLocale
   const t: T = (key) => translate(locale, key)
-  const [data, setData] = useState<CrmData | null>(initialData ?? null)
+  // The gallery passes rows straight from the database, where booleans are 0/1.
+  const [data, setData] = useState<CrmData | null>(initialData ? crmData(initialData) : null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(!initialData)
   const [busy, setBusy] = useState(false)
@@ -149,7 +151,7 @@ export function CrmApp({ client, initialLocale = 'en', locale: controlledLocale,
   const read = useCallback(async () => {
     setLoading(true)
     try {
-      setData(await client.read())
+      setData(crmData(await client.read()))
       setError('')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'generic_error')
@@ -178,7 +180,7 @@ export function CrmApp({ client, initialLocale = 'en', locale: controlledLocale,
       setData({ ...data, deals: data.deals.map((d) => (d.id === action.id ? { ...d, stage: action.to } : d)) })
     try {
       await client.run(action)
-      setData(await client.read())
+      setData(crmData(await client.read()))
       setForm(null)
       after?.()
       return true

@@ -35,6 +35,7 @@ import {
   localeOf,
   median,
   myWork,
+  normalizeData,
   planMove,
   priorities,
   projectProgress,
@@ -87,7 +88,7 @@ export function ProjectsApp({ client, initialLocale = 'en', locale: controlledLo
   const [localLocale, setLocalLocale] = useState<Locale>(initialLocale)
   const locale = controlledLocale ?? localLocale
   const t: T = (key) => translate(locale, key)
-  const [data, setData] = useState<ProjectsData | null>(initialData ?? null)
+  const [data, setData] = useState<ProjectsData | null>(() => (initialData ? normalizeData(initialData) : null))
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(!initialData)
   const [busy, setBusy] = useState(false)
@@ -107,7 +108,7 @@ export function ProjectsApp({ client, initialLocale = 'en', locale: controlledLo
   const read = useCallback(async () => {
     setLoading(true)
     try {
-      setData(await client.read())
+      setData(normalizeData(await client.read()))
       setError('')
     } catch (e) {
       setError(errorKey(e instanceof Error ? e.message : ''))
@@ -135,7 +136,7 @@ export function ProjectsApp({ client, initialLocale = 'en', locale: controlledLo
     setFormError('')
     try {
       await client.run(action)
-      setData(await client.read())
+      setData(normalizeData(await client.read()))
       return true
     } catch (e) {
       setFormError(errorKey(e instanceof Error ? e.message : ''))
@@ -201,7 +202,7 @@ export function ProjectsApp({ client, initialLocale = 'en', locale: controlledLo
       setData({ ...data, tasks: applyMove(tasks, taskId, status, position) })
       focusCard(taskId)
       await client.run({ action: 'move-task', taskId, status, position })
-      setData(await client.read())
+      setData(normalizeData(await client.read()))
       setNotice(`${keyOf(task)} · ${t('moved')} ${t(status)}`)
     } catch (e) {
       setData(before)
@@ -1257,7 +1258,7 @@ function ProjectForm({ project, t, busy, error, onSubmit, onCancel }: { project?
   const [key, setKey] = useState(project?.key ?? '')
   const [description, setDescription] = useState(project?.description ?? '')
   const [color, setColor] = useState(project?.color ?? swatches[0])
-  const [archived, setArchived] = useState(project?.archived ?? false)
+  const [archived, setArchived] = useState(!!project?.archived)
   return (
     <form
       className="pb-form"

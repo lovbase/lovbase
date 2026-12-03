@@ -42,24 +42,31 @@ export function splitSource(files: AppFile[]): { manifest: StoredFile[]; parts: 
   return { manifest, parts }
 }
 
-/** Replaces an app's stored tree. Run it inside the caller's transaction. */
-export async function writeSource(db: Queryable, appId: string, files: AppFile[]) {
+/**
+ * Where a tree's large contents go: a parts table keyed by its owner (`key`), then path and seq.
+ * App sources use `lb_app_file_parts`; community template snapshots have their own table.
+ */
+export type PartTable = { table: 'lb_app_file_parts' | 'lb_community_template_parts'; key: 'app_id' | 'template_id' }
+export const APP_PARTS: PartTable = { table: 'lb_app_file_parts', key: 'app_id' }
+
+/**
+ * Replaces an owner's parts with this tree's and returns the manifest to store in its place (the
+ * tree with large contents taken out). Run it inside the caller's transaction.
+ */
+export async function writeParts(db: Queryable, store: PartTable, owner: string, files: AppFile[]): Promise<StoredFile[]> {
   const { manifest, parts } = splitSource(files)
-  await db.query('DELETE FROM lb_app_file_parts WHERE app_id=$1', [appId])
+  await db.query(`DELETE FROM ${store.table} WHERE ${store.key}=$1`, [owner])
   for (const p of parts)
-    await db.query('INSERT INTO lb_app_file_parts(app_id,path,seq,data) VALUES($1,$2,$3,$4)', [appId, p.path, p.seq, p.data])
-  await db.query(
-    `INSERT INTO lb_app_files (app_id, files, updated_at) VALUES ($1, $2, ${NOW})
-     ON CONFLICT (app_id) DO UPDATE SET files = EXCLUDED.files, updated_at = ${NOW}`,
-    [appId, JSON.stringify(manifest)])
+    await db.query(`INSERT INTO ${store.table}(${store.key},path,seq,data) VALUES($1,$2,$3,$4)`, [owner, p.path, p.seq, p.data])
+  return manifest
 }
 
-/** Puts the parted content back into a stored tree (`files` as read from `lb_app_files`). */
-export async function readSource(db: Queryable, appId: string, files: unknown): Promise<AppFile[] | null> {
+/** Puts the parted content back into a stored manifest (a JSON array, as read from its column). */
+export async function readParts(db: Queryable, store: PartTable, owner: string, files: unknown): Promise<AppFile[] | null> {
   const stored = json<StoredFile[] | null>(files)
   if (!stored) return null
   if (!stored.some((f) => f.parts)) return stored
-  const rows = (await db.query('SELECT path, data FROM lb_app_file_parts WHERE app_id=$1 ORDER BY path, seq', [appId])).rows
+  const rows = (await db.query(`SELECT path, data FROM ${store.table} WHERE ${store.key}=$1 ORDER BY path, seq`, [owner])).rows
   const content = new Map<string, string[]>()
   for (const r of rows) {
     const list = content.get(String(r.path)) ?? []
@@ -67,6 +74,20 @@ export async function readSource(db: Queryable, appId: string, files: unknown): 
     content.set(String(r.path), list)
   }
   return stored.map(({ parts, bytes: _bytes, ...f }) => parts ? { ...f, content: (content.get(f.path) ?? []).join('') } : f)
+}
+
+/** Replaces an app's stored tree. Run it inside the caller's transaction. */
+export async function writeSource(db: Queryable, appId: string, files: AppFile[]) {
+  const manifest = await writeParts(db, APP_PARTS, appId, files)
+  await db.query(
+    `INSERT INTO lb_app_files (app_id, files, updated_at) VALUES ($1, $2, ${NOW})
+     ON CONFLICT (app_id) DO UPDATE SET files = EXCLUDED.files, updated_at = ${NOW}`,
+    [appId, JSON.stringify(manifest)])
+}
+
+/** Puts the parted content back into a stored tree (`files` as read from `lb_app_files`). */
+export function readSource(db: Queryable, appId: string, files: unknown): Promise<AppFile[] | null> {
+  return readParts(db, APP_PARTS, appId, files)
 }
 
 /** One parted file's content. */

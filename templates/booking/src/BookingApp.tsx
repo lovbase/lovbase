@@ -28,6 +28,7 @@ import {
   addDays,
   anchorDay,
   atLocal,
+  bookingData,
   awaitingCheckout,
   busyHours,
   clock,
@@ -121,7 +122,8 @@ export function BookingApp({ client, initialLocale = 'en', locale: controlledLoc
   const [localLocale, setLocalLocale] = useState<Locale>(initialLocale)
   const locale = controlledLocale ?? localLocale
   const t: T = (key) => translate(locale, key)
-  const [data, setData] = useState<BookingData | null>(initialData ?? null)
+  // The gallery preview hands over readTables rows as they are, with SQLite's 0/1 flags.
+  const [data, setData] = useState<BookingData | null>(() => (initialData ? bookingData(initialData) : null))
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(!initialData)
   const [busy, setBusy] = useState(false)

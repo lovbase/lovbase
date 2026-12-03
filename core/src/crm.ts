@@ -32,7 +32,7 @@ export const MAX_AMOUNT_CENTS = 1_000_000_000_000
 /**
  * What an open deal in each stage is usually worth. Moving a deal into a stage resets its
  * probability to this unless the same update sets one; won and lost are always 100 and 0.
- * The database trigger uses the same table (see crm-model.ts).
+ * The database trigger uses the same table (see projectdb/templates/crm.ts).
  */
 export const stageProbability: Record<Stage, number> = {
   lead: 10,
@@ -280,17 +280,18 @@ export function parseAmount(text: string): number | null {
 }
 
 // ── SQL ──
-// Every statement is one INSERT, UPDATE or SELECT against one table, the only shape the SQL API
-// runs. Numerics are cast to float8 so they arrive as JSON numbers; timestamps serialize as ISO.
-// The statements may not contain a semicolon, even inside a string.
+// Every statement is one INSERT, UPDATE or SELECT against one table of the project's SQLite
+// database, the only shape the SQL API runs. Amounts and probabilities are INTEGER columns, so they
+// arrive as JSON numbers; timestamps are stored as ISO text. SQLite has no boolean type, so `done`
+// arrives as 0/1: run what you read through `crmData`. The statements may not contain a semicolon,
+// even inside a string.
 
 export type Statement = { sql: string; params: unknown[] }
 
 const columns: Record<(typeof crmTables)[number], string> = {
   companies: 'id, created_at, name, industry, website, city',
   contacts: 'id, created_at, company_id, name, title, email, phone',
-  deals:
-    'id, created_at, company_id, contact_id, title, stage, amount_cents::float8 AS amount_cents, probability::float8 AS probability, expected_close, owner, closed_on, lost_reason',
+  deals: 'id, created_at, company_id, contact_id, title, stage, amount_cents, probability, expected_close, owner, closed_on, lost_reason',
   activities: 'id, created_at, deal_id, kind, body, due_on, done',
   deal_stage_history: 'id, created_at, deal_id, from_stage, to_stage, changed_at',
 }
@@ -299,6 +300,22 @@ export const crmReads = crmTables.map((table) => ({
   table,
   sql: `SELECT ${columns[table]} FROM ${table} ORDER BY created_at, id`,
 }))
+
+/**
+ * Rows as the SQL API (or the gallery's readTables) returns them, in the shape the UI expects:
+ * SQLite's 0/1 become booleans and numbers stay numbers. Safe to apply twice.
+ */
+export function crmData(raw: Partial<Record<string, unknown>>): CrmData {
+  const rows = <T>(key: string) => (Array.isArray(raw[key]) ? (raw[key] as T[]) : [])
+  return {
+    readOnly: !!raw.readOnly,
+    companies: rows<Company>('companies'),
+    contacts: rows<Contact>('contacts'),
+    deals: rows<Deal>('deals').map((d) => ({ ...d, amount_cents: Number(d.amount_cents), probability: Number(d.probability) })),
+    activities: rows<Activity>('activities').map((a) => ({ ...a, done: !!Number(a.done) })),
+    deal_stage_history: rows<StageChange>('deal_stage_history'),
+  }
+}
 
 const text = (value: string) => value.trim()
 const optional = (value: string | null | undefined) => (value && value.trim() ? value.trim() : null)
@@ -341,7 +358,7 @@ export function crmStatement(action: CrmAction): Statement {
       }
     case 'add-activity':
       return {
-        sql: 'INSERT INTO activities (deal_id, kind, body, due_on, done) VALUES ($1, $2, $3, $4, false) RETURNING id',
+        sql: 'INSERT INTO activities (deal_id, kind, body, due_on, done) VALUES ($1, $2, $3, $4, 0) RETURNING id',
         params: [action.dealId, action.kind, text(action.body), action.kind === 'task' ? action.dueOn : null],
       }
     case 'set-activity-done':

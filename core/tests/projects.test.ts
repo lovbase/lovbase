@@ -253,6 +253,9 @@ describe('statements for the SQL API', () => {
       at: '2026-11-01T00:00:00.000Z',
       title: '7',
     })
+    // SQLite stores booleans as 0 and 1; normalizing twice changes nothing.
+    expect(normalizeRow({ archived: 0 })).toEqual({ archived: false })
+    expect(normalizeRow(normalizeRow({ archived: 1 }))).toEqual({ archived: true })
   })
   test('task keys', () => {
     expect(taskKey(project('w', 'WEB'), { number: 12 })).toBe('WEB-12')

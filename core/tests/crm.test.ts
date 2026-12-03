@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  crmData,
   crmReads,
   crmStatement,
   crmTables,
@@ -167,9 +168,23 @@ describe('lists', () => {
 })
 
 describe('SQL statements', () => {
-  test('one read per table, numerics cast so they arrive as numbers', () => {
+  test('one plain SQLite read per table, no Postgres casts', () => {
     expect(crmReads.map((r) => r.table)).toEqual([...crmTables])
-    expect(crmReads.find((r) => r.table === 'deals')!.sql).toContain('amount_cents::float8 AS amount_cents')
+    for (const r of crmReads) {
+      expect(r.sql).toStartWith('SELECT id, created_at, ')
+      expect(r.sql).not.toContain('::')
+    }
+  })
+  test('rows from SQLite are normalised: 0/1 become booleans, missing tables become empty', () => {
+    const data = crmData({
+      readOnly: 1,
+      deals: [deal('lead', 100, 10)],
+      activities: [{ ...task('a', null), done: 1 }, { ...task('b', null), done: 0 }],
+    })
+    expect(data.readOnly).toBe(true)
+    expect(data.activities.map((a) => a.done)).toEqual([true, false])
+    expect(data.companies).toEqual([])
+    expect(crmData(data)).toEqual(data)
   })
   test('every write is a single INSERT or UPDATE that returns its id, with no semicolons', () => {
     const statements = [
@@ -182,6 +197,7 @@ describe('SQL statements', () => {
     ]
     for (const s of statements) {
       expect(s.sql).toMatch(/^(INSERT|UPDATE) /)
+      expect(s.sql).not.toMatch(/::|\bnow\(\)|\bfalse\b|\btrue\b/)
       expect(s.sql).toEndWith('RETURNING id')
       expect(s.sql).not.toContain(';')
     }

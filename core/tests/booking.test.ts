@@ -4,6 +4,7 @@ import {
   anchorDay,
   atLocal,
   awaitingCheckout,
+  bookingData,
   busyHours,
   clock,
   customerSummary,
@@ -236,21 +237,34 @@ describe('writes', () => {
     expect(() => statementFor({ ...book, id: 'nope' })).toThrow('invalid_input')
   })
 
-  test('reads are single SELECTs that cast numerics to numbers', () => {
+  test('reads are single SQLite SELECTs, and their rows come out typed', () => {
     for (const sql of Object.values(readStatements)) {
       expect(sql).toStartWith('SELECT ')
       expect(sql).not.toContain(';')
+      expect(sql).not.toContain('::')
     }
-    expect(readStatements.services).toContain('duration_min::float8')
-    expect(readStatements.bookings).toContain('price_cents::float8')
+    const data = bookingData({
+      readOnly: 0,
+      resources: [{ id: 'r', created_at: '', name: 'x', name_en: '', kind: 'staff', color: '#3d8f86', active: 0 }],
+      services: [{ id: 's', created_at: '', name: 'x', name_en: '', duration_min: '45', price_cents: 100, active: 1 }],
+      customers: [],
+      bookings: [{ id: 'b', price_cents: '700' }],
+      opening_hours: [{ weekday: 3 }, { weekday: 1 }],
+    })
+    expect(data.readOnly).toBe(false)
+    expect(data.resources[0].active).toBe(false)
+    expect(data.services[0]).toMatchObject({ active: true, duration_min: 45, price_cents: 100 })
+    expect(data.bookings[0].price_cents).toBe(700)
+    expect(data.opening_hours.map((h) => h.weekday)).toEqual([1, 3])
   })
 
   test('database errors map to friendly keys', () => {
     expect(errorKey('booking_overlap')).toBe('booking_overlap')
     expect(errorKey('ERROR: booking_overlap (at position 3)')).toBe('booking_overlap')
-    expect(errorKey('permission denied for table bookings')).toBe('read_only')
-    expect(errorKey('new row for relation "services" violates check constraint "services_check"')).toBe('invalid_input')
-    expect(errorKey('insert or update on table "bookings" violates foreign key constraint')).toBe('record_unavailable')
+    expect(errorKey('attempt to write a readonly database')).toBe('read_only')
+    expect(errorKey('CHECK constraint failed: bookings_positive_length')).toBe('invalid_input')
+    expect(errorKey('NOT NULL constraint failed: customers.name')).toBe('invalid_input')
+    expect(errorKey('FOREIGN KEY constraint failed')).toBe('record_unavailable')
     expect(errorKey('HTTP 502')).toBe('generic_error')
     expect(errorKey('read_only')).toBe('read_only')
   })

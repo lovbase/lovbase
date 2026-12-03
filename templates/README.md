@@ -33,18 +33,27 @@ Double-entry personal finance in USD, with EUR and GBP money accounts:
   against a USD category; a cross-currency transfer records what left and what actually arrived.
 - Opening balances against an equity account, reversing entries instead of edits, monthly budgets,
   exchange rates that apply to new entries only, cash flow, spending breakdown, net worth and CSV export.
-- The database enforces the books, not just the service: entries and postings are append-only
-  (triggers), and a deferred constraint trigger rejects at commit any entry whose base amounts do not
-  sum to zero. The SQL console and an app the owner later rewrites hit the same rules.
+- The command runs inside the project's SQLite database as one idempotent transaction and refuses
+  any entry whose base amounts do not sum to zero. The database enforces the rest itself: entries
+  and postings are append-only (triggers, `INSERT OR REPLACE` included), postings can only be added
+  to the newest entry, and a new entry cannot start until the newest one balances. SQLite has no
+  commit-time triggers, so an SQL writer can leave the newest entry unbalanced; nothing else can be
+  booked (commands answer `ledger_unbalanced`) until further postings balance it.
 
-复式记账：多币种资金账户、美元收支类别、冲销而非修改、月度预算与报表。凭证只增不改、
-借贷必平由数据库触发器保证，而不只是服务端校验。
+复式记账：多币种资金账户、美元收支类别、冲销而非修改、月度预算与报表。凭证只增不改由数据库触发器保证；
+借贷必平由命令校验，数据库再保证除最新一笔外的凭证都已平衡且不可追加分录。
+
+```sh
+bun test api/tests/ledger.test.ts core/tests/ledger.test.ts
+```
 
 ## Sales Pipeline CRM v1
 
 An SQL-backed template (no endpoint of its own): the copy's `src/client.ts` reads with one SELECT
 per table and writes with exactly one INSERT or UPDATE per action through the workspace SQL API.
-The statements live in `core/src/crm.ts`, so the API tests run the same SQL through `SqlService`.
+The statements live in `core/src/crm.ts`, so the API tests run the same SQL through the project's
+SQLite database in app scope (`ProjectDataService.query`). SQLite returns `done` as 0/1; `crmData`
+turns rows into the UI's shape.
 
 - Pipeline board with stage totals and weighted value; deals move by drag-and-drop or by the arrow
   buttons on each card (touch and keyboard), and to any stage from the deal drawer.
@@ -52,19 +61,21 @@ The statements live in `core/src/crm.ts`, so the API tests run the same SQL thro
   deal drawer with stage stepper, activity timeline merged with stage history, logging and tasks.
 - Dashboard: open pipeline, weighted forecast, 90-day win rate, won per month, upcoming tasks,
   deals closing soon and recent stage movement. Hand-written charts, bilingual, 390px-ready.
-- The database owns the bookkeeping. A BEFORE trigger pins probability to 100/0 and stamps
-  `closed_on` on won/lost, clears it (and `lost_reason`) on reopen, resets probability to the
-  stage default on a move, and requires the deal's contact to work at its company. AFTER triggers
-  write `deal_stage_history` on create and on every stage change; history rows can only be written
-  by that trigger and only removed with their deal. CHECKs cover stages, probability 0–100, whole
-  non-negative cents and `YYYY-MM-DD` dates.
+- The database owns the bookkeeping (installed in `core/src/projectdb/templates/crm.ts`). SQLite
+  cannot rewrite NEW in a BEFORE trigger, so AFTER INSERT/UPDATE triggers correct the row in place:
+  they pin probability to 100/0 and stamp `closed_on` on won/lost, clear it (and `lost_reason`) on
+  reopen, and reset probability to the stage default on a move. BEFORE triggers require the deal's
+  contact to work at its company (`crm_contact_company`) and the AFTER UPDATE trigger refuses to
+  clear a closed deal's date (`crm_closed_on_required`). The same triggers write
+  `deal_stage_history` on create and on every stage change; history rows can only be written by
+  them and only removed with their deal (`crm_history_is_automatic`). CHECKs cover stages,
+  probability 0–100, whole non-negative cents, emails and real `YYYY-MM-DD` dates.
 
 销售管道：看板拖拽或按钮推进阶段、商机列表、客户与联系人、跟进时间线与总览。阶段历史、
 结束日期与赢/输单概率由数据库触发器维护，任何写入方式都遵守同一套规则。
 
 ```sh
-TEMPLATE_TEST_DATABASE_URL=postgres://user:password@localhost:5432/testdb \
-  bun test api/tests/crm.test.ts core/tests/crm.test.ts
+(cd core && bun test tests/crm.test.ts) && (cd api && bun test tests/crm.test.ts)
 ```
 
 ## Project Board v1
@@ -77,15 +88,25 @@ A small product team's tracker: members, projects, tasks, comments and a trigger
 - List with assignee, priority, status and due filters; My work (overdue first); a task drawer with
   editing, comments and activity; an overview with project progress, points completed per week for
   eight weeks, overdue work, workload and median cycle time.
-- SQL-backed: no endpoint of its own. `src/client.ts` sends one statement per action through the
-  workspace SQL API (`statement()` in `core/src/projects.ts`, which the api tests run through
-  `SqlService` as the workspace role), and the database does the bookkeeping. A `BEFORE` trigger
-  numbers each task per project (WEB-12) by locking the project row and taking max + 1, so
-  concurrent inserts never collide; it stamps `completed_at` when a task enters done and clears it
-  when it leaves, keeps number and project fixed, and refuses new tasks in archived projects. An
-  `AFTER` trigger appends created, status and assignee events to `task_events`, which cannot be
-  edited. CHECKs cover status, priority, Fibonacci points, due-date format and key format.
-- Reads are the SQL API's 1,000 rows per table; the seed uses about 250 history rows.
+- SQL-backed: no endpoint of its own. `src/client.ts` sends one SQLite statement per action through
+  the workspace SQL API (`statement()` in `core/src/projects.ts`, which `api/tests/project-board.test.ts`
+  runs through `ProjectDataService.query` in app scope), and the project's database does the
+  bookkeeping (`core/src/projectdb/templates/projects.ts`). After each insert a trigger numbers the
+  task within its project (WEB-12) as max + 1 — SQLite has one writer at a time, so concurrent
+  inserts never collide — files it at the bottom of its column unless a position was given, and
+  stamps `completed_at` if it starts done. Triggers stamp `completed_at` when a task enters done,
+  keep it while it stays, clear it when it leaves (overwriting anything hand-written), keep number
+  and project fixed (`task_identity_locked`, also for an explicit number on insert) and refuse new
+  tasks in archived projects (`project_archived`). Created, status and assignee events are appended
+  to `task_events` by the triggers only: the app cannot insert, edit or delete history
+  (`history_append_only`); it leaves only with its task. CHECKs cover status, priority, Fibonacci
+  points, due dates, names, colours and key format; the seed is written before the triggers exist.
+- Reads are the SQL API's 1,000 rows per table; the seed uses about 250 history rows. SQLite
+  returns `archived` as 0/1; `normalizeRow` / `normalizeData` turn it back into a boolean.
+
+```sh
+(cd core && bun test tests/projects.test.ts) && (cd api && bun test tests/project-board.test.ts)
+```
 
 项目看板：看板拖拽排序、清单筛选、我的待办、任务详情与评论、周完成估点与成员负载。任务编号、
 完成时间与动态历史由数据库触发器维护，并发创建也不会重号。
@@ -100,17 +121,25 @@ through the workspace SQL API with the statements in `core/src/booking.ts`.
   a filterable bookings list with complete / no-show / cancel, customers with visit history,
   services, people, rooms and opening hours, and a dashboard: today, utilization this week,
   revenue from completed bookings, no-show rate, weekly takings and a weekday-by-hour heatmap.
-- The database enforces no double booking. A trigger on `bookings` locks the resource row and
-  rejects any overlap with another non-cancelled booking for it (`booking_overlap`), so two
-  concurrent writers cannot both win; cancelling frees the slot. It does not need btree_gist.
-  The same trigger fills `ends_at` and the booked `price_cents` from the service, and refuses new
-  bookings on a paused person, room or service. CHECK constraints cover statuses, end after start,
-  durations (5–480 minutes in steps of 5), whole-cent prices and opening hours.
-- Times are timestamptz and render in the browser's time zone; opening hours are local clock
-  times. The demo studio is seeded in Shanghai business hours, four weeks back and two ahead.
+- The database (the project's SQLite, installed by `core/src/projectdb/templates/booking.ts`)
+  enforces no double booking. `AFTER INSERT` / `AFTER UPDATE` triggers on `bookings` reject any
+  overlap with another non-cancelled booking for the same resource (`RAISE(ABORT,
+  'booking_overlap')`, which reaches the app as that message); cancelling frees the slot. SQLite
+  runs one writer at a time, so two concurrent writers cannot both win without any row lock.
+  The same triggers fill `ends_at` and the booked `price_cents` from the service when a write
+  leaves them empty, and the insert trigger refuses new bookings on a paused person, room or
+  service. CHECK constraints cover statuses, end after start (`bookings_positive_length`), at
+  most 12 hours (`bookings_max_length`), durations (5–480 minutes in steps of 5), whole-cent
+  prices and opening hours.
+- Times are stored as UTC ISO text (`2026-11-02T02:00:00.000Z`, what `toISOString` writes), so
+  text order is time order; a write in another ISO form (`+08:00`, no milliseconds) is normalised
+  by the triggers. They render in the browser's time zone; opening hours are local clock times.
+  SQLite returns `active` as 0/1: `bookingData` in `core/src/booking.ts` turns the rows into the
+  app's types, for both the client and the gallery preview. The demo studio is seeded in Shanghai
+  business hours, four weeks back and two ahead.
 
 预约排班：人员与房间分列的日程、周视图、预约列表与状态处理、客户到访记录、服务与营业时间、
-经营概览。同一资源同一时段不会重复预约，由数据库触发器加行锁保证，并发写入也只有一个成功。
+经营概览。同一资源同一时段不会重复预约，由数据库触发器保证；SQLite 串行写入，并发写入也只有一个成功。
 
 ## Recruiting Pipeline v1
 
@@ -120,21 +149,28 @@ endpoint of its own; `src/client.ts` sends one statement per action through `sql
 - Jobs with per-stage counts, seats and days open; a drag-and-drop pipeline per job with explicit
   advance/reject controls for touch; candidate profiles with applications, scorecards and a stage
   timeline; an interview calendar with owed scorecards; funnel, time-in-stage, source and hire reports.
-- The database enforces the hiring rules. A candidate applies to a job once and only while it is
-  open. Triggers stamp `stage_changed_at` and append every change to `stage_events`, which no
-  statement from outside may write. A hire locks the job row (`FOR UPDATE`) and fails with
-  `headcount_filled` when the seats are taken, so two concurrent hires for the last seat leave
-  exactly one; the hire that fills the last seat closes the job. Hires are final.
+- The database enforces the hiring rules, as SQLite CHECKs, a unique index and triggers in the
+  project's own database (`core/src/projectdb/templates/recruiting.ts`). A candidate applies to a
+  job once and only while it is open. Triggers stamp `stage_changed_at` and append every change to
+  `stage_events`, which no statement from outside may add to, edit or delete from (rows leave only
+  with their application). A hire fails with `headcount_filled` when the seats are taken; SQLite
+  runs one writer at a time, so two concurrent hires for the last seat leave exactly one. The hire
+  that fills the last seat closes the job. Hires are final. Rejections are `RAISE(ABORT, '<code>')`,
+  so the message the SQL API returns is the code the app's labels know.
+- Timestamps are ISO 8601 text in UTC (`2026-10-01T09:30:00.000Z`); a time written in another
+  format is normalized by the triggers. `opened_on` and `applied_on` are calendar days (UTC).
 
 招聘管理：职位、拖拽流程看板、候选人档案与面试评分、漏斗与渠道报表。同一职位只能投递一次、
-阶段变更自动记录、录用名额在数据库内加锁校验并在满额时自动关闭职位。
+阶段变更自动记录、录用名额在数据库内校验（SQLite 串行写入）并在满额时自动关闭职位。
 
 
 ## Helpdesk v1
 
 A SaaS support team's shared inbox. It is SQL-backed, with no endpoint of its own: a copy
 reads and writes through the workspace SQL API (`src/client.ts`), one statement at a time; the
-statements are built in `core/src/helpdesk.ts`, which the integration test runs through `SqlService`.
+statements are built in `core/src/helpdesk.ts` (SQLite, copied into the app as `src/domain.ts`), which
+the integration test runs through `ProjectDataService` in app scope. Tables, triggers, labels and the
+seed are installed by `core/src/projectdb/templates/helpdesk.ts` into the project's own SQLite database.
 
 - Inbox views (all open, unassigned, assigned to me, urgent, overdue, solved) sorted by the next SLA
   deadline, a conversation thread with customer, agent and internal-note styling, a reply/note
@@ -146,7 +182,12 @@ statements are built in `core/src/helpdesk.ts`, which the integration test runs 
   message stamps `first_response_at` and moves new to open; a customer message reopens a pending or
   solved ticket; solving stamps `solved_at`, reopening clears it; only a solved ticket can be closed,
   and a closed one is final and takes no messages. Messages are append-only, a note needs an agent,
-  and an inactive agent cannot be assigned. CHECKs cover every enumeration.
+  and an inactive agent cannot be assigned. CHECKs cover every enumeration. Triggers raise with the
+  codes the UI translates (`RAISE(ABORT, 'helpdesk_ticket_closed')` and so on), and `errorCode` maps
+  SQLite's own UNIQUE/CHECK/FOREIGN KEY messages.
+- Every timestamp is ISO text in one format (`2026-11-03T09:40:00.000Z`); targets are computed with
+  `strftime(…, '+N minutes')`, and a write in another format SQLite can read is rewritten into it by
+  the triggers. SQLite returns `agents.active` as 0/1; `decodeData` turns it into a boolean.
 - SLA clocks run from creation and keep running while a ticket is pending; there is no business-hours
   calendar. The read-only demo tells time by its latest activity, so it never drifts overdue.
 - The SQL API returns at most 1,000 rows per read. The client reads every customer and agent, the
@@ -157,8 +198,8 @@ statements are built in `core/src/helpdesk.ts`, which the integration test runs 
 客户端只写消息和工单字段。
 
 ```sh
-TEMPLATE_TEST_DATABASE_URL=postgres://user:password@localhost:5432/testdb \
-  bun test api/tests/helpdesk.test.ts core/tests/helpdesk.test.ts
+cd core && bun test tests/helpdesk.test.ts
+cd api && bun test tests/helpdesk.test.ts
 ```
 
 ## Implementation

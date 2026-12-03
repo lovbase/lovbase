@@ -254,5 +254,8 @@ function asSqlError(err: unknown): Error {
   if (err instanceof Rollback) return err
   if (err instanceof Error && typeof (err as { status?: unknown }).status === 'number') return err
   const message = err instanceof Error ? err.message : String(err)
-  return new SqlError(message.replace(/^SQLITE_\w+:\s*/, ''), /not authorized|SQLITE_AUTH/i.test(message) ? 403 : 400)
+  // Bun's SQLite prefixes the code ("SQLITE_CONSTRAINT: msg"); a Durable Object's appends it
+  // ("msg: SQLITE_CONSTRAINT"). Either way a trigger's RAISE(ABORT,'code') must arrive as `code`.
+  const clean = message.replace(/^SQLITE_\w+:\s*/, '').replace(/:\s*SQLITE_\w+$/, '')
+  return new SqlError(clean, /not authorized|SQLITE_AUTH/i.test(message) ? 403 : 400)
 }

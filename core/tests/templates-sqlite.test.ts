@@ -107,7 +107,7 @@ describe('product-3d on SQLite', () => {
     expect(data.products).toHaveLength(1)
     expect(data.product_options).toHaveLength(7)
     expect(data.configurations).toHaveLength(2)
-    expect(data.inquiries[0]!.snapshot.currency).toBe('CNY')
+    expect(data.inquiries[0]!.snapshot.currency).toBe('USD')
     expect(data.product_options.every((o) => o.enabled === true)).toBe(true)
     const product = data.products[0]!
     const seat = data.product_options.find((o) => o.part === 'seat' && o.price_cents > 0)!

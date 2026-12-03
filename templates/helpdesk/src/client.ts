@@ -1,5 +1,5 @@
 import { schema, sql } from '@/lib/lovbase'
-import { actionStatements, readStatements, type HelpdeskClient, type HelpdeskData } from '@lovbase/core/helpdesk'
+import { actionStatements, decodeData, readStatements, type HelpdeskClient, type HelpdeskData } from '@lovbase/core/helpdesk'
 
 // Reads and writes go through the workspace SQL API, one statement at a time. The statements
 // themselves live in the domain module, next to the rules they rely on; the database triggers
@@ -17,7 +17,7 @@ export const helpdeskClient: HelpdeskClient = {
       read<HelpdeskData['tickets'][number]>('tickets'),
       read<HelpdeskData['messages'][number]>('messages'),
     ])
-    return { readOnly: info.readOnly, customers, agents, sla_policies, tickets, messages }
+    return decodeData({ readOnly: info.readOnly, customers, agents, sla_policies, tickets, messages })
   },
   async run(action) {
     for (const statement of actionStatements(action)) {

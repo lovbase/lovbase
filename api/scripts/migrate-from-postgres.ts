@@ -22,6 +22,7 @@ import { httpBackend } from '../src/database/pool.provider'
 import { SchemaService } from '../src/database/schema.service'
 import { ProjectDbService } from '../src/modules/projectdb/project-db.service'
 import type { Description } from '@lovbase/core/projectdb'
+import { createTable, metaStatements, sqliteType, tableOrder, type IrEntity } from '../src/modules/projectdb/ir-sqlite'
 
 const target = process.argv[process.argv.indexOf('--to') + 1] ?? ''
 if (!process.env.OLD_DATABASE_URL || !/^(local:.+|cloudflare)$/.test(target)) {
@@ -121,19 +122,7 @@ async function copyPlatform() {
 
 // ── Project data ──
 
-type Field = { name: string; dbName: string; type: string; options?: string[]; linkTo?: string }
-type Entity = { id: string; name: string; dbName: string; fields: Field[] }
-
-const UUID = `(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))))`
-const CREATED_AT = `TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
-
-function sqliteType(pgType: string) {
-  if (/^(smallint|integer|bigint)$/.test(pgType)) return 'INTEGER'
-  if (/^(numeric|real|double precision)$/.test(pgType)) return 'REAL'
-  if (pgType === 'boolean') return 'INTEGER'
-  if (pgType === 'bytea') return 'BLOB'
-  return 'TEXT'
-}
+type Entity = IrEntity
 
 async function copyProject(id: string, irText: unknown) {
   const schema = `p_${id}`
@@ -145,19 +134,8 @@ async function copyProject(id: string, irText: unknown) {
   let ir: { entities?: Entity[] } = {}
   try { ir = typeof irText === 'string' ? JSON.parse(irText) : (irText as object) ?? {} } catch { /* no labels then */ }
   const entities = ir.entities ?? []
-  const byId = new Map(entities.map((e) => [e.id, e]))
-
   // Referenced tables first, so every row's parent is already there when it arrives.
-  const parents = (table: string) => (entities.find((e) => e.dbName === table)?.fields ?? [])
-    .filter((f) => f.type === 'link' && f.linkTo).map((f) => byId.get(f.linkTo!)?.dbName).filter((t): t is string => !!t && t !== table)
-  const ordered: string[] = []
-  const visit = (t: string, seen = new Set<string>()) => {
-    if (ordered.includes(t) || seen.has(t) || !tables.includes(t)) return
-    seen.add(t)
-    for (const p of parents(t)) visit(p, seen)
-    ordered.push(t)
-  }
-  for (const t of tables) visit(t)
+  const ordered = tableOrder(entities, tables)
 
   const ddl: { sql: string; params?: unknown[] }[] = []
   const inserts: { sql: string; params: unknown[] }[] = []
@@ -165,21 +143,8 @@ async function copyProject(id: string, irText: unknown) {
     const entity = entities.find((e) => e.dbName === table)
     const cols = await pg`SELECT column_name, data_type FROM information_schema.columns
       WHERE table_schema = ${schema} AND table_name = ${table} ORDER BY ordinal_position` as { column_name: string; data_type: string }[]
-    const defs = cols.map(({ column_name: c, data_type: t }) => {
-      if (c === 'id') return `id TEXT PRIMARY KEY DEFAULT ${UUID}`
-      if (c === 'created_at') return `created_at ${CREATED_AT}`
-      const field = entity?.fields.find((f) => f.dbName === c)
-      const link = field?.type === 'link' && field.linkTo ? byId.get(field.linkTo) : undefined
-      return `${qi(c)} ${sqliteType(t)}${link ? ` REFERENCES ${qi(link.dbName)}(id) DEFERRABLE INITIALLY DEFERRED` : ''}`
-    })
-    ddl.push({ sql: `CREATE TABLE ${qi(table)} (${defs.join(', ')})` })
-    if (entity) {
-      ddl.push({ sql: `INSERT OR REPLACE INTO _lovbase_meta(table_name, column_name, label, options) VALUES (?, '', ?, NULL)`, params: [table, entity.name] })
-      for (const f of entity.fields) ddl.push({
-        sql: `INSERT OR REPLACE INTO _lovbase_meta(table_name, column_name, label, options) VALUES (?, ?, ?, ?)`,
-        params: [table, f.dbName, f.name, f.type === 'select' && f.options?.length ? JSON.stringify(f.options) : null],
-      })
-    }
+    ddl.push({ sql: createTable(table, cols.map((c) => ({ name: c.column_name, pgType: c.data_type })), entities) })
+    if (entity) ddl.push(...metaStatements(entity))
     const types = cols.map((c) => sqliteType(c.data_type))
     const rows = await pg.unsafe(`SELECT ${cols.map((c) => qi(c.column_name)).join(',')} FROM ${qi(schema)}.${qi(table)}`) as Record<string, unknown>[]
     const per = Math.max(1, Math.floor(MAX_PARAMS / cols.length))

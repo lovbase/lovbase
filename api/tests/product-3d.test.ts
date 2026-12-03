@@ -71,7 +71,7 @@ describe('3D template on the platform database + per-project SQLite', () => {
     expect(state.inquiries).toHaveLength(2)
     expect(typeof state.products[0]!.price_cents).toBe('number')
     expect(state.product_options[0]!.enabled).toBe(true)
-    expect(state.inquiries[0]!.snapshot.currency).toBe('CNY')
+    expect(state.inquiries[0]!.snapshot.currency).toBe('USD')
     const files = JSON.parse((await pool.query('SELECT files FROM lb_app_files WHERE app_id=$1', [appId])).rows[0].files) as Array<{ path: string; content: string }>
     expect(files.some((f) => f.path === 'src/ChairScene.tsx')).toBe(true)
     expect(JSON.parse(files.find((f) => f.path === 'package.json')!.content).dependencies.three).toBeTruthy()

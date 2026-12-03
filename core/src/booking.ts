@@ -33,7 +33,8 @@ export type Service = RecordBase & {
 }
 export type Customer = RecordBase & { name: string; phone: string; email: string; notes: string }
 /**
- * `starts_at` and `ends_at` are instants (timestamptz), shown in the browser's own time zone.
+ * `starts_at` and `ends_at` are instants, stored as ISO text in UTC (2026-11-02T02:00:00.000Z,
+ * what `Date.toISOString` writes) and shown in the browser's own time zone.
  * `price_cents` is what the service cost when it was booked, so a later price change does not
  * rewrite last month's revenue. The database fills both `ends_at` and `price_cents` from the
  * service when a write leaves them out.
@@ -345,24 +346,47 @@ export function problemWith(action: BookingAction): string | null {
   }
 }
 
-// ── SQL. Copies run these through sql() in src/lib/lovbase.ts, with the project schema on the
-// search_path. One statement each; the triggers installed with the template do the rest. ──
+// ── SQL (SQLite). Copies run these through sql() in src/lib/lovbase.ts, one statement each; the
+// triggers installed with the template do the rest. ──
 
 export type Statement = { sql: string; params: unknown[] }
 
 /**
- * Reads in the shape the gallery preview gets from TemplatesService.readTables: numerics cast to
- * float8 so they arrive as numbers. Only the latest 1,000 bookings are read, the SQL API's limit;
- * an older history stays in the database and in the SQL console.
+ * The same columns the gallery preview gets from TemplatesService.readTables. Only the latest
+ * 1,000 bookings are read, the SQL API's limit; an older history stays in the database and in
+ * the SQL console. Pass the rows through `bookingData`: SQLite hands booleans back as 0 and 1.
  */
 export const readStatements: Record<(typeof bookingTables)[number], string> = {
   resources: 'SELECT id, created_at, name, name_en, kind, color, active FROM resources ORDER BY created_at, id',
-  services:
-    'SELECT id, created_at, name, name_en, duration_min::float8 AS duration_min, price_cents::float8 AS price_cents, active FROM services ORDER BY created_at, id',
+  services: 'SELECT id, created_at, name, name_en, duration_min, price_cents, active FROM services ORDER BY created_at, id',
   customers: 'SELECT id, created_at, name, phone, email, notes FROM customers ORDER BY created_at, id',
   bookings:
-    'SELECT id, created_at, resource_id, service_id, customer_id, starts_at, ends_at, status, price_cents::float8 AS price_cents, notes FROM bookings ORDER BY starts_at DESC LIMIT 1000',
-  opening_hours: 'SELECT id, created_at, weekday::int AS weekday, opens, closes FROM opening_hours ORDER BY weekday',
+    'SELECT id, created_at, resource_id, service_id, customer_id, starts_at, ends_at, status, price_cents, notes FROM bookings ORDER BY starts_at DESC LIMIT 1000',
+  opening_hours: 'SELECT id, created_at, weekday, opens, closes FROM opening_hours ORDER BY weekday',
+}
+
+type Rows = Record<string, unknown>[]
+const rows = (value: unknown): Rows => (Array.isArray(value) ? (value as Rows) : [])
+const flag = (value: unknown) => value === true || value === 1 || value === '1' || value === 'true'
+const num = (value: unknown) => Number(value ?? 0)
+
+/**
+ * Rows as the SQL API or TemplatesService.readTables return them, typed for the app: `active`
+ * from SQLite's 0/1 to a boolean, numeric columns as numbers.
+ */
+export function bookingData(raw: { readOnly?: unknown } & Partial<Record<(typeof bookingTables)[number], unknown>>): BookingData {
+  return {
+    readOnly: !!raw.readOnly,
+    resources: rows(raw.resources).map((r) => ({ ...r, active: flag(r.active) }) as Resource),
+    services: rows(raw.services).map(
+      (s) => ({ ...s, duration_min: num(s.duration_min), price_cents: num(s.price_cents), active: flag(s.active) }) as Service,
+    ),
+    customers: rows(raw.customers) as Customer[],
+    bookings: rows(raw.bookings).map((b) => ({ ...b, price_cents: num(b.price_cents) }) as Booking),
+    opening_hours: rows(raw.opening_hours)
+      .map((h) => ({ ...h, weekday: num(h.weekday) }) as OpeningHours)
+      .sort((a, b) => a.weekday - b.weekday),
+  }
 }
 
 export function statementFor(action: BookingAction): Statement {
@@ -370,7 +394,7 @@ export function statementFor(action: BookingAction): Statement {
   if (problem) throw new Error(problem)
   switch (action.type) {
     // ends_at and price_cents are left to the trigger, which reads them off the service. ON
-    // CONFLICT makes a retry harmless: the overlap check skips the row's own id.
+    // CONFLICT makes a retry harmless: nothing is inserted, so no trigger runs.
     case 'book':
       return {
         sql: 'INSERT INTO bookings (id, resource_id, service_id, customer_id, starts_at, notes) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING',
@@ -411,16 +435,14 @@ export function statementFor(action: BookingAction): Statement {
 
 /**
  * Turns an error from the SQL API into a label key. The triggers raise their own codes by name
- * (booking_overlap, resource_inactive, …); anything else falls back to a generic message.
+ * (booking_overlap, resource_inactive, …); SQLite's constraint messages map to the generic keys.
  */
 export function errorKey(message: string) {
-  const raised = ['booking_overlap', 'resource_inactive', 'service_inactive', 'booking_isolation', 'read_only'].find((key) =>
-    message.includes(key),
-  )
+  const raised = ['booking_overlap', 'resource_inactive', 'service_inactive', 'read_only'].find((key) => message.includes(key))
   if (raised) return raised
-  if (/permission denied|read-only transaction/i.test(message)) return 'read_only'
+  if (/readonly database|not authorized/i.test(message)) return 'read_only'
   if (/foreign key/i.test(message)) return 'record_unavailable'
-  if (/check constraint|not-null|invalid input/i.test(message)) return 'invalid_input'
+  if (/check constraint|not null constraint|unique constraint|datatype mismatch/i.test(message)) return 'invalid_input'
   return /^[a-z_]+$/.test(message) ? message : 'generic_error'
 }
 

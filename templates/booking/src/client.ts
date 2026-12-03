@@ -1,10 +1,11 @@
-import { readStatements, statementFor, type BookingClient, type BookingData } from '@lovbase/core/booking'
+import { bookingData, readStatements, statementFor, type BookingClient } from '@lovbase/core/booking'
 import { schema, sql } from '@/lib/lovbase'
 
 /**
  * Reads and writes through the workspace SQL API, one statement per call. The SQL lives in
- * domain.ts, the same text the template's own tests run against PostgreSQL. Overlaps, end times
- * and booked prices are the database's job (the booking_guard trigger), not this file's.
+ * domain.ts, the same text the template's own tests run against the project's SQLite database.
+ * Overlaps, end times and booked prices are the database's job (the bookings triggers), not this
+ * file's.
  */
 export const bookingClient: BookingClient = {
   async read() {
@@ -16,8 +17,8 @@ export const bookingClient: BookingClient = {
       sql(readStatements.bookings),
       sql(readStatements.opening_hours),
     ])
-    // Numerics are cast to float8 in the SELECTs and timestamps arrive as ISO strings in JSON.
-    return { readOnly: project.readOnly, resources, services, customers, bookings, opening_hours } as unknown as BookingData
+    // Timestamps arrive as ISO strings; bookingData turns SQLite's 0/1 flags into booleans.
+    return bookingData({ readOnly: project.readOnly, resources, services, customers, bookings, opening_hours })
   },
   async run(action) {
     const statement = statementFor(action)
