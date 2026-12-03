@@ -1,7 +1,7 @@
 import { Injectable, Optional } from '../../di'
 import { Logger } from '../../common/logger'
-import type pg from 'pg'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool } from '../../database/pool.provider'
+import { iso, isoIn, json, NOW } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { randomId } from '../../common/ids'
 import { EventsService } from '../../common/events.service'
@@ -16,16 +16,20 @@ export type RunProgress = { text: string; steps: { tool: string; done: boolean }
  * age bound is the backstop — and it has to sit *past* the build budget, or a task still inside
  * its allowance gets written off as dead while it is plainly working. Five minutes of margin.
  */
-const RUN_STALE_AFTER = '35 minutes'
+const RUN_STALE_AFTER = 35 * 60_000
 /**
  * How long a run is believed after it last said it was alive. The runner touches its row every
  * ten seconds; a row nobody has touched for this long belongs to a process that is gone, whatever
  * its `finished_at` says — and the reader waiting on it deserves to be told, not to time out.
  */
-const RUN_QUIET_AFTER = '2 minutes'
-/** Alive: not closed, within budget, and heard from lately (rows from before `touched_at` count from their start). */
+const RUN_QUIET_AFTER = 2 * 60_000
+/**
+ * Alive: not closed, within budget, and heard from lately (rows from before `touched_at` count from
+ * their start). `stale` and `quiet` are placeholders bound to the cut-off timestamps (`ago`).
+ */
 const live = (stale: string, quiet: string) =>
-  `finished_at IS NULL AND started_at > now() - ${stale}::interval AND coalesce(touched_at, started_at) > now() - ${quiet}::interval`
+  `finished_at IS NULL AND started_at > ${stale} AND coalesce(touched_at, started_at) > ${quiet}`
+const ago = (ms: number) => isoIn(-ms)
 
 /**
  * A turn that produced nothing is not a turn. An aborted or failed one still reaches `onFinish` as
@@ -68,27 +72,27 @@ export const dropEmptyTurns = (messages: unknown[]): unknown[] =>
   })
 
 /**
- * The chat transcript and the "is a turn still running" marker. Both live in Postgres rather than
+ * The chat transcript and the "is a turn still running" marker. Both live in the platform database rather than
  * memory so a browser refresh — or a redeploy mid-turn — still shows what is happening.
  */
 @Injectable()
 export class ConversationService {
   private readonly log = new Logger('conversation')
 
-  constructor(@InjectPool() private readonly pool: pg.Pool, private readonly schema: SchemaService,
+  constructor(@InjectPool() private readonly pool: Pool, private readonly schema: SchemaService,
     @Optional() private readonly events?: EventsService) {}
 
   async getChat(projectId: string): Promise<unknown[]> {
     await this.schema.ready()
-    const r = await this.pool.query(`SELECT messages FROM public.lb_chat WHERE project_id = $1`, [projectId])
-    return (r.rows[0]?.messages as unknown[]) ?? []
+    const r = await this.pool.query(`SELECT messages FROM lb_chat WHERE project_id = $1`, [projectId])
+    return json<unknown[]>(r.rows[0]?.messages, []) ?? []
   }
 
   async saveChat(projectId: string, messages: unknown[]) {
     messages = dropEmptyTurns(messages)
     await this.pool.query(
-      `INSERT INTO public.lb_chat (project_id, messages) VALUES ($1, $2)
-       ON CONFLICT (project_id) DO UPDATE SET messages = $2, updated_at = now()`,
+      `INSERT INTO lb_chat (project_id, messages) VALUES ($1, $2)
+       ON CONFLICT (project_id) DO UPDATE SET messages = EXCLUDED.messages, updated_at = ${NOW}`,
       [projectId, JSON.stringify(messages)])
     void this.events?.publish(`project:${projectId}`, 'snapshot', { projectId, type: 'chat' })
   }
@@ -116,12 +120,14 @@ export class ConversationService {
    *
    * Bounded by age as well as by `finished_at` — see `RUN_STALE_AFTER`.
    */
-  async activeBuilds(exceptProjectId: string, olderThan = RUN_STALE_AFTER): Promise<number> {
+  async activeBuilds(exceptProjectId: string, olderThanMs = RUN_STALE_AFTER): Promise<number> {
     await this.schema.ready()
     const r = await this.pool.query(
-      `SELECT count(*)::int AS n FROM public.lb_runs
-        WHERE ${live('$2', '$4')} AND project_id <> $1 AND progress @> $3::jsonb`,
-      [exceptProjectId, olderThan, JSON.stringify({ steps: [{ tool: 'edit_app', done: false }] }), RUN_QUIET_AFTER])
+      `SELECT count(*) AS n FROM lb_runs
+        WHERE ${live('$2', '$3')} AND project_id <> $1
+          AND EXISTS (SELECT 1 FROM json_each(progress, '$.steps') s
+                       WHERE s.value ->> 'tool' = 'edit_app' AND s.value ->> 'done' = 0)`,
+      [exceptProjectId, ago(olderThanMs), ago(RUN_QUIET_AFTER)])
     return r.rows[0]?.n ?? 0
   }
 
@@ -132,9 +138,9 @@ export class ConversationService {
   async startRun(projectId: string): Promise<string> {
     const id = 'r' + randomId(11)
     await this.pool.query(
-      `INSERT INTO public.lb_runs (project_id, id, started_at, finished_at) VALUES ($1, $2, now(), NULL)
-       ON CONFLICT (project_id) DO UPDATE SET id = $2, started_at = now(), finished_at = NULL`,
-      [projectId, id])
+      `INSERT INTO lb_runs (project_id, id, started_at, finished_at) VALUES ($1, $2, $3, NULL)
+       ON CONFLICT (project_id) DO UPDATE SET id = EXCLUDED.id, started_at = EXCLUDED.started_at, finished_at = NULL`,
+      [projectId, id, iso()])
     void this.events?.publish(`project:${projectId}`, 'snapshot', { projectId, type: 'started', runId: id })
     return id
   }
@@ -142,19 +148,19 @@ export class ConversationService {
   /** Whether this exact run is still going — the signal that ends a replay. */
   async runLive(runId: string): Promise<boolean> {
     const r = await this.pool.query(
-      `SELECT 1 FROM public.lb_runs WHERE id = $1 AND ${live('$2', '$3')}`,
-      [runId, RUN_STALE_AFTER, RUN_QUIET_AFTER])
+      `SELECT 1 FROM lb_runs WHERE id = $1 AND ${live('$2', '$3')}`,
+      [runId, ago(RUN_STALE_AFTER), ago(RUN_QUIET_AFTER)])
     return r.rowCount! > 0
   }
 
   /** The process running this turn is still here. */
   async touchRun(runId: string) {
-    try { await this.pool.query(`UPDATE public.lb_runs SET touched_at = now() WHERE id = $1`, [runId]) }
+    try { await this.pool.query(`UPDATE lb_runs SET touched_at = ${NOW} WHERE id = $1`, [runId]) }
     catch (err) { this.log.error(`touch failed: ${err instanceof Error ? err.message : String(err)}`) }
   }
 
   async endRun(projectId: string) {
-    await this.pool.query(`UPDATE public.lb_runs SET finished_at = now(), progress = NULL WHERE project_id = $1`, [projectId])
+    await this.pool.query(`UPDATE lb_runs SET finished_at = ${NOW}, progress = NULL WHERE project_id = $1`, [projectId])
     void this.events?.publish(`project:${projectId}`, 'snapshot', { projectId, type: 'ended' })
   }
 
@@ -167,7 +173,7 @@ export class ConversationService {
   /** Written after every agent step so a reconnecting browser has something real to show. */
   async saveProgress(projectId: string, progress: RunProgress) {
     try {
-      await this.pool.query(`UPDATE public.lb_runs SET progress = $2 WHERE project_id = $1`, [projectId, JSON.stringify(progress)])
+      await this.pool.query(`UPDATE lb_runs SET progress = $2 WHERE project_id = $1`, [projectId, JSON.stringify(progress)])
       void this.events?.publish(`project:${projectId}`, 'snapshot', { projectId, type: 'progress' })
     } catch (err) {
       this.log.error(`progress write failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -185,9 +191,9 @@ export class ConversationService {
   async liveRun(projectId: string): Promise<{ id: string | null; startedAt: number; progress: RunProgress | null } | null> {
     await this.schema.ready()
     const r = await this.pool.query(
-      `SELECT id, started_at, progress, (${live('$2', '$3')}) AS alive FROM public.lb_runs
+      `SELECT id, started_at, progress, (${live('$2', '$3')}) AS alive FROM lb_runs
         WHERE project_id = $1 AND finished_at IS NULL`,
-      [projectId, RUN_STALE_AFTER, RUN_QUIET_AFTER])
+      [projectId, ago(RUN_STALE_AFTER), ago(RUN_QUIET_AFTER)])
     const row = r.rows[0]
     if (!row) return null
     // Open, but nobody has touched it in a while: the process that ran it is gone. Close it
@@ -199,6 +205,6 @@ export class ConversationService {
       await this.endRun(projectId)
       return null
     }
-    return { id: row.id ?? null, startedAt: new Date(row.started_at).getTime(), progress: (row.progress as RunProgress) ?? null }
+    return { id: row.id ?? null, startedAt: new Date(row.started_at).getTime(), progress: json<RunProgress | null>(row.progress) }
   }
 }

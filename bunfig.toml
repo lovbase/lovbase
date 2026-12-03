@@ -1,0 +1,3 @@
+[test]
+# The API's test setup (skill markdown loader) applies when the whole repo is tested from here.
+preload = ["./api/tests/preload.ts"]

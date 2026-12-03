@@ -1,7 +1,6 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { PGlite } from '@electric-sql/pglite'
-import type pg from 'pg'
+import { localPool } from '@lovbase/core/platformdb/local'
 import { emptyIR } from '@lovbase/core/ir'
 import type { ConnectAccount } from '@lovbase/core/connections'
 import { ConfigService } from '../src/config/config.service'
@@ -9,14 +8,10 @@ import { SchemaService } from '../src/database/schema.service'
 import type { ProjectCtx } from '../src/modules/auth/access.service'
 import { ConnectionsService } from '../src/modules/integrations/connections.service'
 import { integrationSchema } from '../src/modules/integrations/schema'
+import { isoIn } from '../src/database/sql'
 
-const db = new PGlite()
-let tail = Promise.resolve()
-async function query(sql: string, args?: unknown[]) { const r = await db.query(sql, args); return { rows: r.rows, rowCount: r.affectedRows || r.rows.length } }
-const pool = { query, connect: async () => {
-  const before = tail; let release!: () => void; tail = new Promise(resolve => { release = resolve }); await before
-  return { query, release }
-} } as unknown as pg.Pool
+const pool = localPool(':memory:')
+const query = (sql: string, args?: unknown[]) => pool.query(sql, args)
 const schema = new SchemaService(pool)
 let seq = 0, syncFails = false, deleteFails = false, keyActive = true
 const remote = new Map<string, { user: string; active: boolean; identity: string; identityId: string }>()
@@ -50,13 +45,13 @@ const provider = {
 const service = new ConnectionsService(pool, schema, ConfigService.of({ COMPOSIO_API_KEY: 'test-key' }), provider as any)
 async function fixture() {
   const id = `conn-${++seq}`
-  await query('INSERT INTO public."user"(id,name,email,"createdAt","updatedAt") VALUES ($1,$1,$2,now(),now())', [id, `${id}@test.invalid`])
-  await query('INSERT INTO public.lb_projects(id,owner_id,ir) VALUES($1,$1,$2)', [id, JSON.stringify(emptyIR())])
+  await query('INSERT INTO "user"(id,name,email,"createdAt","updatedAt") VALUES ($1,$1,$2,$3,$3)', [id, `${id}@test.invalid`, new Date().toISOString()])
+  await query('INSERT INTO lb_projects(id,owner_id,ir) VALUES($1,$1,$2)', [id, JSON.stringify(emptyIR())])
   return { user: { id }, project: { id } } as ProjectCtx
 }
 async function oauth(ctx: ProjectCtx, toolkit = 'googlesheets') {
   const request = await service.connect(ctx, { toolkit, fields: {}, label: '', projectId: ctx.project.id })
-  const attempt = (await query('SELECT * FROM public.lb_connection_attempts WHERE connection_id=$1 ORDER BY created_at DESC', [request.id])).rows[0] as any
+  const attempt = (await query('SELECT * FROM lb_connection_attempts WHERE connection_id=$1 ORDER BY created_at DESC', [request.id])).rows[0] as any
   return { request, attempt }
 }
 async function connected(ctx: ProjectCtx, toolkit = 'googlesheets') {
@@ -65,7 +60,7 @@ async function connected(ctx: ProjectCtx, toolkit = 'googlesheets') {
   return request.id
 }
 beforeAll(() => schema.ready(), 30_000)
-afterAll(() => db.close())
+afterAll(() => pool.end())
 
 describe('multi-app account management', () => {
   test('first-time authorizations stay out of account lists until the validated callback succeeds', async () => {
@@ -85,9 +80,9 @@ describe('multi-app account management', () => {
 
     const cancelled = await oauth(ctx), abandoned = await oauth(ctx, 'github')
     await service.complete(ctx, cancelled.attempt.state, undefined, 'failed')
-    await query("UPDATE public.lb_connection_attempts SET created_at=now()-interval '31 minutes' WHERE state=$1", [abandoned.attempt.state])
+    await query('UPDATE lb_connection_attempts SET created_at=$2 WHERE state=$1', [abandoned.attempt.state, isoIn(-31 * 60_000)])
     await expect(service.complete(ctx, abandoned.attempt.state, abandoned.attempt.account_id, 'success')).rejects.toThrow('invalid or expired')
-    // Refreshing or rerunning migrations must not promote a failed/expired first authorization.
+    // Refreshing or rerunning the schema must not promote a failed/expired first authorization.
     for (const sql of integrationSchema) await query(sql)
     const view = await service.list(ctx, true)
     expect(view.connections.map(c => c.id)).toEqual([pending.request.id])
@@ -127,13 +122,13 @@ describe('multi-app account management', () => {
     expect(state.connections[0]?.label).toBe('Work key')
     expect(state.connections[0]?.identity).toBeNull()
     expect(JSON.stringify(state)).not.toContain('TEST-SECRET')
-    expect(JSON.stringify((await query('SELECT * FROM public.lb_connections WHERE user_id=$1', [ctx.user.id])).rows)).not.toContain('TEST-SECRET')
+    expect(JSON.stringify((await query('SELECT * FROM lb_connections WHERE user_id=$1', [ctx.user.id])).rows)).not.toContain('TEST-SECRET')
     keyActive = false
     try { await expect(service.connect(ctx, input)).rejects.toThrow('not accepted') } finally { keyActive = true }
     expect((await service.list(ctx, true)).connections.map(c => c.id)).toEqual([r.id])
     syncFails = true
     try { await expect(service.connect(ctx, input)).rejects.toThrow('Could not verify this connection') } finally { syncFails = false }
-    expect((await query('SELECT state FROM public.lb_connections WHERE user_id=$1 AND state=$2', [ctx.user.id, 'pending'])).rows).toEqual([])
+    expect((await query('SELECT state FROM lb_connections WHERE user_id=$1 AND state=$2', [ctx.user.id, 'pending'])).rows).toEqual([])
     expect((await service.list(ctx, true)).connections.map(c => c.id)).toEqual([r.id])
   })
   test('ownership, project hijacking, forged, expired and replayed callbacks are rejected', async () => {
@@ -149,7 +144,7 @@ describe('multi-app account management', () => {
     await expect(service.setEnabled({ ...ctx, project: other.project }, request.id, true)).rejects.toThrow('Project not found')
     await expect(service.complete(ctx, attempt.state, attempt.account_id, 'success')).rejects.toThrow('invalid or expired')
     const expired = await oauth(ctx)
-    await query("UPDATE public.lb_connection_attempts SET created_at=now()-interval '31 minutes' WHERE state=$1", [expired.attempt.state])
+    await query('UPDATE lb_connection_attempts SET created_at=$2 WHERE state=$1', [expired.attempt.state, isoIn(-31 * 60_000)])
     await expect(service.complete(ctx, expired.attempt.state, expired.attempt.account_id, 'success')).rejects.toThrow('invalid or expired')
   })
   test('reconnect failures and identity mismatches retain the original account and its project bindings', async () => {
@@ -158,7 +153,7 @@ describe('multi-app account management', () => {
     const original = await service.owned(ctx.user.id, id)
     async function reconnect() {
       await service.connect(ctx, { toolkit: 'googlesheets', fields: {}, label: '', reconnectId: id })
-      return (await query('SELECT * FROM public.lb_connection_attempts WHERE connection_id=$1 AND consumed_at IS NULL', [id])).rows[0] as any
+      return (await query('SELECT * FROM lb_connection_attempts WHERE connection_id=$1 AND consumed_at IS NULL', [id])).rows[0] as any
     }
     let a = await reconnect()
     expect(await service.complete(ctx, a.state, a.account_id, 'failed')).toContain('connections=failed')
@@ -202,38 +197,10 @@ describe('multi-app account management', () => {
     await service.disconnect(ctx, pending.request.id)
     await expect(service.complete(ctx, pending.attempt.state, pending.attempt.account_id, 'success')).rejects.toThrow('invalid or expired')
   })
-  test('legacy account IDs, imports, defaults and pending callback attempts migrate once', async () => {
-    const ctx = await fixture()
-    const id = 'legacy-' + ++seq
-    await query("INSERT INTO public.lb_connections(id,user_id,account_id,auth_config_id,label,return_path,state,callback_state) VALUES($1,$2,$1,'auth','Personal','/settings','pending',$3)", [id,ctx.user.id,'state-'+seq])
-    await query('INSERT INTO public.lb_project_connections VALUES($1,$2)', [ctx.project.id,id])
-    for (const sql of integrationSchema) await query(sql)
-    expect((await service.projectState(ctx)).selectedId).toBeNull()
-    expect((await query('SELECT connection_id FROM public.lb_project_connection_defaults WHERE project_id=$1', [ctx.project.id])).rows[0]).toEqual({ connection_id: id })
-    expect((await service.owned(ctx.user.id, id)).toolkit).toBe('googlesheets')
-    expect((await query('SELECT connection_id FROM public.lb_connection_attempts WHERE state=$1', ['state-'+seq])).rows[0]).toEqual({ connection_id: id })
-    await service.setEnabled(ctx, id, false)
-    for (const sql of integrationSchema) await query(sql)
-    expect((await service.projectState(ctx)).enabledIds).toEqual([])
-    expect((await service.projectState(ctx)).selectedId).toBeNull()
-  })
-  test('migration preserves established accounts while keeping old unfinished attempts hidden', async () => {
-    const ctx = await fixture()
-    const states = ['active', 'expired', 'disconnected', 'pending', 'failed']
-    const ids = states.map(state => `${ctx.user.id}-${state}`)
-    for (let i = 0; i < states.length; i++) await query(`INSERT INTO public.lb_connections
-      (id,user_id,account_id,auth_config_id,label,return_path,state) VALUES($1,$2,$1,'auth','Legacy','/settings',$3)`, [ids[i], ctx.user.id, states[i]])
-    for (const sql of integrationSchema) await query(sql)
-    for (const sql of integrationSchema) await query(sql)
-    const records = await query('SELECT id, connected_at FROM public.lb_connections WHERE user_id=$1', [ctx.user.id])
-    expect(records.rows.filter((c: any) => c.connected_at).map((c: any) => c.id).toSorted()).toEqual(ids.slice(0, 3).toSorted())
-    expect((await service.list(ctx, true)).connections.map(c => c.id).toSorted()).toEqual(ids.slice(0, 3).toSorted())
-    expect((await service.list(ctx, true)).connections.map(c => c.id).toSorted()).toEqual(ids.slice(0, 3).toSorted())
-  })
   test('OAuth cancellation returns to the original local page without accepting an external redirect', async () => {
     const ctx = await fixture()
     const request = await service.connect(ctx, { toolkit: 'github', fields: {}, label: '', returnPath: '/home?source=connections' })
-    const attempt = (await query('SELECT * FROM public.lb_connection_attempts WHERE connection_id=$1', [request.id])).rows[0] as any
+    const attempt = (await query('SELECT * FROM lb_connection_attempts WHERE connection_id=$1', [request.id])).rows[0] as any
     expect(await service.complete(ctx, attempt.state, undefined, 'failed')).toBe('/home?source=connections#connections=failed&view=dialog')
     await expect(service.connect(ctx, { toolkit: 'github', fields: {}, label: '', returnPath: '//example.test' })).rejects.toThrow()
     await expect(service.connect(ctx, { toolkit: 'github', fields: {}, label: '', returnPath: '/\\example.test' })).rejects.toThrow()

@@ -1,10 +1,9 @@
 import { LimitsService } from '../src/modules/limits/limits.service'
 import 'reflect-metadata'
 import { beforeAll, afterAll, expect, test } from 'bun:test'
-import { PGlite } from '@electric-sql/pglite'
+import { localPool } from '@lovbase/core/platformdb/local'
 import { createHash } from 'node:crypto'
 import express from 'express'
-import type pg from 'pg'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { ConfigService } from '../src/config/config.service'
@@ -21,18 +20,10 @@ import { ProjectDatabase } from '@lovbase/core/projectdb'
 import { LocalEngine } from '@lovbase/core/projectdb/local'
 import { JobRepository } from '../src/modules/jobs/job.repository'
 import { sourcePath } from '../src/modules/development/files'
+import { isoIn } from '../src/database/sql'
 
-const db = new PGlite()
-let tail = Promise.resolve()
-async function query(sql: string | { text: string; values: unknown[] }, params?: unknown[]) {
-  const r = await db.query(typeof sql === 'string' ? sql : sql.text, typeof sql === 'string' ? params : sql.values)
-  return { rows: r.rows, rowCount: r.affectedRows || r.rows.length, fields: r.fields }
-}
-const pool = { query, connect: async () => {
-  const previous = tail; let release!: () => void
-  tail = new Promise(resolve => { release = resolve }); await previous
-  return { query, release }
-} } as unknown as pg.Pool
+const pool = localPool(':memory:')
+const query = (sql: string, params?: unknown[]) => pool.query(sql, params)
 const schema = new SchemaService(pool)
 let cfg: ConfigService, oauth: McpOAuthService, tools: McpToolsService
 let origin: string, server: ReturnType<express.Express['listen']>
@@ -57,10 +48,10 @@ const data = {
 
 beforeAll(async () => {
   await schema.ready()
-  await query(`INSERT INTO public."user"(id,name,email) VALUES('owner','Owner','owner@test.invalid'),('other','Other','other@test.invalid')`)
-  await query(`INSERT INTO public.lb_projects(id,owner_id,name,ir,api_token) VALUES
+  await query(`INSERT INTO "user"(id,name,email) VALUES('owner','Owner','owner@test.invalid'),('other','Other','other@test.invalid')`)
+  await query(`INSERT INTO lb_projects(id,owner_id,name,ir,api_token) VALUES
     ('owned','owner','Owned','{"entities":[]}','DO-NOT-EXPOSE'),('foreign','other','Foreign','{"entities":[]}','FOREIGN-SECRET')`)
-  await query(`INSERT INTO public.lb_apps(id,project_id,name) VALUES('app','owned','Main'),('foreign-app','foreign','Foreign')`)
+  await query(`INSERT INTO lb_apps(id,project_id,name) VALUES('app','owned','Main'),('foreign-app','foreign','Foreign')`)
   projectDb.query('CREATE TABLE items(id INTEGER PRIMARY KEY, label TEXT)',[],{ scope:'owner' })
   projectDb.query("INSERT INTO items VALUES(1,'original')",[],{ scope:'owner' })
   const http = express()
@@ -84,7 +75,7 @@ beforeAll(async () => {
   expect(response.status).toBe(201)
   clientInfo = await response.json()
 },30_000)
-afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); await db.close() })
+afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); await pool.end() })
 
 async function authorization(ctx: UserCtx = owner) {
   const params = new URLSearchParams({ client_id: clientInfo.client_id,redirect_uri: redirectUri,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',scope:MCP_SCOPE,state:'client-state',resource:origin+'/mcp' })
@@ -155,7 +146,7 @@ test('PKCE, callback, resource, consent binding, expiry and one-use codes',async
   expect((await token(code)).status).toBe(400)
   await expect(oauth.decide(owner,request,true)).rejects.toThrow()
   const expired = await authorization()
-  await query("UPDATE public.lb_mcp_authorizations SET expires_at=now()-interval '1 second' WHERE id=$1",[expired])
+  await query('UPDATE lb_mcp_authorizations SET expires_at=$2 WHERE id=$1',[expired,isoIn(-1000)])
   await expect(oauth.decide(owner,expired,true)).rejects.toThrow()
   const refused = await authorization()
   const denial = await oauth.decide(owner,refused,false)
@@ -179,7 +170,7 @@ test('refresh rotates, replay revokes grant, and tokens survive provider reconst
   await restarted.revoke(owner,info.extra.grantId)
   await expect(restarted.verifyAccessToken(fresh.access_token)).rejects.toThrow()
   await expect(restarted.exchangeRefreshToken(clientInfo,fresh.refresh_token)).rejects.toThrow()
-  const rows = await query('SELECT hash FROM public.lb_mcp_tokens')
+  const rows = await query('SELECT hash FROM lb_mcp_tokens')
   expect(JSON.stringify(rows.rows)).not.toContain(fresh.access_token)
 })
 
@@ -202,7 +193,7 @@ test('query_database only reads; execute_database changes rows and the schema, w
 test('durable tasks are scoped, idempotent and do not overwrite conversations for builds',async () => {
   const g = await grant(), client = await connect(g.access_token)
   try {
-    await query(`INSERT INTO public.lb_chat(project_id,messages) VALUES('owned','[{"id":"old","role":"user","parts":[{"type":"text","text":"Keep me"}]}]')`)
+    await query(`INSERT INTO lb_chat(project_id,messages) VALUES('owned','[{"id":"old","role":"user","parts":[{"type":"text","text":"Keep me"}]}]')`)
     const args = {projectId:'owned',appId:'app',requestId:'build-one'}
     const first = await client.callTool({name:'build_app',arguments:args})
     expect(first.isError).not.toBe(true)
@@ -219,7 +210,7 @@ test('durable tasks are scoped, idempotent and do not overwrite conversations fo
     const second = await client.callTool({name:'build_app',arguments:args})
     expect((second.structuredContent as any).taskId).toBe(taskId)
     expect(enqueued).toBe(1); expect(credits).toBe(0)
-    expect(JSON.stringify((await query("SELECT messages FROM public.lb_chat WHERE project_id='owned'")).rows)).toContain('Keep me')
+    expect(JSON.stringify((await query("SELECT messages FROM lb_chat WHERE project_id='owned'")).rows)).toContain('Keep me')
     await jobs.finish(taskId,'succeeded',undefined,{ok:true,url:'https://example.test'})
     const task = await client.callTool({name:'get_task',arguments:{taskId}})
     expect(task.structuredContent).toMatchObject({status:'succeeded',result:{ok:true,url:'https://example.test'}})

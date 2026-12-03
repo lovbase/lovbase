@@ -1,9 +1,9 @@
 import { Injectable } from '../../di'
-import type pg from 'pg'
 import { PassThrough, Readable } from 'node:stream'
 import { once } from 'node:events'
 import { ZipArchive } from 'archiver'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool } from '../../database/pool.provider'
+import { json } from '../../database/sql'
 import { ProjectDataService } from '../projectdb/project-data.service'
 import { LimitsService } from '../limits/limits.service'
 import { Forbidden } from '../../common/errors'
@@ -29,10 +29,13 @@ export function exportablePath(path: string) {
       )
   )
 }
+/** Source files read per query while streaming an export. */
+const SOURCE_PAGE = 32
+
 @Injectable()
 export class ExportsService {
   constructor(
-    @InjectPool() private readonly pool: pg.Pool,
+    @InjectPool() private readonly pool: Pool,
     private readonly data: ProjectDataService,
     private readonly limits: LimitsService,
   ) {}
@@ -54,53 +57,60 @@ export class ExportsService {
       zip.abort()
     })
     void (async () => {
-      const db = await this.pool.connect().catch(() => {
-        out.destroy(new Error('Source export unavailable'))
-        return null
-      })
-      if (!db) return
       try {
-        await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
-        await db.query(`DECLARE source_files NO SCROLL CURSOR FOR
-          SELECT a.id, f.value AS file FROM public.lb_apps a JOIN public.lb_app_files s ON s.app_id=a.id
-          CROSS JOIN LATERAL jsonb_array_elements(s.files) f(value)
-          WHERE a.project_id=${"'" + ctx.project.id.replace(/'/g, "''") + "'"} ORDER BY a.id,f.value->>'path'`)
-        while (!out.destroyed) {
-          const r = await db.query('FETCH FORWARD 1 FROM source_files')
-          if (!r.rowCount) break
-          const { id, file } = r.rows[0]
-          if (!exportablePath(file.path)) continue
-          const bytes = Buffer.from(file.content, file.encoding === 'base64' ? 'base64' : 'utf8')
-          const entered = once(zip, 'entry')
-          zip.append(
-            Readable.from(
-              (function* () {
-                for (let i = 0; i < bytes.length; i += 65536) yield bytes.subarray(i, i + 65536)
-              })(),
-            ),
-            { name: `apps/${id}/${file.path}` },
-          )
-          let cancel!: () => void
-          const canceled = new Promise<never>((_, reject) => {
-            cancel = () => reject(new Error('Export canceled'))
-            out.once('close', cancel)
-          })
-          try {
-            await Promise.race([entered, canceled])
-          } finally {
-            out.off('close', cancel)
+        // Paged reads, each its own statement: no transaction stays open while the client
+        // downloads. A file saved mid-export may appear in its old or new form, as with any copy.
+        const apps = await this.pool.query(
+          'SELECT a.id FROM lb_apps a JOIN lb_app_files s ON s.app_id=a.id WHERE a.project_id=$1 ORDER BY a.id',
+          [ctx.project.id],
+        )
+        for (const { id } of apps.rows) {
+          let after: [string, number] = ['', -1]
+          while (!out.destroyed) {
+            const page = await this.pool.query(
+              `SELECT f.key AS i, f.value->>'path' AS path, f.value AS file FROM lb_app_files s, json_each(s.files) f
+              WHERE s.app_id=$1 AND (f.value->>'path', f.key) > ($2, $3) ORDER BY 2, 1 LIMIT ${SOURCE_PAGE}`,
+              [id, ...after],
+            )
+            if (!page.rows.length) break
+            const last = page.rows.at(-1)
+            after = [last.path, last.i]
+            for (const row of page.rows) {
+              if (out.destroyed) break
+              const file = json<{ path: string; content: string; encoding?: string }>(row.file)
+              if (!file || typeof file.path !== 'string' || !exportablePath(file.path)) continue
+              await this.append(zip, out, `apps/${id}/${file.path}`, Buffer.from(file.content ?? '', file.encoding === 'base64' ? 'base64' : 'utf8'))
+            }
           }
         }
-        await db.query('CLOSE source_files')
-        await db.query('COMMIT')
         if (!out.destroyed) await zip.finalize()
       } catch (e) {
-        await db.query('ROLLBACK').catch(() => {})
         out.destroy(e instanceof Error ? e : new Error('Source export failed'))
-      } finally {
-        db.release()
       }
     })()
     return out
+  }
+
+  /** One entry, waiting until the archive has taken it (or the download was abandoned). */
+  private async append(zip: ZipArchive, out: PassThrough, name: string, bytes: Buffer) {
+    const entered = once(zip, 'entry')
+    zip.append(
+      Readable.from(
+        (function* () {
+          for (let i = 0; i < bytes.length; i += 65536) yield bytes.subarray(i, i + 65536)
+        })(),
+      ),
+      { name },
+    )
+    let cancel!: () => void
+    const canceled = new Promise<never>((_, reject) => {
+      cancel = () => reject(new Error('Export canceled'))
+      out.once('close', cancel)
+    })
+    try {
+      await Promise.race([entered, canceled])
+    } finally {
+      out.off('close', cancel)
+    }
   }
 }

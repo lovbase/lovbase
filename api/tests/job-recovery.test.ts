@@ -1,63 +1,75 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { PGlite } from '@electric-sql/pglite'
+import { localPool } from '@lovbase/core/platformdb/local'
+import { SchemaService } from '../src/database/schema.service'
 import { JobRepository } from '../src/modules/jobs/job.repository'
 import { JobQueueService } from '../src/modules/jobs/job-queue.service'
 import { TurnService } from '../src/modules/agent/turn.service'
 
-const db = new PGlite()
-const query = async (sql: string, params?: unknown[]) => {
-  const result = await db.query(sql, params)
-  return { rows: result.rows, rowCount: result.affectedRows || result.rows.length }
-}
-const jobs = new JobRepository({ query } as any, { ready: async () => {} } as any, {} as any)
-beforeAll(async () => {
-  await db.exec(`CREATE TABLE lb_jobs (
-    id text PRIMARY KEY, project_id text, run_id text, input jsonb, status text,
-    worker_id text, started_at timestamptz, enqueued_at timestamptz,
-    created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(),
-    finished_at timestamptz, cancel_requested_at timestamptz, error text, result jsonb);
-    CREATE UNIQUE INDEX active_project ON lb_jobs(project_id)
-      WHERE status IN ('queued','waiting_capacity','starting','running','finalizing');
-    CREATE TABLE lb_runs (id text PRIMARY KEY, finished_at timestamptz, progress jsonb);`)
-}, 30000)
-afterAll(() => db.close())
+const pool = localPool(':memory:')
+const schema = new SchemaService(pool)
+const jobs = new JobRepository(pool, schema, {} as any)
+const query = (sql: string, params?: unknown[]) => pool.query(sql, params)
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
 
-test('reconcile frees projects after terminal queue delivery without touching live, waiting, or missing deliveries', async () => {
-  const states = ['completed', 'failed', 'active', 'waiting', 'delayed', 'prioritized', 'missing']
-  for (const state of states) {
-    await query(`INSERT INTO lb_jobs(id,project_id,run_id,input,status,worker_id,started_at)
-      VALUES($1,$1,$1,'{}','running','container:2',now())`, [state])
-    await query('INSERT INTO lb_runs(id) VALUES($1)', [state])
-  }
-  await query(`INSERT INTO lb_jobs(id,project_id,run_id,input,status,started_at,cancel_requested_at)
-    VALUES('cancel','cancel','cancel','{"operation":"publish"}','cancelling',now(),now())`)
-  const queue = Object.create(JobQueueService.prototype) as any
-  Object.assign(queue, { jobs,
-    turns: { getJob: async (id: string) => id === 'missing' ? undefined : { getState: async () => id } },
-    operations: { getJob: async () => ({ getState: async () => 'completed' }) },
-  })
+/** A user, a project and its app with the same id, so a job row can point at all three. */
+async function project(id: string) {
+  await query(`INSERT INTO "user"(id,name,email) VALUES($1,$1,$1||'@test.invalid') ON CONFLICT DO NOTHING`, ['u'])
+  await query(`INSERT INTO lb_projects(id,owner_id,ir) VALUES($1,'u','{"version":1,"entities":[]}')`, [id])
+  await query(`INSERT INTO lb_apps(id,project_id) VALUES($1,$1)`, [id])
+}
+async function job(id: string, fields: Record<string, unknown>) {
+  const row = { id, request_id: id, run_id: id, project_id: id, app_id: id, user_id: 'u', input: '{}', ...fields }
+  const cols = Object.keys(row)
+  await query(`INSERT INTO lb_jobs(${cols.join(',')}) VALUES(${cols.map((_, i) => `$${i + 1}`).join(',')})`, Object.values(row))
+  await query('INSERT INTO lb_runs(project_id,id) VALUES($1,$2) ON CONFLICT DO NOTHING', [row.project_id, row.run_id])
+}
+
+beforeAll(() => schema.ready(), 30000)
+afterAll(() => pool.end())
+
+test('reconcile settles jobs whose executor went quiet without touching live ones, and frees the project', async () => {
+  const queue = new JobQueueService(pool, schema, jobs)
+  await project('dead')
+  await job('dead', { status: 'running', worker_id: 'w:1', started_at: ago(10 * 60_000) })
+  await project('alive')
+  await job('alive', { status: 'running', worker_id: 'w:1', started_at: ago(10 * 60_000) })
+  await query('INSERT INTO lb_job_heartbeats(job_id,worker_id,at) VALUES($1,$2,$3)', ['alive', 'w:1', Date.now()])
+  await project('cancel')
+  await job('cancel', { status: 'cancelling', input: '{"operation":"publish"}', started_at: ago(10 * 60_000), cancel_requested_at: ago(60_000) })
   await queue.reconcile()
-  for (const state of states) {
-    expect((await jobs.get(state))?.status).toBe(['completed','failed'].includes(state) ? 'interrupted' : 'running')
-  }
+  expect((await jobs.get('dead'))?.status).toBe('interrupted')
+  expect((await jobs.get('alive'))?.status).toBe('running')
   expect((await jobs.get('cancel'))?.status).toBe('cancelled')
-  expect((await query("SELECT finished_at FROM lb_runs WHERE id='completed'")).rows[0].finished_at).toBeTruthy()
+  expect((await query("SELECT finished_at FROM lb_runs WHERE id='dead'")).rows[0].finished_at).toBeTruthy()
+  expect((await jobs.get('dead'))?.result).toMatchObject({ notification: 'failed' })
+  expect((await jobs.get('dead'))?.finished_at).toBeInstanceOf(Date)
   // The unique project guard now permits a new publish, while the old job is never replayed.
-  await query(`INSERT INTO lb_jobs(id,project_id,run_id,input,status,enqueued_at)
-    VALUES('publish','completed','publish','{"operation":"publish"}','queued',now())`)
+  await job('publish', { project_id: 'dead', app_id: 'dead', status: 'queued', input: '{"operation":"publish"}' })
   await queue.reconcile()
   expect((await jobs.get('publish'))?.status).toBe('queued')
-  expect((await jobs.get('completed'))?.result).toMatchObject({ notification: 'failed' })
+  expect((await jobs.get('publish'))?.input).toEqual({ operation: 'publish' })
 })
 
 test('redelivery with a fresh process identity interrupts the dead run and preserves terminal results', async () => {
-  await query(`INSERT INTO lb_jobs(id,project_id,run_id,input,status,worker_id,started_at)
-    VALUES('restart','restart','restart','{}','running','container:2:old',now())`)
-  await query("INSERT INTO lb_runs(id) VALUES('restart')")
+  await project('restart')
+  await job('restart', { status: 'running', worker_id: 'container:2:old', started_at: ago(1000) })
   expect(await jobs.interruptRedelivery('restart', 'container:2:new')).toBe(true)
   expect((await jobs.get('restart'))?.status).toBe('interrupted')
   expect(await jobs.interruptRedelivery('restart', 'container:2:third')).toBe(false)
+})
+
+test('job results merge, notifications are read by id, and cancel flags read back as booleans', async () => {
+  await project('notes')
+  await job('notes', { status: 'running', worker_id: 'w', started_at: ago(1000) })
+  await jobs.updateRecovery('notes', { sourceStatus: 'saved' })
+  await jobs.finish('notes', 'succeeded', undefined, { appGenerated: true })
+  expect((await jobs.get('notes'))?.result).toEqual({ sourceStatus: 'saved', appGenerated: true, notification: 'completed' })
+  expect((await jobs.notifications('u')).map((n) => n.id)).toContain('notes')
+  await jobs.readNotifications('u', ['notes'])
+  expect((await jobs.notifications('u')).map((n) => n.id)).not.toContain('notes')
+  expect(await jobs.cancelRequested('notes')).toBe(false)
+  expect(await jobs.cancelRequested('missing')).toBe(true)
 })
 
 test('transcript reader drains SDK output after final save without cancelling or saving late chunks', async () => {

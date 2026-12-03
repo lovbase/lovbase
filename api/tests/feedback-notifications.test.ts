@@ -1,7 +1,6 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { PGlite } from '@electric-sql/pglite'
-import type pg from 'pg'
+import { localPool } from '@lovbase/core/platformdb/local'
 import { SchemaService } from '../src/database/schema.service'
 import { FeedbackService, feedbackImage } from '../src/modules/feedback/feedback.service'
 import { JobRepository } from '../src/modules/jobs/job.repository'
@@ -9,12 +8,8 @@ import { AppsService } from '../src/modules/apps/apps.service'
 import type { UserCtx } from '../src/modules/auth/access.service'
 import { feedbackInput, FEEDBACK_IMAGE_BYTES } from '@lovbase/core/feedback'
 
-const db = new PGlite()
-const query = async (sql: string, params?: unknown[]) => {
-  const result = await db.query(sql, params)
-  return { rows: result.rows, rowCount: result.affectedRows || result.rows.length }
-}
-const pool = { query, connect: async () => ({ query, release() {} }) } as unknown as pg.Pool
+const pool = localPool(':memory:')
+const query = (sql: string, params?: unknown[]) => pool.query(sql, params)
 const schema = new SchemaService(pool), feedback = new FeedbackService(pool, schema)
 const jobs = new JobRepository(pool, schema, {} as any)
 const user = (id: string, isAdmin = false) => ({ user: { id, isAdmin } }) as UserCtx
@@ -23,11 +18,11 @@ const input = () => feedbackInput.parse({ id: crypto.randomUUID(), kind: 'sugges
 
 beforeAll(async () => {
   await schema.ready()
-  for (const id of ['owner','other','admin','rate']) await query('INSERT INTO public."user"(id,name,email) VALUES($1,$1,$2)', [id, `${id}@test.invalid`])
-  await query(`INSERT INTO public.lb_projects(id,owner_id,name,ir) VALUES('project','owner','Demo','{"entities":[]}')`)
-  await query(`INSERT INTO public.lb_apps(id,project_id,name) VALUES('app','project','App')`)
+  for (const id of ['owner','other','admin','rate']) await query('INSERT INTO "user"(id,name,email) VALUES($1,$1,$2)', [id, `${id}@test.invalid`])
+  await query(`INSERT INTO lb_projects(id,owner_id,name,ir) VALUES('project','owner','Demo','{"entities":[]}')`)
+  await query(`INSERT INTO lb_apps(id,project_id,name) VALUES('app','project','App')`)
 }, 30000)
-afterAll(() => db.close())
+afterAll(() => pool.end())
 
 test('feedback persists across instances, keeps screenshots private and supports admin status filtering', async () => {
   const report = input()
@@ -55,7 +50,7 @@ test('feedback retries are idempotent; foreign projects, image types, oversized 
   const report = input()
   await feedback.submit(user('owner'), report)
   await feedback.submit(user('owner'), report)
-  expect((await query('SELECT count(*)::int AS n FROM public.lb_feedback WHERE id=$1',[report.id])).rows[0].n).toBe(1)
+  expect((await query('SELECT count(*) AS n FROM lb_feedback WHERE id=$1',[report.id])).rows[0].n).toBe(1)
   await expect(feedback.submit(user('other'),report)).rejects.toThrow('not found')
   await expect(feedback.submit(user('other'),{...input(),projectId:'project'})).rejects.toThrow('Project not found')
   expect(() => feedbackInput.parse({...input(),message:'   '})).toThrow()
@@ -63,13 +58,13 @@ test('feedback retries are idempotent; foreign projects, image types, oversized 
   expect(() => feedbackImage('data:image/svg+xml;base64,PHN2Zz4=')).toThrow()
   expect(() => feedbackImage('data:image/png;base64,PGh0bWw+')).toThrow()
   expect(() => feedbackImage(`data:image/png;base64,${Buffer.alloc(FEEDBACK_IMAGE_BYTES+1).toString('base64')}`)).toThrow()
-  expect((await query('SELECT count(*)::int AS n FROM public.lb_feedback WHERE user_id=$1',['other'])).rows[0].n).toBe(0)
+  expect((await query('SELECT count(*) AS n FROM lb_feedback WHERE user_id=$1',['other'])).rows[0].n).toBe(0)
 })
 
 test('feedback rate limits and pagination bound stored uploads and admin responses', async () => {
   for (let i=0;i<10;i++) await feedback.submit(user('rate'),{...input(),screenshots:[]})
   await expect(feedback.submit(user('rate'),input())).rejects.toThrow('10 reports')
-  for (let i=0;i<12;i++) await query('INSERT INTO public.lb_feedback(id,user_id,kind,message,page) VALUES($1,$2,$3,$4,$5)',[crypto.randomUUID(),'owner','bug',`Issue ${i}`,'/home'])
+  for (let i=0;i<12;i++) await query('INSERT INTO lb_feedback(id,user_id,kind,message,page) VALUES($1,$2,$3,$4,$5)',[crypto.randomUUID(),'owner','bug',`Issue ${i}`,'/home'])
   const first = await feedback.list(user('admin',true))
   const second = await feedback.list(user('admin',true),undefined,20)
   expect(first.rows.length).toBe(20)
@@ -81,7 +76,7 @@ test('feedback rate limits and pagination bound stored uploads and admin respons
 
 async function job(input: Record<string,unknown> = {}) {
   const id = crypto.randomUUID()
-  await query(`INSERT INTO public.lb_jobs(id,request_id,run_id,project_id,app_id,user_id,status,input)
+  await query(`INSERT INTO lb_jobs(id,request_id,run_id,project_id,app_id,user_id,status,input)
     VALUES($1,$1,$1,'project','app','owner','cancelling',$2)`,[id,JSON.stringify(input)])
   return id
 }
@@ -100,7 +95,7 @@ test('completion notifications are durable, scoped to the owner, acknowledgeable
   await fresh.readNotifications('owner',[id])
   await fresh.finish(id,'failed','redelivered worker')
   expect((await fresh.notifications('owner')).some(row=>row.id===id)).toBe(false)
-  expect((await query('SELECT status FROM public.lb_jobs WHERE id=$1',[id])).rows[0].status).toBe('succeeded')
+  expect((await query('SELECT status FROM lb_jobs WHERE id=$1',[id])).rows[0].status).toBe('succeeded')
 })
 
 test('ordinary chat and cancellation stay quiet; build and failure outcomes produce accurate reminders', async () => {
@@ -125,7 +120,7 @@ test('reading all notifications includes older pages, isolates users and leaves 
   }
   const pending = await job(), other = await job()
   await jobs.finish(other, 'failed', 'Other user result')
-  await query('UPDATE public.lb_jobs SET user_id=$2 WHERE id=$1', [other, 'other'])
+  await query('UPDATE lb_jobs SET user_id=$2 WHERE id=$1', [other, 'other'])
 
   expect(await jobs.notifications('owner')).toHaveLength(20)
   await jobs.readAllNotifications('other')
@@ -137,7 +132,7 @@ test('reading all notifications includes older pages, isolates users and leaves 
   expect(readIds).not.toContain(other)
   expect(await jobs.notifications('owner')).toEqual([])
   expect(await jobs.readAllNotifications('owner')).toEqual([])
-  expect((await query('SELECT notification_read_at FROM public.lb_jobs WHERE id=$1', [other])).rows[0].notification_read_at).toBeNull()
+  expect((await query('SELECT notification_read_at FROM lb_jobs WHERE id=$1', [other])).rows[0].notification_read_at).toBeNull()
 
   await jobs.finish(pending, 'succeeded', undefined, { appGenerated: true })
   expect((await jobs.notifications('owner')).map(notice => notice.id)).toEqual([pending])
@@ -145,15 +140,15 @@ test('reading all notifications includes older pages, isolates users and leaves 
 
 test('credit exhaustion from a child run survives finalization, refresh and a repository restart', async () => {
   const id = await job()
-  await query("UPDATE public.lb_jobs SET status='running' WHERE id=$1", [id])
+  await query("UPDATE lb_jobs SET status='running' WHERE id=$1", [id])
   const child = crypto.randomUUID()
-  await query(`INSERT INTO public.lb_generation_runs(id,user_id,project_id,app_id,model,tier,byok,parent_run_id)
-    VALUES($1,'owner','project','app','test','standard',false,$2)`, [child, id])
+  await query(`INSERT INTO lb_generation_runs(id,user_id,project_id,app_id,model,tier,byok,parent_run_id)
+    VALUES($1,'owner','project','app','test','standard',0,$2)`, [child, id])
   await jobs.markCreditExhausted(child)
   expect(await jobs.creditExhausted(id)).toBe(true)
   expect(await jobs.creditExhausted(child)).toBe(true)
   expect(await jobs.creditExhausted('missing')).toBe(false)
-  await query("UPDATE public.lb_jobs SET worker_id='worker' WHERE id=$1", [id])
+  await query("UPDATE lb_jobs SET worker_id='worker' WHERE id=$1", [id])
   await jobs.markFinalizing(id, 'worker')
   await jobs.updateRecovery(id, { sourceStatus: 'saved', previewStatus: 'timed_out', hadPreview: true, finalizingStartedAt: 123 })
   const fresh = new JobRepository(pool, schema, {} as any)
@@ -176,7 +171,7 @@ test('resaving identical source does not create a new version or force another p
 
 test('project snapshots retain publish operation while queued and after completion', async () => {
   const id = await job({ operation: 'publish' })
-  await query("UPDATE public.lb_jobs SET status='waiting_capacity' WHERE id=$1", [id])
+  await query("UPDATE lb_jobs SET status='waiting_capacity' WHERE id=$1", [id])
   const fresh = new JobRepository(pool, schema, {} as any)
   expect(await fresh.stateForProject('project')).toMatchObject({ id, operation: 'publish', status: 'waiting_capacity' })
   await jobs.finish(id, 'succeeded', undefined, { files: 1 })

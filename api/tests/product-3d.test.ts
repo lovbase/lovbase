@@ -1,6 +1,6 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
-import { Pool } from 'pg'
+import { localPool } from '@lovbase/core/platformdb/local'
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -19,13 +19,10 @@ import { QuotaExceeded } from '../src/common/errors'
 
 const headers = (bearer?: string) => new Headers(bearer ? { authorization: `Bearer ${bearer}` } : {})
 
-// Pricing and command rules are covered without Postgres in core/tests/templates-sqlite.test.ts.
-const url = process.env.TEMPLATE_TEST_DATABASE_URL
-const suite = url ? describe : describe.skip
-suite('3D template on PostgreSQL + per-project SQLite', () => {
-  const pool = new Pool({ connectionString: url })
+describe('3D template on the platform database + per-project SQLite', () => {
+  const pool = localPool(':memory:')
   const dir = join(tmpdir(), 'lovbase-product3d-' + randomUUID())
-  const cfg = ConfigService.of({ DATABASE_URL: url, DATA_DIR: dir })
+  const cfg = ConfigService.of({ DATA_DIR: dir })
   const schema = new SchemaService(pool)
   const limits = new LimitsService(pool, cfg, schema)
   const db = new ProjectDbService(cfg)
@@ -39,8 +36,8 @@ suite('3D template on PostgreSQL + per-project SQLite', () => {
     const id = `studio-test-${randomUUID()}`
     users.push(id)
     await pool.query(
-      'INSERT INTO public."user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',now(),now())',
-      [id, `${id}@example.invalid`],
+      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',$3,$3)',
+      [id, `${id}@example.invalid`, new Date().toISOString()],
     )
     return id
   }
@@ -60,7 +57,7 @@ suite('3D template on PostgreSQL + per-project SQLite', () => {
   beforeAll(() => schema.ready(), 30000)
   afterAll(async () => {
     for (const id of ids) await projects.remove(id).catch(() => {})
-    for (const id of users) await pool.query('DELETE FROM public."user" WHERE id=$1', [id])
+    for (const id of users) await pool.query('DELETE FROM "user" WHERE id=$1', [id])
     await pool.end()
     db.onApplicationShutdown()
     await rm(dir, { recursive: true, force: true })
@@ -75,7 +72,7 @@ suite('3D template on PostgreSQL + per-project SQLite', () => {
     expect(typeof state.products[0]!.price_cents).toBe('number')
     expect(state.product_options[0]!.enabled).toBe(true)
     expect(state.inquiries[0]!.snapshot.currency).toBe('CNY')
-    const files = (await pool.query('SELECT files FROM public.lb_app_files WHERE app_id=$1', [appId])).rows[0].files as Array<{ path: string; content: string }>
+    const files = JSON.parse((await pool.query('SELECT files FROM lb_app_files WHERE app_id=$1', [appId])).rows[0].files) as Array<{ path: string; content: string }>
     expect(files.some((f) => f.path === 'src/ChairScene.tsx')).toBe(true)
     expect(JSON.parse(files.find((f) => f.path === 'package.json')!.content).dependencies.three).toBeTruthy()
     expect(JSON.stringify(files)).not.toContain('@lovbase/core/product-3d')
@@ -117,7 +114,7 @@ suite('3D template on PostgreSQL + per-project SQLite', () => {
     const { id, userId } = await fixture()
     const second = await projects.create(userId)
     ids.add(second.id)
-    await pool.query(`UPDATE public."user" SET stripe_subscription_id='sub_expired',stripe_paid_until=now()-interval '1 second' WHERE id=$1`, [userId])
+    await pool.query(`UPDATE "user" SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`, [userId, new Date(Date.now() - 1000).toISOString()])
     await expect(
       templates.create(userId, { templateId: 'product-3d', version: 1, name: 'Over limit', locale: 'zh', requestId: randomUUID() }),
     ).rejects.toThrow('Project limit reached')
@@ -145,7 +142,7 @@ suite('3D template on PostgreSQL + per-project SQLite', () => {
   test('workspace guard rejects anonymous requests and tokens from another workspace', async () => {
     const a = await fixture()
     const b = await fixture()
-    const token = (await pool.query('SELECT api_token FROM public.lb_projects WHERE id=$1', [a.id])).rows[0].api_token
+    const token = (await pool.query('SELECT api_token FROM lb_projects WHERE id=$1', [a.id])).rows[0].api_token
     const access = { currentUser: async () => null } as unknown as AccessService
     const deps = { projects, access, limits: { allowRequest: () => true } as unknown as LimitsService }
     await expect(resolveWorkspace(a.id, headers(), deps)).rejects.toThrow('missing Authorization')

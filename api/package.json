@@ -6,6 +6,10 @@
     ".": {
       "types": "./dist/types/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./worker": {
+      "types": "./dist/types/worker-entry.d.ts",
+      "default": "./dist/worker-entry.js"
     }
   },
   "scripts": {
@@ -13,7 +17,6 @@
     "dev": "node scripts/package-templates.mjs && concurrently -n templates,bundle,types -c green,blue,gray \"node scripts/package-templates.mjs --watch\" \"rspack build --watch\" \"tsc -p tsconfig.json --watch --preserveWatchOutput\"",
     "start": "node dist/main.js",
     "start:web": "node dist/main.js",
-    "start:worker": "node dist/worker.js",
     "typecheck": "tsc -p tsconfig.evals.json && tsc -p tsconfig.ops.json"
   },
   "dependencies": {
@@ -26,14 +29,12 @@
     "archiver": "^8.0.0",
     "aws4fetch": "^1.0.20",
     "better-auth": "^1.7.2",
-    "bullmq": "^5",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "hono": "^4.13.5",
-    "ioredis": "^6.0.0",
+    "kysely": "^0.29.5",
     "openai": "^7.8.0",
     "parse5": "^8",
-    "pg": "^8.23.0",
     "reflect-metadata": "^0.2.2",
     "stripe": "^23.0.0",
     "web-push": "^3.6.7",
@@ -47,7 +48,6 @@
     "@types/archiver": "^8.0.0",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.2",
-    "@types/pg": "^8.23.1",
     "concurrently": "^9.2.1",
     "typescript": "^6.0.2"
   }

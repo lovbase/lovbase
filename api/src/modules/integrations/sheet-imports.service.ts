@@ -1,11 +1,11 @@
 import { LimitsService } from '../limits/limits.service'
 import { Injectable } from '../../di'
-import type pg from 'pg'
 import type { UIMessage } from 'ai'
 import { ident } from '@lovbase/core/projectdb'
 import { SHEETS_MAX_BYTES, SheetMapping, SheetSource, type SheetSnapshot, type SheetPreview } from '@lovbase/core/sheets'
 import type { IR } from '@lovbase/core/ir'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool, type PoolClient, type Queryable } from '../../database/pool.provider'
+import { bool, decode, json, NOW } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { ConfigService } from '../../config/config.service'
 import { DomainError, NotFound } from '../../common/errors'
@@ -36,6 +36,9 @@ function literal(v: string | number | boolean | null): string {
 /** The table an import creates. Derived from the import, so a retried import finds its own table. */
 const tableFor = (importId: string) => `sheet_${importId.replace(/^si_/, '').toLowerCase().replace(/[^a-z0-9]/g, '')}`
 
+/** A stored import with its JSON columns parsed. */
+const importRow = (row: Record<string, unknown>) => decode(row, { json: ['source', 'snapshot', 'mapping', 'base_ir'] }) as unknown as ImportRow
+
 type ImportRow = {
   id: string; project_id: string; app_id: string; user_id: string; connection_id: string | null
   source: SheetSource; snapshot: SheetSnapshot; mapping: SheetMapping; base_ir: IR
@@ -44,7 +47,7 @@ type ImportRow = {
 @Injectable()
 export class SheetImportsService {
   constructor(
-    @InjectPool() private readonly pool: pg.Pool, private readonly schema: SchemaService,
+    @InjectPool() private readonly pool: Pool, private readonly schema: SchemaService,
     private readonly cfg: ConfigService, private readonly connections: ConnectionsService, private readonly composio: ComposioService,
     private readonly data: ProjectDataService,
     private readonly jobs: JobRepository, private readonly queue: JobQueueService, private readonly llm: LlmService,
@@ -55,15 +58,15 @@ export class SheetImportsService {
     const c = await this.connections.active(userId, projectId, this.pool, connectionId)
     return { ...await this.composio.info(userId, c.account_id, c.auth_config_id, url), connection: { id: c.id, label: c.identity || c.label || c.app_name } }
   }
-  private async row(userId: string, projectId: string, id: string, db: Pick<pg.PoolClient, 'query'> = this.pool, lock = false): Promise<ImportRow> {
+  private async row(userId: string, projectId: string, id: string, db: Queryable = this.pool): Promise<ImportRow> {
     await this.schema.ready()
-    const r = await db.query(`SELECT * FROM public.lb_sheet_imports WHERE id = $1 AND project_id = $2 AND user_id = $3${lock ? ' FOR UPDATE' : ''}`, [id, projectId, userId])
+    const r = await db.query('SELECT * FROM lb_sheet_imports WHERE id = $1 AND project_id = $2 AND user_id = $3', [id, projectId, userId])
     if (!r.rows[0]) throw new NotFound('Import not found.')
-    return r.rows[0]
+    return importRow(r.rows[0])
   }
   private async view(row: ImportRow): Promise<SheetPreview> {
     const job = row.job_id ? await this.jobs.get(row.job_id) : null
-    const connection = row.connection_id ? await this.pool.query('SELECT id, identity, label, app_name FROM public.lb_connections WHERE id = $1 AND user_id = $2', [row.connection_id, row.user_id]) : null
+    const connection = row.connection_id ? await this.pool.query('SELECT id, identity, label, app_name FROM lb_connections WHERE id = $1 AND user_id = $2', [row.connection_id, row.user_id]) : null
     const c = connection?.rows[0]
     return { ...(c ? { connection: { id: c.id, label: c.identity || c.label || c.app_name } } : {}), id: row.id, version: row.version, appId: row.app_id, source: row.source, mapping: row.mapping,
       headers: row.snapshot.headers, sample: row.snapshot.rows.slice(0, 5).map(r => r.map(v => typeof v === 'string' && v.length > 240 ? v.slice(0, 240) + '…' : v)), rowCount: row.snapshot.rows.length,
@@ -73,33 +76,31 @@ export class SheetImportsService {
   async list(ctx: ProjectCtx) {
     if (!this.enabled) return []
     await this.schema.ready()
-    const r = await this.pool.query('SELECT * FROM public.lb_sheet_imports WHERE project_id = $1 AND user_id = $2 ORDER BY created_at DESC LIMIT 10', [ctx.project.id, ctx.user.id])
-    return Promise.all((r.rows as ImportRow[]).map(row => this.view(row)))
+    const r = await this.pool.query('SELECT * FROM lb_sheet_imports WHERE project_id = $1 AND user_id = $2 ORDER BY created_at DESC LIMIT 10', [ctx.project.id, ctx.user.id])
+    return Promise.all(r.rows.map(row => this.view(importRow(row))))
   }
   async get(ctx: ProjectCtx, id: string) { return this.view(await this.row(ctx.user.id, ctx.project.id, id)) }
-  private async quota(client: pg.PoolClient, projectId: string, userId: string, extra = 0) {
-    await this.limits.lock(client,userId)
+  private async quota(client: PoolClient, userId: string, extra = 0) {
     await this.limits.assertAccount(userId,client,extra)
   }
   async prepare(userId: string, projectId: string, appId: string, input: SheetSource) {
     const source = SheetSource.parse(input)
     const c = await this.connections.active(userId, projectId, this.pool, source.connectionId)
     source.connectionId = c.id
-    const app = await this.pool.query('SELECT 1 FROM public.lb_apps WHERE id = $1 AND project_id = $2', [appId, projectId])
+    const app = await this.pool.query('SELECT 1 FROM lb_apps WHERE id = $1 AND project_id = $2', [appId, projectId])
     if (!app.rowCount) throw new NotFound('App not found.')
     const { snapshot, title } = await this.composio.read(userId, c.account_id, c.auth_config_id, source)
     if (Buffer.byteLength(JSON.stringify(snapshot)) > SHEETS_MAX_BYTES) throw new DomainError('The snapshot exceeds 10 MiB. Select a smaller range.')
     const client = await this.pool.connect(), id = 'si_' + randomId(20)
     try {
       await client.query('BEGIN')
-      await this.limits.lock(client,userId)
-      const p = await client.query('SELECT ir, read_only FROM public.lb_projects WHERE id = $1 AND owner_id = $2 FOR UPDATE', [projectId, userId])
+      const p = await client.query('SELECT ir, read_only FROM lb_projects WHERE id = $1 AND owner_id = $2', [projectId, userId])
       if (!p.rows[0] || p.rows[0].read_only) throw new DomainError('This project cannot be changed.')
       // Hold the account and project binding through commit, including when access changed during the read.
       await this.connections.active(userId, projectId, client, c.id)
-      await this.quota(client, projectId, userId, Buffer.byteLength(JSON.stringify(snapshot)))
-      await client.query(`INSERT INTO public.lb_sheet_imports(id, project_id, app_id, user_id, connection_id, source, snapshot, mapping, base_ir)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [id, projectId, appId, userId, c.id, JSON.stringify(source), JSON.stringify(snapshot), JSON.stringify(defaultMapping(snapshot, title)), JSON.stringify(p.rows[0].ir)])
+      await this.quota(client, userId, Buffer.byteLength(JSON.stringify(snapshot)))
+      await client.query(`INSERT INTO lb_sheet_imports(id, project_id, app_id, user_id, connection_id, source, snapshot, mapping, base_ir)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [id, projectId, appId, userId, c.id, JSON.stringify(source), JSON.stringify(snapshot), JSON.stringify(defaultMapping(snapshot, title)), JSON.stringify(json(p.rows[0].ir))])
       await client.query('COMMIT')
     } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
     return this.view(await this.row(userId, projectId, id))
@@ -108,10 +109,10 @@ export class SheetImportsService {
     const mapping = SheetMapping.parse(input)
     const row = await this.row(ctx.user.id, ctx.project.id, id)
     if (row.status !== 'preview' || row.version !== version) throw new DomainError('This preview changed or was already confirmed. Refresh it.')
-    const r = await this.pool.query(`UPDATE public.lb_sheet_imports SET mapping = $4, version = version + 1
+    const r = await this.pool.query(`UPDATE lb_sheet_imports SET mapping = $4, version = version + 1
       WHERE id = $1 AND user_id = $2 AND version = $3 AND status = 'preview' RETURNING *`, [id, ctx.user.id, version, JSON.stringify(mapping)])
     if (!r.rows[0]) throw new DomainError('This preview changed. Refresh it.')
-    return this.view(r.rows[0])
+    return this.view(importRow(r.rows[0]))
   }
   async confirm(ctx: AppCtx, id: string, version: number) {
     const row = await this.row(ctx.user.id, ctx.project.id, id)
@@ -128,15 +129,15 @@ export class SheetImportsService {
       requestId, projectId: ctx.project.id, appId: ctx.app.id, userId: ctx.user.id,
       turn: { appId: ctx.app.id, messages: [...messages, message], importId: id },
     }, async (client, jobId) => {
-      const locked = await this.row(ctx.user.id, ctx.project.id, id, client, true)
+      const locked = await this.row(ctx.user.id, ctx.project.id, id, client)
       if (locked.version !== version || locked.job_id !== row.job_id) throw new DomainError('This import changed. Refresh it.')
       if (locked.status !== 'imported') {
-        const p = await client.query('SELECT read_only FROM public.lb_projects WHERE id = $1', [ctx.project.id])
+        const p = await client.query('SELECT read_only FROM lb_projects WHERE id = $1', [ctx.project.id])
         if (!p.rows[0] || p.rows[0].read_only) throw new DomainError('This project cannot be changed.')
         const active = await this.connections.active(ctx.user.id, ctx.project.id, client, locked.connection_id ?? 'disconnected')
         if (active.id !== locked.connection_id) throw new DomainError('The source connection changed. Prepare a new preview.')
       }
-      await client.query(`UPDATE public.lb_sheet_imports SET status = CASE WHEN status = 'imported' THEN status ELSE 'queued' END, job_id = $2 WHERE id = $1`, [id, jobId])
+      await client.query(`UPDATE lb_sheet_imports SET status = CASE WHEN status = 'imported' THEN status ELSE 'queued' END, job_id = $2 WHERE id = $1`, [id, jobId])
     }).catch(async error => {
       // Two tabs may confirm the same preview concurrently. The winning transaction owns
       // the stable request ID; attach the second reader after its transaction rolled back.
@@ -149,38 +150,53 @@ export class SheetImportsService {
   }
   /**
    * Worker-only: the queue contains an authenticated confirmation, never a model-supplied approval.
-   * The table and its rows go into the project's database in one all-or-nothing batch; the import
-   * record is held locked meanwhile so two workers cannot both run it.
+   * The table and its rows go into the project's database in one all-or-nothing batch. That write
+   * goes to another database (a network call on Cloudflare) and refreshes the project's row, so it
+   * runs between two short platform transactions: one checks the import is still due, the other
+   * re-checks and records it. The table name is derived from the import, so a second run finds the
+   * table and only records it.
    */
   async execute(userId: string, projectId: string, appId: string, id: string, jobId: string) {
+    await this.schema.ready()
+    const due = await this.transaction(db => this.due(db, userId, projectId, appId, id, jobId))
+    if (!due) return
+    const { row, project } = due
+    const mapping = SheetMapping.parse(row.mapping)
+    const { rows, errors } = convertSnapshot(row.snapshot, mapping)
+    if (errors.length) throw new DomainError(errors.join('\n'))
+    const table = tableFor(id)
+    // A previous attempt may have written the table and then failed to record it.
+    const existing = await this.data.describe(projectId, false)
+    if (!existing.tables.some(t => t.name === table)) await this.data.batch(project, this.statements(table, mapping, rows), 'owner')
+    await this.transaction(async db => {
+      if (!await this.due(db, userId, projectId, appId, id, jobId)) return
+      await db.query(`UPDATE lb_sheet_imports SET status = 'imported', entity_id = $2, imported_at = ${NOW} WHERE id = $1`, [id, table])
+    })
+  }
+  /** The import and its project when it is confirmed for this job and not yet imported; null once imported. */
+  private async due(db: Queryable, userId: string, projectId: string, appId: string, id: string, jobId: string) {
+    const row = await this.row(userId, projectId, id, db)
+    if (row.app_id !== appId || row.job_id !== jobId || !['queued', 'imported'].includes(row.status)) throw new DomainError('This import was not confirmed for this task.')
+    if (row.status === 'imported') return null
+    const p = await db.query('SELECT id, owner_id, read_only FROM lb_projects WHERE id = $1 AND owner_id = $2', [projectId, userId])
+    const project = p.rows[0]
+    if (!project || bool(project.read_only)) throw new DomainError('This project cannot be changed.')
+    await this.assertNotCancelled(db, jobId)
+    const active = await this.connections.active(userId, projectId, db, row.connection_id ?? 'disconnected')
+    if (active.id !== row.connection_id) throw new DomainError('The source connection was changed or disabled.')
+    return { row, project: { id: String(project.id), owner_id: String(project.owner_id), read_only: false } }
+  }
+  private async transaction<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect()
     try {
       await client.query('BEGIN')
-      await client.query("SET LOCAL lock_timeout = '10s'")
-      const row = await this.row(userId, projectId, id, client, true)
-      if (row.app_id !== appId || row.job_id !== jobId || !['queued', 'imported'].includes(row.status)) throw new DomainError('This import was not confirmed for this task.')
-      if (row.status === 'imported') { await client.query('COMMIT'); return }
-      // Not FOR UPDATE: writing the batch refreshes this project's row from another connection.
-      const p = await client.query('SELECT id, owner_id, read_only FROM public.lb_projects WHERE id = $1 AND owner_id = $2', [projectId, userId])
-      const project = p.rows[0]
-      if (!project || project.read_only) throw new DomainError('This project cannot be changed.')
-      await this.assertNotCancelled(client, jobId)
-      const active = await this.connections.active(userId, projectId, client, row.connection_id ?? 'disconnected')
-      if (active.id !== row.connection_id) throw new DomainError('The source connection was changed or disabled.')
-      const mapping = SheetMapping.parse(row.mapping)
-      const { rows, errors } = convertSnapshot(row.snapshot, mapping)
-      if (errors.length) throw new DomainError(errors.join('\n'))
-      const table = tableFor(id)
-      // A previous attempt may have written the table and then failed to record it.
-      const existing = await this.data.describe(projectId, false)
-      if (!existing.tables.some(t => t.name === table)) await this.data.batch(project, this.statements(table, mapping, rows), 'owner')
-      await this.assertNotCancelled(client, jobId)
-      await client.query("UPDATE public.lb_sheet_imports SET status = 'imported', entity_id = $2, imported_at = now() WHERE id = $1", [id, table])
+      const out = await fn(client)
       await client.query('COMMIT')
+      return out
     } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
   }
-  private async assertNotCancelled(client: pg.PoolClient, jobId: string) {
-    const r = await client.query('SELECT cancel_requested_at FROM public.lb_jobs WHERE id = $1', [jobId])
+  private async assertNotCancelled(client: Queryable, jobId: string) {
+    const r = await client.query('SELECT cancel_requested_at FROM lb_jobs WHERE id = $1', [jobId])
     if (r.rows[0]?.cancel_requested_at) throw new DomainError('Import cancelled.')
   }
   /** CREATE TABLE, its labels in `_lovbase_meta`, then the rows in statements under the size cap. */

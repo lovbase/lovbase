@@ -2,14 +2,13 @@ import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { plugin } from 'bun'
 import { readFileSync } from 'node:fs'
-import { PGlite } from '@electric-sql/pglite'
-import type pg from 'pg'
+import { localPool } from '@lovbase/core/platformdb/local'
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { ConfigService } from '../src/config/config.service'
 import { SchemaService } from '../src/database/schema.service'
 import { CryptoService } from '../src/modules/crypto/crypto.service'
 import { McpService, safeMcpUrl } from '../src/modules/integrations/mcp.service'
-import { integrationSchema } from '../src/modules/integrations/schema'
+import { isoIn } from '../src/database/sql'
 import { McpAuth } from '@lovbase/core/mcp'
 import type { ProjectCtx } from '../src/modules/auth/access.service'
 
@@ -18,14 +17,8 @@ plugin({ name: 'mcp-agent-markdown', setup(build) {
 } })
 const { AgentService } = await import('../src/modules/agent/agent.service')
 
-const db = new PGlite()
-let tail = Promise.resolve()
-async function query(sql: string, params?: unknown[]) { const r = await db.query(sql, params); return { rows: r.rows, rowCount: r.affectedRows || r.rows.length } }
-const pool = { query, connect: async () => {
-  const before = tail; let release!: () => void
-  tail = new Promise(resolve => { release = resolve }); await before
-  return { query, release }
-} } as unknown as pg.Pool
+const pool = localPool(':memory:')
+const query = (sql: string, params?: unknown[]) => pool.query(sql, params)
 const schema = new SchemaService(pool)
 const cfg = ConfigService.of({ MCP_ENABLED: 'true', BETTER_AUTH_URL: 'https://lovbase.example', MCP_TOOL_TIMEOUT_MS: 1000, MCP_MAX_SERVERS_PER_PROJECT: 2 })
 const cryptoService = new CryptoService(cfg)
@@ -94,20 +87,20 @@ class TestMcp extends McpService {
 let sequence = 0
 async function fixture(mode: Remote['mode'] = 'none') {
   const id = `mcptest${++sequence}`
-  await query('INSERT INTO public."user"(id,name,email,"createdAt","updatedAt") VALUES($1,$1,$2,now(),now())', [id, `${id}@test.invalid`])
-  await query('INSERT INTO public.lb_projects(id,owner_id,ir) VALUES($1,$1,$2)', [id, '{"entities":[]}'])
+  await query('INSERT INTO "user"(id,name,email,"createdAt","updatedAt") VALUES($1,$1,$2,$3,$3)', [id, `${id}@test.invalid`, new Date().toISOString()])
+  await query('INSERT INTO lb_projects(id,owner_id,ir) VALUES($1,$1,$2)', [id, '{"entities":[]}'])
   const ctx = { user: { id }, project: { id, owner_id: id } } as ProjectCtx
   const remote = new Remote(); remote.mode = mode
   return { ctx, remote, service: new TestMcp(remote) }
 }
 const input = { name: 'Example tools', url: 'https://server.example.test/mcp', auth: { type: 'none' } }
 async function expireToken(serverId: string) {
-  const row = (await query('SELECT credentials_enc FROM public.lb_mcp_servers WHERE id=$1', [serverId])).rows[0] as any
+  const row = (await query('SELECT credentials_enc FROM lb_mcp_servers WHERE id=$1', [serverId])).rows[0] as any
   const data = JSON.parse(await cryptoService.decrypt(row.credentials_enc)); data.expiresAt = 1
-  await query('UPDATE public.lb_mcp_servers SET credentials_enc=$2 WHERE id=$1', [serverId, await cryptoService.encrypt(JSON.stringify(data))])
+  await query('UPDATE lb_mcp_servers SET credentials_enc=$2 WHERE id=$1', [serverId, await cryptoService.encrypt(JSON.stringify(data))])
 }
 beforeAll(async () => { await schema.ready() }, 30_000)
-afterAll(async () => { await db.close() })
+afterAll(async () => { await pool.end() })
 
 describe('MCP direct server lifecycle', () => {
   test('connects, persists, discovers and calls tools; enables only the originating project', async () => {
@@ -128,7 +121,7 @@ describe('MCP direct server lifecycle', () => {
     await service.setAccountEnabled(ctx, result.serverId, true)
     await service.deleteServer(ctx, result.serverId)
     expect((await service.listServers(ctx)).servers).toHaveLength(0)
-    expect((await query('SELECT * FROM public.lb_project_mcp_servers WHERE server_id=$1', [result.serverId])).rowCount).toBe(0)
+    expect((await query('SELECT * FROM lb_project_mcp_servers WHERE server_id=$1', [result.serverId])).rowCount).toBe(0)
   })
 
   test('token and API key credentials are encrypted and never included in DTOs', async () => {
@@ -136,7 +129,7 @@ describe('MCP direct server lifecycle', () => {
       const { ctx, service, remote } = await fixture('token'); remote.customHeader = customHeader
       const result = await service.createServer(ctx, { ...input, auth: { type: 'token', token: 'api-secret', headerName: customHeader ? 'x-api-key' : undefined }, projectId: ctx.project.id })
       expect(result.error).toBeUndefined()
-      const row = (await query('SELECT credentials_enc FROM public.lb_mcp_servers WHERE id=$1', [result.serverId])).rows[0] as any
+      const row = (await query('SELECT credentials_enc FROM lb_mcp_servers WHERE id=$1', [result.serverId])).rows[0] as any
       expect(row.credentials_enc).not.toContain('api-secret')
       expect(await cryptoService.decrypt(row.credentials_enc)).toContain('api-secret')
       expect(JSON.stringify(await service.listServers(ctx))).not.toContain('api-secret')
@@ -229,7 +222,7 @@ describe('MCP OAuth', () => {
     expect((await service.listServers(ctx, ctx.project.id)).servers[0].enabled).toBe(false)
     const retry = await service.reconnectServer(ctx, { serverId: result.serverId })
     state = new URL(retry.url!).searchParams.get('state')!
-    await query("UPDATE public.lb_mcp_oauth_sessions SET expires_at=now()-interval '1 minute' WHERE state=$1", [state])
+    await query('UPDATE lb_mcp_oauth_sessions SET expires_at=$2 WHERE state=$1', [state, isoIn(-60_000)])
     await expect(service.completeOAuth(ctx, { state, code: 'code' })).rejects.toThrow()
     const again = await service.reconnectServer(ctx, { serverId: result.serverId })
     state = new URL(again.url!).searchParams.get('state')!
@@ -289,27 +282,5 @@ describe('MCP Agent tools', () => {
     await service.reconcileApprovalResponses(ctx.user.id, ctx.project.id, [{ toolCallId: 'write-denied', approval: { id: 'ui-denied', approved: false } }])
     expect(await write.execute({}, { toolCallId: 'write-denied' })).toHaveProperty('error')
     expect(remote.toolCalls).toBe(2)
-  })
-})
-
-describe('MCP schema upgrades', () => {
-  test('upgrades existing registry servers without losing IDs or project selections and is repeatable', async () => {
-    const legacy = new PGlite()
-    try {
-      await legacy.exec(`CREATE TABLE public."user"(id text PRIMARY KEY);
-        CREATE TABLE public.lb_projects(id text PRIMARY KEY);
-        CREATE TABLE public.lb_apps(id text PRIMARY KEY);
-        INSERT INTO public."user" VALUES('owner'); INSERT INTO public.lb_projects VALUES('project');`)
-      const firstNewMigration = integrationSchema.findIndex(sql => sql.includes('ALTER COLUMN registry_id DROP NOT NULL'))
-      for (const sql of integrationSchema.slice(0, firstNewMigration)) await legacy.exec(sql)
-      await legacy.exec(`INSERT INTO public.lb_mcp_registries(id,user_id,url,display_name) VALUES('registry','owner','https://example.com','Registry');
-        INSERT INTO public.lb_mcp_servers(id,registry_id,remote_id,name,endpoint) VALUES('stable-id','registry','remote','Existing','https://example.com/mcp');
-        CREATE TABLE public.lb_project_mcp_servers(project_id text REFERENCES public.lb_projects(id),server_id text REFERENCES public.lb_mcp_servers(id) ON DELETE CASCADE,enabled boolean DEFAULT true,allowed_tools jsonb,PRIMARY KEY(project_id,server_id));
-        INSERT INTO public.lb_project_mcp_servers(project_id,server_id) VALUES('project','stable-id');`)
-      for (const sql of integrationSchema) await legacy.exec(sql)
-      for (const sql of integrationSchema) await legacy.exec(sql)
-      const result = await legacy.query('SELECT s.id,s.user_id,s.auth_type,pc.enabled FROM public.lb_mcp_servers s JOIN public.lb_project_mcp_servers pc ON pc.server_id=s.id')
-      expect(result.rows).toEqual([{ id: 'stable-id', user_id: 'owner', auth_type: 'none', enabled: true }])
-    } finally { await legacy.close() }
   })
 })

@@ -5,12 +5,8 @@ import { ConversationService } from '../projects/conversation.service'
 import { AccountsService } from '../accounts/accounts.service'
 import { SheetImportsService } from '../integrations/sheet-imports.service'
 import { ComposioService } from '../integrations/composio.service'
-import { Injectable, type OnApplicationShutdown, type OnModuleInit } from '../../di'
+import { Inject, Injectable, Optional, type OnApplicationShutdown, type OnModuleInit } from '../../di'
 import { Logger } from '../../common/logger'
-import { Worker, type Job } from 'bullmq'
-import Redis from 'ioredis'
-import os from 'node:os'
-import { randomUUID } from 'node:crypto'
 import { ConfigService } from '../../config/config.service'
 import { AppsService } from '../apps/apps.service'
 import { RatesService } from '../billing/rates.service'
@@ -23,22 +19,36 @@ import { SandboxService } from '../sandbox/sandbox.service'
 import { SandboxLeaseService, type SandboxLease } from '../sandbox/sandbox-lease.service'
 import { TurnService, type LiveTurn } from '../agent/turn.service'
 import { AgentService } from '../agent/agent.service'
-import { bullConnection, APP_OPERATION_QUEUE, CANCEL_CHANNEL, JobQueueService, MAINTENANCE_QUEUE, QUEUE_PREFIX, TURN_QUEUE, type ContainerReleaseData } from './job-queue.service'
+import { JobQueueService, type ContainerReleaseData, type ScheduledTask } from './job-queue.service'
+import { CLOUDFLARE, type CloudflareBindings } from '../../runtime/cloudflare'
 import { JobRepository } from './job.repository'
 import type { JobRow, TurnRecovery } from './job.types'
 import { isOutOfCredits } from '../credits/credits.service'
 
 const CANCEL_POLL_MS = 2_000
 
+/** How often a running job says it is alive. Well inside HEARTBEAT_TIMEOUT_MS. */
+const HEARTBEAT_MS = 10_000
+
+/** A Queue message: run a job, or look at the scheduled tasks that have come due. */
+export type JobMessage = { jobId: string } | { task: 'due' }
+
+/**
+ * Executes jobs (agent turns and app operations) and the platform's periodic maintenance.
+ *
+ * Locally (development, self-hosting) it is part of the one server process: deliveries arrive as
+ * calls from JobQueueService and maintenance runs on timers. On Cloudflare there are no timers:
+ * the Worker hands it Queue messages (`handle`) and Cron Trigger ticks (`tick`).
+ */
 @Injectable()
 export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown {
   private readonly log = new Logger('worker')
-  private readonly workerId = `${os.hostname()}:${process.pid}:${randomUUID()}`
-  private readonly subscriber: Redis
-  private operationsWorker?: Worker
-  private turnsWorker?: Worker
-  private maintenanceWorker?: Worker
+  private readonly workerId = `${typeof process !== 'undefined' ? process.pid : 'worker'}:${crypto.randomUUID()}`
   private readonly active = new Map<string, string>()
+  private readonly timers: ReturnType<typeof setInterval>[] = []
+  private readonly pending: string[] = []
+  private running = 0
+  private stopped = false
 
   constructor(
     private readonly cfg: ConfigService,
@@ -62,72 +72,100 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     private readonly storageReconciler: StorageReconciler,
     private readonly billing: BillingService,
     private readonly refunds: RefundsService,
-  ) {
-    this.subscriber = new Redis(cfg.env.REDIS_URL, { maxRetriesPerRequest: null })
-    this.subscriber.on('error', (error) => this.log.warn(`redis cancel connection: ${error.message}`))
-  }
+    @Optional() @Inject(CLOUDFLARE) private readonly cf?: CloudflareBindings,
+  ) {}
 
   async onModuleInit() {
-    this.subscriber.on('message', (_channel, jobId) => {
-      const projectId = this.active.get(jobId)
-      if (projectId) this.turns.abort(projectId)
-    })
-    await this.subscriber.subscribe(CANCEL_CHANNEL)
-
-    this.turnsWorker = new Worker(
-      TURN_QUEUE,
-      (job) => this.execute(job),
-      { connection: bullConnection(this.cfg.env.REDIS_URL, true), prefix: QUEUE_PREFIX, concurrency: this.cfg.env.TURN_WORKER_CONCURRENCY },
-    )
-    this.operationsWorker = new Worker(
-      APP_OPERATION_QUEUE, (job) => this.execute(job),
-      { connection: bullConnection(this.cfg.env.REDIS_URL, true), prefix: QUEUE_PREFIX, concurrency: this.cfg.env.TURN_WORKER_CONCURRENCY },
-    )
-    this.operationsWorker.on('error', (error) => this.log.error(error.message))
-    this.turnsWorker.on('error', (error) => this.log.error(error.message))
-    this.maintenanceWorker = new Worker(
-      MAINTENANCE_QUEUE,
-      async (job) => {
-        if (job.name === 'jobs.reconcile') await this.queues.reconcile()
-        if (job.name === 'billing.refunds') await this.refunds.retry()
-        if (job.name === 'entitlements.reconcile') {
-          await this.refunds.retry()
-          await this.billing.retrySync()
-          await this.generation.reconcile()
-          await this.composio.reconcileUsage()
-          await this.queues.refreshPriorities()
-        }
-        if (job.name === 'storage.reconcile') await this.storageReconciler.reconcile()
-        if (job.name === 'container.reap') await this.reapLeases()
-        if (job.name === 'container.release') await this.releaseWarm(job.data as ContainerReleaseData)
-      },
-      { connection: bullConnection(this.cfg.env.REDIS_URL, true), prefix: QUEUE_PREFIX, concurrency: 2 },
-    )
-    this.maintenanceWorker.on('error', (error) => this.log.error(error.message))
-    await this.queues.maintenance.add('jobs.reconcile', {}, {
-      jobId: 'jobs-reconcile', repeat: { every: 5_000 }, removeOnComplete: 10, removeOnFail: 100,
-    })
-    await this.queues.maintenance.add('container.reap', {}, {
-      jobId: 'container-reap', repeat: { every: 15_000 }, removeOnComplete: 10, removeOnFail: 100,
-    })
-    await this.queues.maintenance.add('storage.reconcile', {}, {jobId:'storage-reconcile',repeat:{every:300_000},removeOnComplete:5,removeOnFail:20})
+    // On Cloudflare the Worker drives everything through `handle` and `tick`.
+    if (this.cf?.JOBS) return
+    this.queues.onDeliver((jobId) => this.deliver(jobId))
+    const every = (ms: number, fn: () => Promise<unknown>, name: string) => {
+      const t = setInterval(() => { void fn().catch((error) => this.log.error(`${name}: ${error instanceof Error ? error.message : String(error)}`)) }, ms)
+      ;(t as { unref?: () => void }).unref?.()
+      this.timers.push(t)
+    }
+    every(5_000, () => this.queues.reconcile(), 'jobs.reconcile')
+    every(15_000, () => this.reapLeases(), 'container.reap')
+    every(5_000, () => this.runDue(), 'scheduled')
+    every(60_000, () => this.entitlements(), 'entitlements.reconcile')
+    every(300_000, () => this.storageReconciler.reconcile(), 'storage.reconcile')
     await this.storageReconciler.reconcile().catch(error=>this.log.error(`Initial storage inventory failed; retry scheduled: ${error instanceof Error ? error.message : String(error)}`))
-    await this.queues.maintenance.add('entitlements.reconcile', {}, {
-      jobId:'entitlements-reconcile',repeat:{every:60_000},removeOnComplete:10,removeOnFail:100,
-    })
-    await this.refunds.retry()
-    await this.queues.refreshPriorities()
-    await this.queues.reconcile()
+    await this.refunds.retry().catch((error) => this.log.error(`refunds: ${String(error)}`))
+    await this.queues.reconcile().catch((error) => this.log.error(`jobs.reconcile: ${String(error)}`))
     this.log.log(`ready as ${this.workerId}, concurrency ${this.cfg.env.TURN_WORKER_CONCURRENCY}`)
   }
 
-  private async execute(job: Job<{ jobId: string }>) {
-    const row = await this.jobs.claim(job.data.jobId, this.workerId)
+  /** Local delivery: run now if there is room, otherwise when a running job ends. */
+  private deliver(jobId: string) {
+    if (this.stopped) return
+    if (jobId === '__due__') { void this.runDue().catch(() => {}); return }
+    if (this.active.has(jobId) || this.pending.includes(jobId)) return
+    this.pending.push(jobId)
+    this.drain()
+  }
+
+  private drain() {
+    while (!this.stopped && this.running < this.cfg.env.TURN_WORKER_CONCURRENCY && this.pending.length) {
+      const jobId = this.pending.shift()!
+      this.running++
+      void this.execute(jobId)
+        .catch((error) => this.log.error(`job ${jobId} failed: ${error instanceof Error ? error.message : String(error)}`))
+        .finally(() => { this.running--; this.drain() })
+    }
+  }
+
+  /** A Queue message (Cloudflare). Resolves when the job is done; a throw lets the Queue retry. */
+  async handle(message: JobMessage) {
+    if ('task' in message) return this.runDue()
+    try { await this.execute(message.jobId) } catch (error) {
+      // The job is already settled (failed/interrupted) in the database; a redelivery could only
+      // interrupt it again, so the message is not retried.
+      this.log.error(`job ${message.jobId} failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** A Cron Trigger tick (Cloudflare): everything the local timers do. */
+  async tick(cron: string) {
+    const each = async (name: string, fn: () => Promise<unknown>) => {
+      try { await fn() } catch (error) { this.log.error(`${name}: ${error instanceof Error ? error.message : String(error)}`) }
+    }
+    await each('jobs.reconcile', () => this.queues.reconcile())
+    await each('container.reap', () => this.reapLeases())
+    await each('scheduled', () => this.runDue())
+    await each('entitlements.reconcile', () => this.entitlements())
+    if (cron === '*/5 * * * *') await each('storage.reconcile', () => this.storageReconciler.reconcile())
+  }
+
+  private async entitlements() {
+    await this.refunds.retry()
+    await this.billing.retrySync()
+    await this.generation.reconcile()
+    await this.composio.reconcileUsage()
+  }
+
+  /** Scheduled tasks that have come due (releasing warm containers). */
+  private async runDue() {
+    for (const task of await this.queues.takeDue()) {
+      try {
+        if (task.kind === 'container.release') await this.releaseWarm(task.data)
+      } catch (error) {
+        this.log.warn(`${task.key}: ${error instanceof Error ? error.message : String(error)}`)
+        await this.queues.retryLater(task as ScheduledTask)
+      }
+    }
+  }
+
+  private async execute(jobId: string) {
+    const row = await this.jobs.claim(jobId, this.workerId)
     if (!row) {
-      await this.jobs.interruptRedelivery(job.data.jobId, this.workerId)
+      // Delivered twice, or after its executor died: never run its side effects again.
+      await this.jobs.interruptRedelivery(jobId, this.workerId)
       return
     }
     this.active.set(row.id, row.project_id)
+    await this.queues.heartbeat(row.id, this.workerId)
+    const beat = setInterval(() => { void this.queues.heartbeat(row.id, this.workerId).catch(() => {}) }, HEARTBEAT_MS)
+    ;(beat as { unref?: () => void }).unref?.()
     let modelStarted = false
     let lease: SandboxLease | null = null
     let leaseLost = false
@@ -258,6 +296,8 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
           }
         }
       }
+      clearInterval(beat)
+      await this.queues.endHeartbeat(row.id)
       this.active.delete(row.id)
     }
   }
@@ -369,11 +409,8 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
   }
 
   async onApplicationShutdown() {
-    await Promise.allSettled([
-      this.turnsWorker?.close(),
-      this.operationsWorker?.close(),
-      this.maintenanceWorker?.close(),
-    ])
-    this.subscriber.disconnect()
+    this.stopped = true
+    for (const t of this.timers) clearInterval(t)
+    // Jobs still running are abandoned; their heartbeat stops and the next process settles them.
   }
 }

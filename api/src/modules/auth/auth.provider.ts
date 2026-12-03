@@ -1,21 +1,22 @@
 import { betterAuth } from 'better-auth'
 import { captcha } from 'better-auth/plugins'
-import type pg from 'pg'
 import type { Container } from '../../di'
 import { ConfigService } from '../../config/config.service'
-import { PG_POOL } from '../../database/pool.provider'
+import { PLATFORM_POOL, type Pool } from '../../database/pool.provider'
+import { authDatabase } from './auth-dialect'
 
 export const BETTER_AUTH = Symbol('BETTER_AUTH')
 export type BetterAuth = ReturnType<typeof betterAuth>
 
 /** Better Auth owns sessions, passwords and OAuth; its tables are created by SchemaService. */
 export function provideAuth(c: Container) {
-  c.provide(BETTER_AUTH, (di) => createAuth(di.get(ConfigService), di.get<pg.Pool>(PG_POOL)))
+  c.provide(BETTER_AUTH, (di) => createAuth(di.get(ConfigService), di.get<Pool>(PLATFORM_POOL)))
 }
 
-function createAuth(cfg: ConfigService, pool: pg.Pool) {
+export function createAuth(cfg: ConfigService, pool: Pool) {
   return betterAuth({
-      database: pool,
+      // SQLite through the platform pool (see auth-dialect.ts).
+      database: authDatabase(pool),
       secret: cfg.env.BETTER_AUTH_SECRET,
       baseURL: cfg.env.BETTER_AUTH_URL,
       // A deployment usually has more than one hostname — the platform's and the real domain —

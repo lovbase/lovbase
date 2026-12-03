@@ -10,7 +10,6 @@ const Env = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(3008),
 
-  REDIS_URL: z.string().url().regex(/^rediss?:\/\//).default('redis://localhost:6379'),
   RUN_CHUNKS_TTL_SECONDS: z.coerce.number().int().min(60).default(7200),
   RUN_CHUNKS_MAX_BYTES: z.coerce.number().int().min(8192).default(32 * 1024 * 1024),
   TURN_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),

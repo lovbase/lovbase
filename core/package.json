@@ -71,6 +71,10 @@
     "./platformdb/local": {
       "types": "./src/platformdb/local.ts",
       "default": "./src/platformdb/local.ts"
+    },
+    "./runtime": {
+      "types": "./src/runtime/index.ts",
+      "default": "./src/runtime/index.ts"
     }
   },
   "dependencies": {

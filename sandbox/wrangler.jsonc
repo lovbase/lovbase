@@ -30,13 +30,17 @@
       // One SQLite database per project (src/project-db.ts). Not a container: storage only.
       { "class_name": "ProjectDb", "name": "ProjectDb" },
       // Lovbase's own tables, one object (src/platform-db.ts).
-      { "class_name": "PlatformDb", "name": "PlatformDb" }
+      { "class_name": "PlatformDb", "name": "PlatformDb" },
+      // What Redis held: a run's live recording, and the "something changed" fan-out (src/runtime-objects.ts).
+      { "class_name": "RunStream", "name": "RunStream" },
+      { "class_name": "EventsHub", "name": "EventsHub" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Sandbox"] },
     { "tag": "v2", "new_sqlite_classes": ["ProjectDb"] },
-    { "tag": "v3", "new_sqlite_classes": ["PlatformDb"] }
+    { "tag": "v3", "new_sqlite_classes": ["PlatformDb"] },
+    { "tag": "v4", "new_sqlite_classes": ["RunStream", "EventsHub"] }
   ],
   // Bound to the apex of the user-content domain, plus its one-level wildcard. The preview
   // hostname is derived from the host this Worker is reached on, so serving it from the apex

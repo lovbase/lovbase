@@ -1,8 +1,7 @@
 import { Injectable } from '../../di'
-import type pg from 'pg'
 import { z } from 'zod'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool } from '../../database/pool.provider'
 import { DomainError, Forbidden, NotFound, SqlError, TooManyRequests, Unauthorized } from '../../common/errors'
 import { prepare, SqlError as CoreSqlError } from '@lovbase/core/projectdb'
 import { AccessService, type UserCtx, type AppCtx } from '../auth/access.service'
@@ -37,7 +36,7 @@ function statementKind(sql: string, params: readonly unknown[]) {
 
 @Injectable()
 export class McpToolsService {
-  constructor(@InjectPool() private readonly pool: pg.Pool, private readonly access: AccessService,
+  constructor(@InjectPool() private readonly pool: Pool, private readonly access: AccessService,
     private readonly accounts: AccountsService, private readonly projects: ProjectsService,
     private readonly apps: AppsService, private readonly operations: AppOperationsService,
     private readonly data: ProjectDataService, private readonly limits: LimitsService,
@@ -84,7 +83,7 @@ export class McpToolsService {
           return { isError: true, content: [{ type: 'text' as const, text: message }],
             _meta: { error: { code: e instanceof DomainError ? e.name : 'InternalError', status: e instanceof DomainError ? e.status : 500 } } }
         } finally {
-          await this.pool.query(`INSERT INTO public.lb_mcp_server_audit(user_id,client_id,tool,project_id,app_id,task_id,ok) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+          await this.pool.query(`INSERT INTO lb_mcp_server_audit(user_id,client_id,tool,project_id,app_id,task_id,ok) VALUES($1,$2,$3,$4,$5,$6,$7)`,
             [userId,clientId,name,target.projectId ?? null,target.appId ?? null,target.taskId ?? null,ok]).catch(() => {})
         }
       })

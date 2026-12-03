@@ -4,6 +4,7 @@ import { Container, Inject, Injectable, type OnApplicationShutdown } from '../di
 import { ConfigService } from '../config/config.service'
 import { createPool, PlatformSqlError, type PlatformBackend, type Pool } from '@lovbase/core/platformdb'
 import { localPool } from '@lovbase/core/platformdb/local'
+import { fromBase64, toBase64 } from '../runtime/wire'
 
 // ── Lovbase's own database ──
 // One SQLite database for the platform's tables (accounts, projects, billing, sessions…), behind a
@@ -41,10 +42,10 @@ export function httpBackend(url: string, token: string): PlatformBackend {
     const r = await fetch(`${url.replace(/\/+$/, '')}/platform`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ op, session, sql, params }),
+      body: JSON.stringify({ op, session, sql, params }, toBase64),
     })
     if (r.status >= 500 || r.status === 401) throw new PlatformSqlError(`platform database unavailable (${r.status})`)
-    return r.json()
+    return JSON.parse(await r.text(), fromBase64)
   })
 }
 

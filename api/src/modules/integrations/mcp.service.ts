@@ -1,10 +1,10 @@
 import { Injectable } from '../../di'
 import { Logger } from '../../common/logger'
-import type pg from 'pg'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { ConfigService } from '../../config/config.service'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool, type Queryable } from '../../database/pool.provider'
+import { bool, inJson, isoIn, json, NOW, nowPlus } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { CryptoService } from '../crypto/crypto.service'
 import { DomainError, NotFound } from '../../common/errors'
@@ -91,7 +91,7 @@ export function dedupeMcpRegistryEntries(entries: unknown[]): RegistryServerEntr
 export class McpService {
   private readonly log = new Logger(McpService.name)
   constructor(
-    @InjectPool() private readonly pool: pg.Pool,
+    @InjectPool() private readonly pool: Pool,
     private readonly schema: SchemaService,
     private readonly cfg: ConfigService,
     private readonly crypto: CryptoService,
@@ -108,7 +108,7 @@ export class McpService {
     if (!this.enabled) return { enabled: false, registries: [] }
     await this.schema.ready()
     const result = await this.pool.query(`SELECT id, url, display_name, state, last_synced_at, last_error
-      FROM public.lb_mcp_registries WHERE user_id = $1 ORDER BY created_at DESC`, [ctx.user.id])
+      FROM lb_mcp_registries WHERE user_id = $1 ORDER BY created_at DESC`, [ctx.user.id])
     return { enabled: true, registries: result.rows.map((row) => ({
       id: row.id, url: row.url, displayName: row.display_name, state: row.state,
       lastSyncedAt: row.last_synced_at?.toISOString?.() ?? row.last_synced_at ?? null, lastError: row.last_error,
@@ -119,7 +119,7 @@ export class McpService {
     return { id: row.id, registryId: row.registry_id, registryName: row.registry_name ?? null, remoteId: row.remote_id,
       name: row.name, description: row.description, version: row.version, endpoint: row.endpoint, transport: row.transport,
       state: row.state, enabled: !!row.enabled, source: row.registry_id ? 'registry' : 'direct', authType: row.auth_type,
-      accountEnabled: row.account_enabled, lastError: row.last_error }
+      accountEnabled: bool(row.account_enabled), lastError: row.last_error }
   }
 
   async listServers(ctx: UserCtx, projectId?: string): Promise<{ enabled: boolean; servers: McpServer[] }> {
@@ -127,8 +127,8 @@ export class McpService {
     await this.schema.ready()
     if (projectId) await this.requireProject(ctx.user.id, projectId)
     const result = await this.pool.query(`SELECT s.*, r.display_name AS registry_name,
-      EXISTS (SELECT 1 FROM public.lb_project_mcp_servers pc WHERE pc.server_id = s.id AND pc.enabled AND pc.project_id = $2) AS enabled
-      FROM public.lb_mcp_servers s LEFT JOIN public.lb_mcp_registries r ON r.id = s.registry_id
+      EXISTS (SELECT 1 FROM lb_project_mcp_servers pc WHERE pc.server_id = s.id AND pc.enabled = 1 AND pc.project_id = $2) AS enabled
+      FROM lb_mcp_servers s LEFT JOIN lb_mcp_registries r ON r.id = s.registry_id
       WHERE s.user_id = $1 ORDER BY s.name`, [ctx.user.id, projectId ?? null])
     return { enabled: true, servers: result.rows.map(row => this.serverDto(row)) }
   }
@@ -141,7 +141,7 @@ export class McpService {
     const token = input.bearerToken?.trim() ? await this.crypto.encrypt(input.bearerToken.trim()) : null
     const id = 'mcp_' + randomId(20)
     try {
-      await this.pool.query(`INSERT INTO public.lb_mcp_registries(id, user_id, url, display_name, bearer_token_enc)
+      await this.pool.query(`INSERT INTO lb_mcp_registries(id, user_id, url, display_name, bearer_token_enc)
         VALUES ($1, $2, $3, $4, $5)`, [id, ctx.user.id, url.href, input.displayName?.trim() || url.hostname, token])
       await this.audit({ userId: ctx.user.id, registryId: id, action: 'registry_created', state: 'succeeded' })
     } catch (error: any) {
@@ -151,7 +151,7 @@ export class McpService {
     try { await this.syncRegistry(ctx, id) }
     catch {
       const message = 'Could not sync MCP registry. Check its URL and credentials.'
-      await this.pool.query(`UPDATE public.lb_mcp_registries SET state = 'error', last_error = $2, updated_at = now() WHERE id = $1`, [id, message.slice(0, 500)])
+      await this.pool.query(`UPDATE lb_mcp_registries SET state = 'error', last_error = $2, updated_at = ${NOW} WHERE id = $1`, [id, message.slice(0, 500)])
       throw new DomainError(message)
     }
     return this.listRegistries(ctx)
@@ -159,7 +159,7 @@ export class McpService {
 
   private async ownedRegistry(userId: string, id: string) {
     await this.schema.ready()
-    const result = await this.pool.query('SELECT * FROM public.lb_mcp_registries WHERE id = $1 AND user_id = $2', [id, userId])
+    const result = await this.pool.query('SELECT * FROM lb_mcp_registries WHERE id = $1 AND user_id = $2', [id, userId])
     if (!result.rows[0]) throw new NotFound('MCP registry not found.')
     return result.rows[0]
   }
@@ -181,7 +181,7 @@ export class McpService {
       const client = await this.pool.connect()
       try {
         await client.query('BEGIN')
-        await client.query("UPDATE public.lb_mcp_servers SET state = 'unavailable' WHERE registry_id = $1 AND NOT (remote_id = ANY($2::text[]))", [id, entries.map(entry => entry.remoteId)])
+        await client.query(`UPDATE lb_mcp_servers SET state = 'unavailable' WHERE registry_id = $1 AND remote_id NOT IN ${inJson(2)}`, [id, entries.map(entry => entry.remoteId)])
         for (const item of entries) {
           const rawServer = item.server
           const remoteId = item.remoteId
@@ -192,28 +192,28 @@ export class McpService {
             try { endpoint = safeMcpUrl(picked.endpoint).href }
             catch { transport = 'unsupported' }
           }
-          await client.query(`DELETE FROM public.lb_mcp_oauth_sessions WHERE server_id IN
-            (SELECT id FROM public.lb_mcp_servers WHERE registry_id=$1 AND remote_id=$2 AND endpoint IS DISTINCT FROM $3)`, [id, remoteId, endpoint])
-          await client.query(`INSERT INTO public.lb_mcp_servers(id, registry_id, remote_id, name, description, version, endpoint, transport, metadata, user_id, state, last_synced_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'available',now())
+          await client.query(`DELETE FROM lb_mcp_oauth_sessions WHERE server_id IN
+            (SELECT id FROM lb_mcp_servers WHERE registry_id=$1 AND remote_id=$2 AND endpoint IS NOT $3)`, [id, remoteId, endpoint])
+          await client.query(`INSERT INTO lb_mcp_servers(id, registry_id, remote_id, name, description, version, endpoint, transport, metadata, user_id, state, last_synced_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'available',${NOW})
             ON CONFLICT (registry_id, remote_id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description,
               version = EXCLUDED.version, transport = EXCLUDED.transport, metadata = EXCLUDED.metadata,
-              credentials_enc = CASE WHEN lb_mcp_servers.endpoint IS DISTINCT FROM EXCLUDED.endpoint THEN NULL ELSE lb_mcp_servers.credentials_enc END,
-              state = CASE WHEN lb_mcp_servers.endpoint IS DISTINCT FROM EXCLUDED.endpoint AND lb_mcp_servers.auth_type <> 'none' THEN 'auth_required'
+              credentials_enc = CASE WHEN lb_mcp_servers.endpoint IS NOT EXCLUDED.endpoint THEN NULL ELSE lb_mcp_servers.credentials_enc END,
+              state = CASE WHEN lb_mcp_servers.endpoint IS NOT EXCLUDED.endpoint AND lb_mcp_servers.auth_type <> 'none' THEN 'auth_required'
                 WHEN lb_mcp_servers.state = 'unavailable' THEN 'available' ELSE lb_mcp_servers.state END,
-              endpoint = EXCLUDED.endpoint, last_synced_at = now()`, [
+              endpoint = EXCLUDED.endpoint, last_synced_at = ${NOW}`, [
             'mcs_' + randomId(20), id, remoteId, text(rawServer.title || rawServer.name, remoteId).slice(0, 200),
             text(rawServer.description).slice(0, 2000) || null, text(rawServer.version).slice(0, 100) || null,
             endpoint, transport, JSON.stringify(rawServer), ctx.user.id,
           ])
         }
-        await client.query(`UPDATE public.lb_mcp_registries SET state = 'active', last_synced_at = now(), last_error = NULL, updated_at = now() WHERE id = $1`, [id])
+        await client.query(`UPDATE lb_mcp_registries SET state = 'active', last_synced_at = ${NOW}, last_error = NULL, updated_at = ${NOW} WHERE id = $1`, [id])
         await client.query('COMMIT')
         await this.audit({ userId: ctx.user.id, registryId: id, action: 'registry_sync', state: 'succeeded' })
       } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
     } catch {
       const message = 'Could not sync MCP registry. Check its URL and credentials.'
-      await this.pool.query(`UPDATE public.lb_mcp_registries SET state = 'error', last_error = $2, updated_at = now() WHERE id = $1`, [id, message.slice(0, 500)]).catch(() => {})
+      await this.pool.query(`UPDATE lb_mcp_registries SET state = 'error', last_error = $2, updated_at = ${NOW} WHERE id = $1`, [id, message.slice(0, 500)]).catch(() => {})
       await this.audit({ userId: ctx.user.id, registryId: id, action: 'registry_sync', state: 'failed', error: message })
       throw new DomainError(message)
     } finally { clearTimeout(timer) }
@@ -222,29 +222,44 @@ export class McpService {
 
   async deleteRegistry(ctx: UserCtx, id: string) {
     this.requireEnabled(); await this.ownedRegistry(ctx.user.id, id)
-    await this.pool.query('DELETE FROM public.lb_mcp_registries WHERE id = $1', [id])
+    await this.pool.query('DELETE FROM lb_mcp_registries WHERE id = $1', [id])
     await this.audit({ userId: ctx.user.id, registryId: id, action: 'registry_deleted', state: 'succeeded' })
     return { ok: true }
   }
 
-  private async requireProject(userId: string, projectId: string, db: Pick<pg.Pool, 'query'> = this.pool) {
-    const result = await db.query('SELECT id FROM public.lb_projects WHERE id = $1 AND owner_id = $2', [projectId, userId])
+  private async requireProject(userId: string, projectId: string, db: Queryable = this.pool) {
+    const result = await db.query('SELECT id FROM lb_projects WHERE id = $1 AND owner_id = $2', [projectId, userId])
     if (!result.rowCount) throw new NotFound('Project not found.')
   }
 
-  private async lockedServer<T>(userId: string, serverId: string, work: (row: any, db: pg.PoolClient) => Promise<T>): Promise<T> {
+  /**
+   * Runs `work` while holding the server's lease, so one connection per server runs at a time
+   * across web and worker processes (refresh-token rotation must not race). The remote session is
+   * network I/O, so no database transaction stays open around it: `work`'s statements commit as
+   * they go, and the lease expires on its own if this process dies.
+   */
+  private async lockedServer<T>(userId: string, serverId: string, work: (row: any, db: Queryable) => Promise<T>): Promise<T> {
     this.requireEnabled(); await this.schema.ready()
-    const db = await this.pool.connect()
+    const owner = randomId(24)
+    const timeout = this.cfg.env.MCP_TOOL_TIMEOUT_MS
+    const deadline = Date.now() + timeout
+    let row: any
+    for (;;) {
+      const claimed = await this.pool.query(`UPDATE lb_mcp_servers SET lease_owner = $3, lease_until = $4
+        WHERE id = $1 AND user_id = $2 AND (lease_until IS NULL OR lease_until < ${NOW}) RETURNING *`, [serverId, userId, owner, isoIn(timeout * 2 + 30_000)])
+      row = claimed.rows[0]
+      if (row) break
+      const exists = await this.pool.query('SELECT 1 FROM lb_mcp_servers WHERE id = $1 AND user_id = $2', [serverId, userId])
+      if (!exists.rows.length) throw new NotFound('MCP server not found.')
+      if (Date.now() >= deadline) throw new DomainError('This MCP server is busy. Retry shortly.')
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
     try {
-      await db.query("BEGIN")
-      await db.query("SELECT set_config('lock_timeout', $1, true)", [String(this.cfg.env.MCP_TOOL_TIMEOUT_MS)])
-      // Shared across web and worker processes, including refresh-token rotation.
-      const result = await db.query('SELECT * FROM public.lb_mcp_servers WHERE id = $1 AND user_id = $2 FOR UPDATE', [serverId, userId])
-      if (!result.rowCount) throw new NotFound('MCP server not found.')
-      const value = await work(result.rows[0], db)
-      await db.query('COMMIT')
-      return value
-    } catch (error) { await db.query('ROLLBACK'); throw error } finally { db.release() }
+      delete row.lease_owner; delete row.lease_until
+      return await work(row, this.pool)
+    } finally {
+      await this.pool.query('UPDATE lb_mcp_servers SET lease_owner = NULL, lease_until = NULL WHERE id = $1 AND lease_owner = $2', [serverId, owner]).catch(() => {})
+    }
   }
 
   private credentials(input: McpAuthInput): Credentials {
@@ -260,7 +275,7 @@ export class McpService {
     if (input.projectId) await this.requireProject(ctx.user.id, input.projectId)
     const id = 'mcs_' + randomId(20)
     try {
-      await this.pool.query(`INSERT INTO public.lb_mcp_servers(id,user_id,remote_id,name,endpoint,auth_type,credentials_enc,state)
+      await this.pool.query(`INSERT INTO lb_mcp_servers(id,user_id,remote_id,name,endpoint,auth_type,credentials_enc,state)
         VALUES ($1,$2,$1,$3,$4,$5,$6,'pending')`, [id, ctx.user.id, input.name, url, input.auth.type, await this.crypto.encrypt(JSON.stringify(this.credentials(input.auth)))])
     } catch (error: any) {
       if (error?.code === '23505') throw new DomainError('This MCP server is already connected. Reconnect it from the list.')
@@ -279,12 +294,12 @@ export class McpService {
     return { client_id: new URL('/api/integrations/mcp/client-metadata', this.cfg.env.BETTER_AUTH_URL).href, ...this.clientMetadata }
   }
 
-  private async newOAuthSession(db: pg.PoolClient, userId: string, serverId: string, projectId?: string, returnTo = 'dialog'): Promise<OAuthSession> {
+  private async newOAuthSession(db: Queryable, userId: string, serverId: string, projectId?: string, returnTo = 'dialog'): Promise<OAuthSession> {
     const state = randomId(48)
     const returnPath = (projectId ? `/projects/${encodeURIComponent(projectId)}` : '/settings') + `#view=${returnTo}`
-    await db.query('DELETE FROM public.lb_mcp_oauth_sessions WHERE server_id = $1 OR expires_at < now()', [serverId])
-    await db.query(`INSERT INTO public.lb_mcp_oauth_sessions(state,user_id,server_id,project_id,return_path,expires_at)
-      VALUES ($1,$2,$3,$4,$5,now()+interval '10 minutes')`, [state, userId, serverId, projectId ?? null, returnPath])
+    await db.query(`DELETE FROM lb_mcp_oauth_sessions WHERE server_id = $1 OR expires_at < ${NOW}`, [serverId])
+    await db.query(`INSERT INTO lb_mcp_oauth_sessions(state,user_id,server_id,project_id,return_path,expires_at)
+      VALUES ($1,$2,$3,$4,$5,${nowPlus('+10 minutes')})`, [state, userId, serverId, projectId ?? null, returnPath])
     return { state, server_id: serverId, project_id: projectId ?? null, return_path: returnPath, verifier_enc: null }
   }
 
@@ -297,24 +312,24 @@ export class McpService {
         const endpoint = input.url ? safeMcpUrl(input.url).href : row.endpoint
         if (endpoint !== row.endpoint) {
           row.credentials_enc = null
-          await db.query('DELETE FROM public.lb_mcp_oauth_sessions WHERE server_id=$1', [row.id])
+          await db.query('DELETE FROM lb_mcp_oauth_sessions WHERE server_id=$1', [row.id])
         }
         row.endpoint = endpoint; row.name = input.name ?? row.name
-        await db.query('UPDATE public.lb_mcp_servers SET endpoint=$2,name=$3,credentials_enc=$4 WHERE id=$1', [row.id, row.endpoint, row.name, row.credentials_enc])
+        await db.query('UPDATE lb_mcp_servers SET endpoint=$2,name=$3,credentials_enc=$4 WHERE id=$1', [row.id, row.endpoint, row.name, row.credentials_enc])
       }
       if (input.auth) {
         row.auth_type = input.auth.type
         row.credentials_enc = await this.crypto.encrypt(JSON.stringify(this.credentials(input.auth)))
-        await db.query('UPDATE public.lb_mcp_servers SET auth_type=$2, credentials_enc=$3 WHERE id=$1', [row.id, row.auth_type, row.credentials_enc])
+        await db.query('UPDATE lb_mcp_servers SET auth_type=$2, credentials_enc=$3 WHERE id=$1', [row.id, row.auth_type, row.credentials_enc])
       }
       // A failed connection must not activate a previously suspended account connection.
       const session = row.auth_type === 'oauth' ? await this.newOAuthSession(db, ctx.user.id, row.id, input.projectId, input.returnTo) : undefined
       const result = await this.session(row, db, { interactive: true, session })
       if (!result.error && !result.url) {
-        await db.query('UPDATE public.lb_mcp_servers SET account_enabled=true WHERE id=$1', [row.id])
-        if (session) await db.query('DELETE FROM public.lb_mcp_oauth_sessions WHERE state=$1', [session.state])
+        await db.query('UPDATE lb_mcp_servers SET account_enabled=1 WHERE id=$1', [row.id])
+        if (session) await db.query('DELETE FROM lb_mcp_oauth_sessions WHERE state=$1', [session.state])
         if (input.projectId) {
-          try { await this.enableProject(db, ctx.user.id, input.projectId, row.id) }
+          try { await this.enableProject(ctx.user.id, input.projectId, row.id) }
           catch (error) {
             if (!(error instanceof DomainError)) throw error
             return { serverId: row.id as string, error: error.message, url: undefined }
@@ -330,25 +345,25 @@ export class McpService {
   async completeOAuth(ctx: UserCtx, input: { state: string; code?: string; error?: string }) {
     this.requireEnabled(); await this.schema.ready()
     // Consume before exchanging the code; even an unsuccessful exchange cannot be replayed.
-    const result = await this.pool.query(`UPDATE public.lb_mcp_oauth_sessions SET consumed_at=now()
-      WHERE state=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>now() RETURNING *`, [input.state, ctx.user.id])
+    const result = await this.pool.query(`UPDATE lb_mcp_oauth_sessions SET consumed_at=${NOW}
+      WHERE state=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>${NOW} RETURNING *`, [input.state, ctx.user.id])
     const session: OAuthSession | undefined = result.rows[0]
     if (!session) throw new DomainError('This authorization link is invalid or expired. Connect again.')
     let status = 'failed'
     try {
       status = await this.lockedServer(ctx.user.id, session.server_id, async (row, db) => {
-        const pending = await db.query('SELECT state FROM public.lb_mcp_oauth_sessions WHERE state=$1 AND server_id=$2', [session.state, row.id])
+        const pending = await db.query('SELECT state FROM lb_mcp_oauth_sessions WHERE state=$1 AND server_id=$2', [session.state, row.id])
         if (!pending.rowCount || row.auth_type !== 'oauth') return 'failed'
         if (input.error || !input.code) {
-          await db.query("UPDATE public.lb_mcp_servers SET state='auth_required', last_error='Authorization was cancelled. Connect again.' WHERE id=$1", [row.id])
+          await db.query("UPDATE lb_mcp_servers SET state='auth_required', last_error='Authorization was cancelled. Connect again.' WHERE id=$1", [row.id])
           return 'cancelled'
         }
         if (session.project_id) await this.requireProject(ctx.user.id, session.project_id, db)
         const connected = await this.session(row, db, { session, code: input.code })
         if (connected.error) return 'failed'
-        await db.query('UPDATE public.lb_mcp_servers SET account_enabled=true WHERE id=$1', [row.id])
+        await db.query('UPDATE lb_mcp_servers SET account_enabled=1 WHERE id=$1', [row.id])
         if (session.project_id) {
-          try { await this.enableProject(db, ctx.user.id, session.project_id, row.id) }
+          try { await this.enableProject(ctx.user.id, session.project_id, row.id) }
           catch (error) {
             if (!(error instanceof DomainError)) throw error
             return 'project_limit'
@@ -357,13 +372,13 @@ export class McpService {
         return 'connected'
       })
     } catch { status = 'failed' }
-    await this.pool.query('UPDATE public.lb_mcp_oauth_sessions SET verifier_enc=NULL WHERE state=$1', [input.state])
+    await this.pool.query('UPDATE lb_mcp_oauth_sessions SET verifier_enc=NULL WHERE state=$1', [input.state])
     await this.audit({ userId: ctx.user.id, serverId: session.server_id, action: 'oauth_callback', state: status })
     return `${session.return_path}&mcp=${status}`
   }
 
   /** One bounded connection, with credentials never returned to the Agent or browser. */
-  private async session(row: any, db: pg.PoolClient, options: { interactive?: boolean; session?: OAuthSession; code?: string; tool?: { name: string; args: Record<string, unknown> }; allowed?: string[] | null } = {}) {
+  private async session(row: any, db: Queryable, options: { interactive?: boolean; session?: OAuthSession; code?: string; tool?: { name: string; args: Record<string, unknown> }; allowed?: string[] | null } = {}) {
     const client = new Client({ name: 'lovbase', version: '1.0.0' }, { capabilities: {} })
     const timeout = this.cfg.env.MCP_TOOL_TIMEOUT_MS
     const controller = new AbortController()
@@ -373,7 +388,7 @@ export class McpService {
     let authRequired = false
     const save = async () => {
       controller.signal.throwIfAborted()
-      await db.query('UPDATE public.lb_mcp_servers SET credentials_enc=$2 WHERE id=$1', [row.id, await this.crypto.encrypt(JSON.stringify(credentials))])
+      await db.query('UPDATE lb_mcp_servers SET credentials_enc=$2 WHERE id=$1', [row.id, await this.crypto.encrypt(JSON.stringify(credentials))])
     }
     try {
       if (!row.endpoint || row.transport !== 'streamable_http') throw new DomainError('Unsupported MCP transport.')
@@ -404,7 +419,7 @@ export class McpService {
           if (!options.session || !options.interactive) { authRequired = true; throw new UnauthorizedError() }
           controller.signal.throwIfAborted()
           options.session.verifier_enc = await this.crypto.encrypt(verifier)
-          await db.query('UPDATE public.lb_mcp_oauth_sessions SET verifier_enc=$2 WHERE state=$1', [options.session.state, options.session.verifier_enc])
+          await db.query('UPDATE lb_mcp_oauth_sessions SET verifier_enc=$2 WHERE state=$1', [options.session.state, options.session.verifier_enc])
         },
         codeVerifier: async () => {
           if (!options.session?.verifier_enc) throw new UnauthorizedError()
@@ -447,13 +462,13 @@ export class McpService {
         result = await client.callTool({ name: options.tool.name, arguments: options.tool.args }, undefined, { timeout })
         if (Buffer.byteLength(JSON.stringify(result)) > this.cfg.env.MCP_MAX_RESULT_BYTES) throw new DomainError('MCP result is too large.')
       }
-      await db.query("UPDATE public.lb_mcp_servers SET state='active',last_error=NULL,last_synced_at=now() WHERE id=$1", [row.id])
+      await db.query(`UPDATE lb_mcp_servers SET state='active',last_error=NULL,last_synced_at=${NOW} WHERE id=$1`, [row.id])
       return { tools, result, url: undefined, error: undefined }
     } catch (error) {
       // Never persist or expose remote error bodies, URLs, tokens, or SDK error messages.
       const needsAuth = authRequired || error instanceof UnauthorizedError
       const message = needsAuth ? 'Authorization required. Reconnect this MCP server.' : controller.signal.aborted ? 'MCP request timed out.' : 'Could not connect to MCP server or run its tool. Check the URL, authentication and server availability.'
-      await db.query('UPDATE public.lb_mcp_servers SET state=$2,last_error=$3 WHERE id=$1', [row.id, authorizationUrl ? 'pending' : needsAuth ? 'auth_required' : 'error', authorizationUrl ? null : message])
+      await db.query('UPDATE lb_mcp_servers SET state=$2,last_error=$3 WHERE id=$1', [row.id, authorizationUrl ? 'pending' : needsAuth ? 'auth_required' : 'error', authorizationUrl ? null : message])
       return { tools: [] as McpTool[], result: undefined, url: authorizationUrl, error: authorizationUrl ? undefined : message }
     } finally {
       controller.abort(); clearTimeout(timer)
@@ -461,13 +476,19 @@ export class McpService {
     }
   }
 
-  private async enableProject(db: pg.PoolClient, userId: string, projectId: string, serverId: string) {
-    const owned = await db.query('SELECT id FROM public.lb_projects WHERE id=$1 AND owner_id=$2 FOR UPDATE', [projectId, userId])
-    if (!owned.rowCount) throw new NotFound('Project not found.')
-    const count = await db.query('SELECT count(*)::int AS count FROM public.lb_project_mcp_servers WHERE project_id=$1 AND enabled AND server_id<>$2', [projectId, serverId])
-    if (count.rows[0].count >= this.cfg.env.MCP_MAX_SERVERS_PER_PROJECT) throw new DomainError('This project has reached its MCP server limit.')
-    await db.query(`INSERT INTO public.lb_project_mcp_servers(project_id,server_id,enabled) VALUES($1,$2,true)
-      ON CONFLICT(project_id,server_id) DO UPDATE SET enabled=true`, [projectId, serverId])
+  /** The limit check and the insert share one short transaction, so two servers cannot both take the last slot. */
+  private async enableProject(userId: string, projectId: string, serverId: string) {
+    const db = await this.pool.connect()
+    try {
+      await db.query('BEGIN')
+      const owned = await db.query('SELECT id FROM lb_projects WHERE id=$1 AND owner_id=$2', [projectId, userId])
+      if (!owned.rows.length) throw new NotFound('Project not found.')
+      const count = await db.query('SELECT count(*) AS count FROM lb_project_mcp_servers WHERE project_id=$1 AND enabled = 1 AND server_id<>$2', [projectId, serverId])
+      if (Number(count.rows[0].count) >= this.cfg.env.MCP_MAX_SERVERS_PER_PROJECT) throw new DomainError('This project has reached its MCP server limit.')
+      await db.query(`INSERT INTO lb_project_mcp_servers(project_id,server_id,enabled) VALUES($1,$2,1)
+        ON CONFLICT(project_id,server_id) DO UPDATE SET enabled=1`, [projectId, serverId])
+      await db.query('COMMIT')
+    } catch (error) { await db.query('ROLLBACK'); throw error } finally { db.release() }
   }
 
   async setServerEnabled(ctx: ProjectCtx, serverId: string, enabled: boolean) {
@@ -475,8 +496,8 @@ export class McpService {
       await this.requireProject(ctx.user.id, ctx.project.id, db)
       if (enabled) {
         if (!row.account_enabled || !row.endpoint || row.transport !== 'streamable_http' || !['active', 'available'].includes(row.state)) throw new DomainError('Connect this MCP server before enabling it.')
-        await this.enableProject(db, ctx.user.id, ctx.project.id, serverId)
-      } else await db.query('UPDATE public.lb_project_mcp_servers SET enabled=false WHERE project_id=$1 AND server_id=$2', [ctx.project.id, serverId])
+        await this.enableProject(ctx.user.id, ctx.project.id, serverId)
+      } else await db.query('UPDATE lb_project_mcp_servers SET enabled=0 WHERE project_id=$1 AND server_id=$2', [ctx.project.id, serverId])
     })
     await this.audit({ userId: ctx.user.id, projectId: ctx.project.id, serverId, action: enabled ? 'server_enabled' : 'server_disabled', state: 'succeeded' })
     return this.listServers(ctx, ctx.project.id)
@@ -485,24 +506,24 @@ export class McpService {
   async setAccountEnabled(ctx: UserCtx, serverId: string, enabled: boolean) {
     await this.lockedServer(ctx.user.id, serverId, async (row, db) => {
       if (enabled && !['active', 'available'].includes(row.state)) throw new DomainError('Reconnect this MCP server first.')
-      await db.query('UPDATE public.lb_mcp_servers SET account_enabled=$2 WHERE id=$1', [serverId, enabled])
-      if (!enabled) await db.query('DELETE FROM public.lb_mcp_oauth_sessions WHERE server_id=$1', [serverId])
+      await db.query('UPDATE lb_mcp_servers SET account_enabled=$2 WHERE id=$1', [serverId, enabled])
+      if (!enabled) await db.query('DELETE FROM lb_mcp_oauth_sessions WHERE server_id=$1', [serverId])
     })
     await this.audit({ userId: ctx.user.id, serverId, action: 'account_enabled', state: String(enabled) })
     return { ok: true }
   }
 
   async deleteServer(ctx: UserCtx, serverId: string) {
-    await this.lockedServer(ctx.user.id, serverId, async (_row, db) => { await db.query('DELETE FROM public.lb_mcp_servers WHERE id=$1', [serverId]) })
+    await this.lockedServer(ctx.user.id, serverId, async (_row, db) => { await db.query('DELETE FROM lb_mcp_servers WHERE id=$1', [serverId]) })
     await this.audit({ userId: ctx.user.id, serverId, action: 'server_deleted', state: 'succeeded' })
     return { ok: true }
   }
 
-  private async projectAccess(db: pg.PoolClient, userId: string, projectId: string, row: any) {
-    const result = await db.query(`SELECT pc.allowed_tools FROM public.lb_project_mcp_servers pc JOIN public.lb_projects p ON p.id=pc.project_id
-      WHERE p.id=$1 AND p.owner_id=$2 AND pc.server_id=$3 AND pc.enabled`, [projectId, userId, row.id])
+  private async projectAccess(db: Queryable, userId: string, projectId: string, row: any) {
+    const result = await db.query(`SELECT pc.allowed_tools FROM lb_project_mcp_servers pc JOIN lb_projects p ON p.id=pc.project_id
+      WHERE p.id=$1 AND p.owner_id=$2 AND pc.server_id=$3 AND pc.enabled = 1`, [projectId, userId, row.id])
     if (!result.rowCount || !row.account_enabled || row.state === 'unavailable' || row.state === 'auth_required' || row.state === 'pending') throw new NotFound('MCP server is not enabled for this project.')
-    return result.rows[0].allowed_tools as string[] | null
+    return json<string[] | null>(result.rows[0].allowed_tools)
   }
 
   async toolsForProject(userId: string, projectId: string): Promise<Array<McpServer & { tools: McpTool[] }>> {
@@ -534,30 +555,30 @@ export class McpService {
 
   async createApproval(userId: string, projectId: string, runId: string | undefined, serverId: string, toolName: string, args: Record<string, unknown>, toolCallId?: string) {
     await this.schema.ready()
-    await this.pool.query(`UPDATE public.lb_mcp_approvals SET state = 'expired', decided_at = now()
-      WHERE user_id = $1 AND project_id = $2 AND state = 'pending' AND expires_at <= now()`, [userId, projectId])
+    await this.pool.query(`UPDATE lb_mcp_approvals SET state = 'expired', decided_at = ${NOW}
+      WHERE user_id = $1 AND project_id = $2 AND state = 'pending' AND expires_at <= ${NOW}`, [userId, projectId])
     const id = 'mca_' + randomId(20)
     const argsHash = await hashArgs(args)
-    const existing = toolCallId ? await this.pool.query(`SELECT id FROM public.lb_mcp_approvals
+    const existing = toolCallId ? await this.pool.query(`SELECT id FROM lb_mcp_approvals
       WHERE user_id = $1 AND project_id = $2 AND tool_call_id = $3 AND args_hash = $4
-        AND state IN ('pending', 'approved') AND executed_at IS NULL AND expires_at > now()
+        AND state IN ('pending', 'approved') AND executed_at IS NULL AND expires_at > ${NOW}
       ORDER BY created_at DESC LIMIT 1`, [userId, projectId, toolCallId, argsHash]) : { rows: [] }
     if (existing.rows[0]) return existing.rows[0].id as string
-    await this.pool.query(`INSERT INTO public.lb_mcp_approvals(id,user_id,project_id,run_id,tool_call_id,server_id,tool_name,args,args_hash,expires_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+interval '10 minutes')`, [id, userId, projectId, runId ?? null, toolCallId ?? null, serverId, toolName, JSON.stringify(args), argsHash])
+    await this.pool.query(`INSERT INTO lb_mcp_approvals(id,user_id,project_id,run_id,tool_call_id,server_id,tool_name,args,args_hash,expires_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,${nowPlus('+10 minutes')})`, [id, userId, projectId, runId ?? null, toolCallId ?? null, serverId, toolName, JSON.stringify(args), argsHash])
     return id
   }
 
   async consumeApprovedInvocation(userId: string, projectId: string, serverId: string, toolName: string, args: Record<string, unknown>, toolCallId?: string) {
     await this.schema.ready()
-    await this.pool.query(`UPDATE public.lb_mcp_approvals SET state = 'expired', decided_at = now()
-      WHERE user_id = $1 AND project_id = $2 AND state = 'approved' AND expires_at <= now()`, [userId, projectId])
+    await this.pool.query(`UPDATE lb_mcp_approvals SET state = 'expired', decided_at = ${NOW}
+      WHERE user_id = $1 AND project_id = $2 AND state = 'approved' AND expires_at <= ${NOW}`, [userId, projectId])
     const argsHash = await hashArgs(args)
-    const result = await this.pool.query(`UPDATE public.lb_mcp_approvals SET executed_at = now()
-      WHERE id = (SELECT id FROM public.lb_mcp_approvals
+    const result = await this.pool.query(`UPDATE lb_mcp_approvals SET executed_at = ${NOW}
+      WHERE id = (SELECT id FROM lb_mcp_approvals
         WHERE user_id = $1 AND project_id = $2 AND server_id = $3 AND tool_name = $4 AND args_hash = $5
-          AND ($6::text IS NULL OR tool_call_id = $6) AND state = 'approved' AND expires_at > now() AND executed_at IS NULL
-        ORDER BY created_at DESC FOR UPDATE SKIP LOCKED LIMIT 1)
+          AND ($6 IS NULL OR tool_call_id = $6) AND state = 'approved' AND expires_at > ${NOW} AND executed_at IS NULL
+        ORDER BY created_at DESC LIMIT 1)
       RETURNING id`, [userId, projectId, serverId, toolName, argsHash, toolCallId ?? null])
     if (!result.rowCount) throw new DomainError('MCP approval is missing, expired, or already used.')
     await this.audit({ userId, projectId, serverId, toolName, action: 'approval_execute', state: 'approved' })
@@ -567,8 +588,8 @@ export class McpService {
   async reconcileApprovalResponses(userId: string, projectId: string, messages: unknown) {
     if (!this.enabled) return
     await this.schema.ready()
-    await this.pool.query(`UPDATE public.lb_mcp_approvals SET state = 'expired', decided_at = now()
-      WHERE user_id = $1 AND project_id = $2 AND state = 'pending' AND expires_at <= now()`, [userId, projectId])
+    await this.pool.query(`UPDATE lb_mcp_approvals SET state = 'expired', decided_at = ${NOW}
+      WHERE user_id = $1 AND project_id = $2 AND state = 'pending' AND expires_at <= ${NOW}`, [userId, projectId])
     if (!Array.isArray(messages)) return
     const approvalToToolCall = new Map<string, string>()
     const responses: Array<{ approvalId: string; approved: boolean }> = []
@@ -588,17 +609,17 @@ export class McpService {
     for (const response of responses) {
       const toolCallId = approvalToToolCall.get(response.approvalId)
       if (!toolCallId) continue
-      const updated = await this.pool.query(`UPDATE public.lb_mcp_approvals SET state = $4, decided_at = now()
-        WHERE user_id = $1 AND project_id = $2 AND tool_call_id = $3 AND state = 'pending' AND expires_at > now()`, [userId, projectId, toolCallId, response.approved ? 'approved' : 'denied'])
+      const updated = await this.pool.query(`UPDATE lb_mcp_approvals SET state = $4, decided_at = ${NOW}
+        WHERE user_id = $1 AND project_id = $2 AND tool_call_id = $3 AND state = 'pending' AND expires_at > ${NOW}`, [userId, projectId, toolCallId, response.approved ? 'approved' : 'denied'])
       if (updated.rowCount && !response.approved) {
-        const approval = await this.pool.query(`SELECT server_id, tool_name FROM public.lb_mcp_approvals WHERE user_id = $1 AND project_id = $2 AND tool_call_id = $3 ORDER BY created_at DESC LIMIT 1`, [userId, projectId, toolCallId])
+        const approval = await this.pool.query(`SELECT server_id, tool_name FROM lb_mcp_approvals WHERE user_id = $1 AND project_id = $2 AND tool_call_id = $3 ORDER BY created_at DESC LIMIT 1`, [userId, projectId, toolCallId])
         if (approval.rows[0]) await this.audit({ userId, projectId, serverId: approval.rows[0].server_id, toolName: approval.rows[0].tool_name, action: 'approval', state: 'denied' })
       }
     }
   }
 
   private async audit(input: { userId: string; projectId?: string; serverId?: string; registryId?: string; toolName?: string; action: string; state: string; duration?: number; resultBytes?: number; error?: string }) {
-    await this.pool.query(`INSERT INTO public.lb_mcp_audit(user_id,project_id,server_id,registry_id,tool_name,action,state,duration_ms,result_bytes,error)
+    await this.pool.query(`INSERT INTO lb_mcp_audit(user_id,project_id,server_id,registry_id,tool_name,action,state,duration_ms,result_bytes,error)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [input.userId, input.projectId, input.serverId ?? null, input.registryId ?? null, input.toolName ?? null, input.action, input.state, input.duration ?? null, input.resultBytes ?? null, input.error?.slice(0, 500) ?? null]).catch(() => {})
   }
 

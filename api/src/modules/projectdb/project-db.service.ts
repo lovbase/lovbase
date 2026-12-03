@@ -1,10 +1,12 @@
 import { mkdirSync, readdirSync, rmSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { Injectable, type OnApplicationShutdown } from '../../di'
+import { Inject, Injectable, Optional, type OnApplicationShutdown } from '../../di'
 import { ConfigService } from '../../config/config.service'
 import { SqlError } from '../../common/errors'
 import { ProjectDatabase, dispatch, type DbOp, type DbReply } from '@lovbase/core/projectdb'
 import { LocalEngine } from '@lovbase/core/projectdb/local'
+import { CLOUDFLARE, stubOf, type CloudflareBindings, type ProjectDbStub } from '../../runtime/cloudflare'
+import { fromBase64, toBase64 } from '../../runtime/wire'
 
 /** Where a project's database lives. Both speak the same `DbOp` messages. */
 interface Backend {
@@ -72,9 +74,9 @@ class CloudflareBackend implements Backend {
     const r = await fetch(`${this.url.replace(/\/+$/, '')}/db/${id}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify(body, toBase64),
     })
-    const out = await r.json().catch(() => ({ error: `project database unavailable (${r.status})` })) as { error?: string; status?: number }
+    const out = await r.text().then((t) => JSON.parse(t, fromBase64)).catch(() => ({ error: `project database unavailable (${r.status})` })) as { error?: string; status?: number }
     if (!r.ok || out.error) {
       const status = out.status ?? r.status
       // Its own failures are ours, not the caller's: they surface as 503, not as a bad request.
@@ -89,6 +91,23 @@ class CloudflareBackend implements Backend {
   close() {}
 }
 
+/** The same objects bound directly, when the API itself runs in a Worker. */
+class BindingBackend implements Backend {
+  constructor(private readonly ns: NonNullable<CloudflareBindings['ProjectDb']>) {}
+  private stub(id: string): ProjectDbStub { return stubOf(this.ns, id) }
+
+  async call(id: string, op: DbOp) {
+    const reply = await this.stub(id).call(op) as DbReply | { error: string; status: number }
+    if ('error' in reply) throw new SqlError(reply.error, reply.status >= 500 ? 503 : reply.status)
+    return reply
+  }
+  bookmark(id: string) { return this.stub(id).bookmark() }
+  // The object aborts itself to apply the bookmark, which the call reports as an error.
+  async restore(id: string, bookmark: string) { await this.stub(id).restore(bookmark).catch(() => {}) }
+  destroy(id: string) { return this.stub(id).destroy() }
+  close() {}
+}
+
 /**
  * Transport to each project's own database. Knows nothing about plans, quotas or read-only
  * projects — `ProjectDataService` applies those before anything reaches here.
@@ -97,8 +116,9 @@ class CloudflareBackend implements Backend {
 export class ProjectDbService implements OnApplicationShutdown {
   private readonly backend: Backend
 
-  constructor(cfg: ConfigService) {
-    this.backend = cfg.data === 'cloudflare'
+  constructor(cfg: ConfigService, @Optional() @Inject(CLOUDFLARE) cf?: CloudflareBindings) {
+    this.backend = cf?.ProjectDb ? new BindingBackend(cf.ProjectDb)
+      : cfg.data === 'cloudflare'
       ? new CloudflareBackend(cfg.sandboxUrl, cfg.env.SANDBOX_INTERNAL_TOKEN)
       : new LocalBackend(resolve(cfg.env.DATA_DIR, 'projects'))
   }

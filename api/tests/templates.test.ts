@@ -1,6 +1,6 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
-import pg from 'pg'
+import { localPool } from '@lovbase/core/platformdb/local'
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -15,15 +15,10 @@ import { ProjectsService } from '../src/modules/projects/projects.service'
 import { TemplatesService, DEMO_PROJECT } from '../src/modules/templates/templates.service'
 import { InventoryService } from '../src/modules/templates/inventory.service'
 
-// Explicit opt-in: this suite creates disposable users and projects in a TEST database. The
-// template's business rules are covered without Postgres in core/tests/templates-sqlite.test.ts;
-// this suite covers the platform around them.
-const url = process.env.TEMPLATE_TEST_DATABASE_URL
-const suite = url ? describe : describe.skip
-suite('template projects on PostgreSQL + per-project SQLite', () => {
-  const pool = new pg.Pool({ connectionString: url })
+describe('template projects on the platform database + per-project SQLite', () => {
+  const pool = localPool(':memory:')
   const dir = join(tmpdir(), 'lovbase-templates-' + randomUUID())
-  const cfg = ConfigService.of({ DATABASE_URL: url, DATA_DIR: dir })
+  const cfg = ConfigService.of({ DATA_DIR: dir })
   const schema = new SchemaService(pool)
   const limits = new LimitsService(pool, cfg, schema)
   const db = new ProjectDbService(cfg)
@@ -38,8 +33,8 @@ suite('template projects on PostgreSQL + per-project SQLite', () => {
     const id = 'templates-test-' + randomUUID()
     userIds.push(id)
     await pool.query(
-      'INSERT INTO public."user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,$3,now(),now())',
-      [id, `${id}@example.invalid`, plan],
+      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,$3,$4,$4)',
+      [id, `${id}@example.invalid`, plan, new Date().toISOString()],
     )
     return id
   }
@@ -52,7 +47,7 @@ suite('template projects on PostgreSQL + per-project SQLite', () => {
   beforeAll(() => schema.ready(), 30000)
   afterAll(async () => {
     for (const id of projectIds) await projects.remove(id).catch(() => {})
-    for (const id of userIds) await pool.query('DELETE FROM public."user" WHERE id=$1', [id])
+    for (const id of userIds) await pool.query('DELETE FROM "user" WHERE id=$1', [id])
     await pool.end()
     db.onApplicationShutdown()
     await rm(dir, { recursive: true, force: true })
@@ -73,11 +68,11 @@ suite('template projects on PostgreSQL + per-project SQLite', () => {
     // The cached description follows the installed database.
     expect(project.ir.entities.map((e) => e.dbName)).toContain('products')
     expect(project.ddl).toContain('CREATE TABLE')
-    const files = (await pool.query('SELECT files FROM public.lb_app_files WHERE app_id=$1', [a.appId])).rows[0].files
+    const files = JSON.parse((await pool.query('SELECT files FROM lb_app_files WHERE app_id=$1', [a.appId])).rows[0].files)
     expect(files.find((f: any) => f.path === 'src/template-config.ts').content).toContain("'zh'")
     expect(files.find((f: any) => f.path === 'src/InventoryApp.tsx').content).toContain('InventoryApp')
     expect(JSON.stringify(files)).not.toContain(project.api_token)
-    const sizes = await pool.query('SELECT category FROM public.lb_storage_files WHERE project_id=$1 ORDER BY category', [a.projectId])
+    const sizes = await pool.query('SELECT category FROM lb_storage_files WHERE project_id=$1 ORDER BY category', [a.projectId])
     expect(sizes.rows.map((r) => r.category)).toEqual(['database', 'source'])
   })
 
@@ -102,9 +97,9 @@ suite('template projects on PostgreSQL + per-project SQLite', () => {
     } finally {
       install.mockRestore()
     }
-    expect((await pool.query('SELECT id FROM public.lb_projects WHERE owner_id=$1', [userId])).rows).toHaveLength(0)
-    expect((await pool.query('SELECT key FROM public.lb_storage_files WHERE user_id=$1', [userId])).rows).toHaveLength(0)
-    expect((await pool.query('SELECT 1 FROM public.lb_template_instances WHERE user_id=$1', [userId])).rows).toHaveLength(0)
+    expect((await pool.query('SELECT id FROM lb_projects WHERE owner_id=$1', [userId])).rows).toHaveLength(0)
+    expect((await pool.query('SELECT key FROM lb_storage_files WHERE user_id=$1', [userId])).rows).toHaveLength(0)
+    expect((await pool.query('SELECT 1 FROM lb_template_instances WHERE user_id=$1', [userId])).rows).toHaveLength(0)
     const retry = await remix(userId)
     expect((await inventory.read(retry)).products).toHaveLength(30)
   })
@@ -147,7 +142,7 @@ suite('template projects on PostgreSQL + per-project SQLite', () => {
     await inventory.command(id, input)
     expect(quantity(await inventory.read(id), String(balance.product_id), String(balance.location_id))).toBe(Number(balance.quantity) - 1)
     await expect(inventory.command(id, { ...input, quantity: 2 })).rejects.toMatchObject({ message: 'request_conflict', status: 400 })
-    await expect(command(id, { ...input, quantity: 1e9 })).rejects.toThrow('insufficient_stock')
+    await expect(command(id, { ...input, quantity: 1e9, requestId: randomUUID() })).rejects.toThrow('insufficient_stock')
     await expect(command(id, { action: 'bogus' })).rejects.toThrow('invalid_input')
     await expect(inventory.read('anotatemplate1')).rejects.toThrow('inventory_not_found')
   })

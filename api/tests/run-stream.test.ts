@@ -1,51 +1,25 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { createServer } from 'node:net'
-import Redis from 'ioredis'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { ConfigService } from '../src/config/config.service'
 import { RunChunkStore } from '../src/modules/projects/run-chunk.store'
 import { RunStreamService } from '../src/modules/projects/run-stream.service'
 
-const redisBinary = Bun.which('redis-server')
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-const key = (id: string) => `lb:run:{${id}}:chunks`
 const id = () => crypto.randomUUID()
 
-// A fresh, non-persistent Redis process: never touch a developer's or production database.
-describe.skipIf(!redisBinary)('Redis run recordings', () => {
-  let process: ChildProcess
-  let admin: Redis
-  let url: string
+// Run recordings in this process's in-memory log (a RunStream Durable Object on Cloudflare runs
+// the same core RunLog).
+describe('run recordings', () => {
   const stores: RunChunkStore[] = []
   const makeStore = (env: Record<string, string> = {}) => {
-    const store = new RunChunkStore(ConfigService.of({ REDIS_URL: url, ...env }))
+    const store = new RunChunkStore(ConfigService.of(env))
     stores.push(store)
     return store
   }
-  beforeAll(async () => {
-    const socket = createServer()
-    await new Promise<void>((resolve) => socket.listen(0, '127.0.0.1', resolve))
-    const port = (socket.address() as { port: number }).port
-    await new Promise<void>((resolve) => socket.close(() => resolve()))
-    url = `redis://127.0.0.1:${port}`
-    process = spawn(redisBinary!, ['--bind', '127.0.0.1', '--port', String(port), '--save', '', '--appendonly', 'no'], { stdio: ['ignore', 'pipe', 'pipe'] })
-    await new Promise<void>((resolve, reject) => {
-      process.once('error', reject)
-      process.once('exit', (code) => reject(new Error(`test Redis exited: ${code}`)))
-      process.stdout!.on('data', (data) => { if (String(data).includes('Ready to accept connections')) resolve() })
-    })
-    admin = new Redis(url, { lazyConnect: true, retryStrategy: () => null })
-    await admin.connect()
-  })
-  afterAll(async () => {
-    for (const store of stores) store.close()
-    admin?.disconnect()
-    if (process && process.exitCode === null) {
-      const exited = new Promise<void>((resolve) => process.once('exit', () => resolve()))
-      process.kill('SIGTERM')
-      await exited
-    }
-  })
+  const sql = (store: RunChunkStore, q: string, p: unknown[] = []) => store.localEngine!.exec(q, p as never).rows
+  const count = (store: RunChunkStore, run: string) => Number(sql(store, 'SELECT count(*) AS n FROM run_chunks WHERE run_id = ?', [run])[0].n)
+  const ttl = (store: RunChunkStore, run: string) => (Number(sql(store, 'SELECT expires_at FROM run_expiry WHERE run_id = ?', [run])[0]?.expires_at ?? 0) - Date.now()) / 1000
+  const expireIn = (store: RunChunkStore, run: string, ms: number) => sql(store, 'UPDATE run_expiry SET expires_at = ? WHERE run_id = ?', [Date.now() + ms, run])
+  afterAll(() => { for (const store of stores) store.close() })
 
   test('atomic expiry, idempotent retry, sequence validation, and end marker', async () => {
     const store = makeStore()
@@ -53,28 +27,28 @@ describe.skipIf(!redisBinary)('Redis run recordings', () => {
     await store.begin(run)
     await store.append(run, 0, '中文')
     await store.append(run, 0, '中文')
-    expect(await admin.xlen(key(run))).toBe(2)
+    expect(count(store, run)).toBe(2)
     await expect(store.append(run, 0, 'different')).rejects.toThrow('conflicting')
     await expect(store.append(run, 2, 'gap')).rejects.toThrow('sequence gap')
-    await admin.expire(key(run), 10)
+    expireIn(store, run, 10_000)
     await store.touch(run)
-    expect(await admin.ttl(key(run))).toBeGreaterThan(7100)
-    await admin.expire(key(run), 10)
+    expect(ttl(store, run)).toBeGreaterThan(7100)
+    expireIn(store, run, 10_000)
     await store.finish(run, 1)
-    expect(await admin.ttl(key(run))).toBeGreaterThan(7100)
+    expect(ttl(store, run)).toBeGreaterThan(7100)
     await expect(store.append(run, 2, 'late')).rejects.toThrow('already ended')
-    const rows = await admin.xrange(key(run), '-', '+')
-    expect(rows.map((r) => r[0])).toEqual(['1-0', '2-0', '3-0'])
-    expect(rows[1][1]).toContain('6') // UTF-8 byte count, not JS string length.
+    const rows = sql(store, 'SELECT n, total FROM run_chunks WHERE run_id = ? ORDER BY n', [run])
+    expect(rows.map((r) => Number(r.n))).toEqual([1, 2, 3])
+    expect(Number(rows[1].total)).toBe(6) // UTF-8 byte count, not JS string length.
   })
 
-  test('two API instances both replay history and receive the complete live tail', async () => {
+  test('two readers both replay history and receive the complete live tail', async () => {
     const writer = makeStore()
     const run = id()
     await writer.begin(run)
     await writer.append(run, 0, 'history\n')
-    const a = await new RunStreamService(makeStore()).replay(run, async () => true)
-    const b = await new RunStreamService(makeStore()).replay(run, async () => true)
+    const a = await new RunStreamService(writer).replay(run, async () => true)
+    const b = await new RunStreamService(writer).replay(run, async () => true)
     const outputs = Promise.all([new Response(a).text(), new Response(b).text()])
     await writer.append(run, 1, 'tail\n')
     await writer.finish(run, 2)
@@ -89,7 +63,7 @@ describe.skipIf(!redisBinary)('Redis run recordings', () => {
     const capture = service.capture(run, new ReadableStream({ start(c) { producer = c } }))
     producer.enqueue('first')
     await delay(400)
-    expect(await admin.xlen(key(run))).toBe(2)
+    expect(count(store, run)).toBe(2)
     producer.enqueue('last')
     producer.close()
     await capture
@@ -103,9 +77,9 @@ describe.skipIf(!redisBinary)('Redis run recordings', () => {
     let producer!: ReadableStreamDefaultController<string>
     const capture = new RunStreamService(store).capture(run, new ReadableStream({ start(c) { producer = c } }))
     await delay(100)
-    await admin.expire(key(run), 15)
+    expireIn(store, run, 15_000)
     await delay(10_300)
-    expect(await admin.ttl(key(run))).toBeGreaterThan(50)
+    expect(ttl(store, run)).toBeGreaterThan(50)
     producer.close()
     await capture
   }, 15_000)
@@ -114,11 +88,11 @@ describe.skipIf(!redisBinary)('Redis run recordings', () => {
     const store = makeStore()
     const run = id()
     await store.begin(run)
-    await admin.pexpire(key(run), 1)
+    expireIn(store, run, 1)
     await delay(20)
     expect(await new RunStreamService(store).replay(run, async () => true)).toBeNull()
     await expect(store.append(run, 0, 'tail')).rejects.toThrow('expired')
-    expect(await admin.exists(key(run))).toBe(0)
+    expect(count(store, run)).toBe(0)
   })
 
   test('a worker failure before stream creation returns its durable error', async () => {
@@ -151,9 +125,9 @@ describe.skipIf(!redisBinary)('Redis run recordings', () => {
     await store.append(run, 0, 'first')
     await store.append(run, 1, 'second')
     await store.finish(run, 2)
-    await admin.xdel(key(run), '2-0')
+    sql(store, 'DELETE FROM run_chunks WHERE run_id = ? AND n = 2', [run])
     expect(await new Response(await service.replay(run, async () => false)).text()).toContain('"type":"error"')
-    await admin.xdel(key(run), '1-0')
+    sql(store, 'DELETE FROM run_chunks WHERE run_id = ? AND n = 1', [run])
     expect(await service.replay(run, async () => false)).toBeNull()
   })
 
@@ -189,16 +163,5 @@ describe.skipIf(!redisBinary)('Redis run recordings', () => {
       return false
     })
     expect(await new Response(stream).text()).toBe('last bytes')
-  })
-
-  test('Redis connection failure does not reject capture or stop reading', async () => {
-    const store = makeStore({ REDIS_URL: 'redis://127.0.0.1:1' })
-    let read = 0
-    const service = new RunStreamService(store)
-    await service.capture(id(), new ReadableStream({
-      pull(c) { if (read++ < 3) c.enqueue('chunk'); else c.close() },
-    }))
-    expect(read).toBe(4)
-    expect(await service.replay(id(), async () => true)).toBeNull()
   })
 })

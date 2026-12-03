@@ -74,7 +74,9 @@ export const WEB_PROVIDERS: Token[] = [
   JobRepository, JobQueueService, FeedbackService, PushService,
   ComposioService, ConnectionsService, SheetImportsService, McpService, AppOperationsService,
   McpOAuthService, McpToolsService, TemplatesService, InventoryService, Product3dService,
+  // Runs jobs and maintenance: in this process locally, from Queue messages and Cron Triggers on Cloudflare.
+  WorkerRuntimeService,
 ]
 
-/** The worker process: the same services, plus the BullMQ consumers. */
-export const WORKER_PROVIDERS: Token[] = [...WEB_PROVIDERS, WorkerRuntimeService]
+/** @deprecated There is no separate worker process any more; the server runs jobs itself. */
+export const WORKER_PROVIDERS: Token[] = WEB_PROVIDERS

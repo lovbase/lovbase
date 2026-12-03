@@ -9,8 +9,9 @@ import puppeteer from '@cloudflare/puppeteer'
 import { mimeFor, shq, type SandboxBackend, type SandboxCtx, type StaticStore } from './backend'
 import { ProjectDb } from './project-db'
 import { PlatformDb } from './platform-db'
+import { EventsHub, RunStream } from './runtime-objects'
 import type { DbOp } from '@lovbase/core/projectdb'
-export { Sandbox, ProjectDb, PlatformDb }
+export { Sandbox, ProjectDb, PlatformDb, RunStream, EventsHub }
 
 type Env = {
   Sandbox: DurableObjectNamespace<Sandbox>
@@ -96,7 +97,7 @@ const app = new Hono<{ Bindings: Env; Variables: { sandbox: SandboxCtx } }>()
     const projectId = c.req.param('projectId')
     if (!/^[a-z0-9]{1,40}$/.test(projectId)) return c.json({ error: 'bad project' }, 400)
     const stub = nearTheApp(c.env.ProjectDb).get(c.env.ProjectDb.idFromName(projectId))
-    const m = await c.req.json<DbOp | { op: 'bookmark' } | { op: 'restore'; bookmark: string } | { op: 'destroy' }>()
+    const m = JSON.parse(await c.req.text(), unblobs) as DbOp | { op: 'bookmark' } | { op: 'restore'; bookmark: string } | { op: 'destroy' }
     try {
       if (m.op === 'bookmark') return c.json({ result: await stub.bookmark() })
       if (m.op === 'destroy') { await stub.destroy(); return c.json({ result: null }) }
@@ -117,7 +118,7 @@ const app = new Hono<{ Bindings: Env; Variables: { sandbox: SandboxCtx } }>()
   .post('/platform', async (c) => {
     if (c.req.header('authorization') !== `Bearer ${c.env.INTERNAL_TOKEN}`) return c.json({ error: 'unauthorized' }, 401)
     const stub = nearTheApp(c.env.PlatformDb).get(c.env.PlatformDb.idFromName('platform'))
-    const m = await c.req.json<{ op: 'begin' | 'exec' | 'commit' | 'rollback'; session: string | null; sql?: string; params?: unknown[] }>()
+    const m = JSON.parse(await c.req.text(), unblobs) as { op: 'begin' | 'exec' | 'commit' | 'rollback'; session: string | null; sql?: string; params?: unknown[] }
     const reply = m.op === 'exec' ? await stub.exec(m.session, m.sql ?? '', m.params ?? [])
       : m.op === 'begin' ? await stub.begin(m.session!)
       : m.op === 'commit' ? await stub.commit(m.session!)
@@ -151,6 +152,18 @@ function blobs(_key: string, value: unknown) {
     let s = ''
     for (const b of value) s += String.fromCharCode(b)
     return { $base64: btoa(s) }
+  }
+  return value
+}
+
+/** The other way: `{ "$base64": "…" }` back to bytes. */
+function unblobs(_key: string, value: unknown) {
+  const v = value as { $base64?: unknown }
+  if (v && typeof v === 'object' && typeof v.$base64 === 'string' && Object.keys(v).length === 1) {
+    const s = atob(v.$base64)
+    const out = new Uint8Array(s.length)
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i)
+    return out
   }
   return value
 }

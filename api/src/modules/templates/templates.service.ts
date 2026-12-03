@@ -1,12 +1,11 @@
 import { effectivePlan } from '@lovbase/core/billing'
 import { LimitsService } from '../limits/limits.service'
 import { Injectable } from '../../di'
-import type pg from 'pg'
 import { z } from 'zod'
 import { emptyIR } from '@lovbase/core/ir'
 import { planOf } from '@lovbase/core/plans'
 import type { TemplateId } from '@lovbase/core/templates'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool, type Queryable } from '../../database/pool.provider'
 import { SchemaService } from '../../database/schema.service'
 import { randomId } from '../../common/ids'
 import { DomainError, NotFound, PlanLimit } from '../../common/errors'
@@ -30,13 +29,16 @@ const DEMO_OWNER = '__templates__'
 
 /**
  * Projects made from a template. The platform's rows (project, app, source files) are written to
- * Postgres first; then the template installs its tables and sample data into the project's own
+ * the platform database first; then the template installs its tables and sample data into the project's own
  * database. A failed install takes the rows back out, so nothing half-made is left behind.
  */
 @Injectable()
 export class TemplatesService {
+  /** Demo builds in flight, by demo id. */
+  private readonly demos = new Map<string, Promise<string>>()
+
   constructor(
-    @InjectPool() private readonly pool: pg.Pool,
+    @InjectPool() private readonly pool: Pool,
     private readonly schema: SchemaService,
     private readonly limits: LimitsService,
     private readonly data: ProjectDataService,
@@ -50,11 +52,11 @@ export class TemplatesService {
     const id = 'a' + randomId(11)
     const c = await this.pool.connect()
     try {
+      // Transactions on the platform database run one at a time, so this quota check cannot race
+      // an ordinary blank-project creation by the same account.
       await c.query('BEGIN')
-      // Also taken by ordinary blank-project creation: the quota boundary is shared.
-      await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['projects:' + userId])
       const prior = await c.query(
-        'SELECT * FROM public.lb_template_instances WHERE user_id=$1 AND request_id=$2',
+        'SELECT * FROM lb_template_instances WHERE user_id=$1 AND request_id=$2',
         [userId, input.requestId],
       )
       if (prior.rows[0]) {
@@ -63,9 +65,9 @@ export class TemplatesService {
         await c.query('COMMIT')
         return { projectId: prior.rows[0].project_id as string, appId: prior.rows[0].project_id as string }
       }
-      const account = await c.query('SELECT * FROM public."user" WHERE id=$1', [userId])
+      const account = await c.query('SELECT * FROM "user" WHERE id=$1', [userId])
       if (!account.rows[0]) throw new NotFound('Account not found')
-      const count = await c.query('SELECT count(*)::int AS n FROM public.lb_projects WHERE owner_id=$1', [userId])
+      const count = await c.query('SELECT count(*) AS n FROM lb_projects WHERE owner_id=$1', [userId])
       if (count.rows[0].n >= planOf(effectivePlan(account.rows[0])).projects)
         throw new PlanLimit('Project limit reached')
       await this.limits.lock(c, userId)
@@ -93,74 +95,75 @@ export class TemplatesService {
   }
 
   /**
-   * The read-only demo behind each template's preview. Held under a session lock for the whole
-   * build, so a second caller waits for the database to be installed rather than seeing it empty.
+   * The read-only demo behind each template's preview. Built once: a second caller in this process
+   * waits for the build in flight rather than seeing the database empty. No transaction is held
+   * across the install — it talks to the project's database, which may be across the network.
    */
   async ensureDemo(templateId: TemplateId = 'inventory', version = 1): Promise<string> {
     const template = templateDefinition(templateId, version)
-    const demoId = template.demoId
-    await this.schema.ready()
-    const c = await this.pool.connect()
-    try {
-      await c.query('SELECT pg_advisory_lock(hashtext($1))', [demoId])
-      try {
-        const exists = await c.query(
-          'SELECT 1 FROM public.lb_template_instances WHERE project_id=$1 AND demo=true',
-          [demoId],
-        )
-        if (exists.rowCount) return demoId
-        // Leftovers of an attempt that failed part-way.
-        await this.discard(demoId)
-        await this.insertProject(c, demoId, DEMO_OWNER, template.name.en, true)
-        // Straight to the database: the demo belongs to no account, so it has no storage to record.
-        await this.db.call(demoId, { op: 'template', template: template.id, action: 'install', locale: 'en' })
-        await this.data.refresh(demoId)
-        await this.insertInstance(c, demoId, DEMO_OWNER, 'en', true, `${template.id}-v${template.version}`, template)
-        return demoId
-      } finally {
-        await c.query('SELECT pg_advisory_unlock(hashtext($1))', [demoId])
-      }
-    } finally {
-      c.release()
+    let pending = this.demos.get(template.demoId)
+    if (!pending) {
+      pending = this.buildDemo(template).finally(() => this.demos.delete(template.demoId))
+      this.demos.set(template.demoId, pending)
     }
+    return pending
   }
 
-  private async insertProject(c: pg.PoolClient, id: string, userId: string, name: string, demo: boolean) {
+  private async buildDemo(template: Template): Promise<string> {
+    const demoId = template.demoId
+    await this.schema.ready()
+    const exists = await this.pool.query(
+      'SELECT 1 FROM lb_template_instances WHERE project_id=$1 AND demo=1',
+      [demoId],
+    )
+    if (exists.rowCount) return demoId
+    // Leftovers of an attempt that failed part-way.
+    await this.discard(demoId)
+    await this.insertProject(this.pool, demoId, DEMO_OWNER, template.name.en, true)
+    // Straight to the database: the demo belongs to no account, so it has no storage to record.
+    await this.db.call(demoId, { op: 'template', template: template.id, action: 'install', locale: 'en' })
+    await this.data.refresh(demoId)
+    // Written last: its presence is what says the demo is complete.
+    await this.insertInstance(this.pool, demoId, DEMO_OWNER, 'en', true, `${template.id}-v${template.version}`, template)
+    return demoId
+  }
+
+  private async insertProject(c: Queryable, id: string, userId: string, name: string, demo: boolean) {
     await c.query(
-      `INSERT INTO public.lb_projects(id,owner_id,name,ir,ddl,api_token,read_only) VALUES($1,$2,$3,$4,'',$5,$6)`,
+      `INSERT INTO lb_projects(id,owner_id,name,ir,ddl,api_token,read_only) VALUES($1,$2,$3,$4,'',$5,$6)`,
       [id, userId, name, JSON.stringify({ ...emptyIR(), appName: name }), demo ? null : 'lb_' + randomId(32), demo],
     )
   }
 
   private async insertInstance(
-    c: pg.PoolClient, id: string, userId: string, locale: string, demo: boolean, requestId: string, template: Template,
+    c: Queryable, id: string, userId: string, locale: string, demo: boolean, requestId: string, template: Template,
   ) {
     await c.query(
-      `INSERT INTO public.lb_template_instances(project_id,template_id,version,locale,user_id,request_id,demo) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+      `INSERT INTO lb_template_instances(project_id,template_id,version,locale,user_id,request_id,demo) VALUES($1,$2,$3,$4,$5,$6,$7)`,
       [id, template.id, template.version, locale, userId, requestId, demo],
     )
   }
 
-  private async insertApp(c: pg.PoolClient, id: string, userId: string, name: string, locale: string, template: Template) {
+  private async insertApp(c: Queryable, id: string, userId: string, name: string, locale: string, template: Template) {
     await c.query(
-      `INSERT INTO public.lb_apps(id,project_id,name,source_version,runtime_state) VALUES($1,$1,$2,1,'cold')`,
+      `INSERT INTO lb_apps(id,project_id,name,source_version,runtime_state) VALUES($1,$1,$2,1,'cold')`,
       [id, name],
     )
     const files: AppFile[] = template.files.map((f) =>
       f.path === 'src/template-config.ts' ? { ...f, content: `export const defaultLocale = '${locale}' as const\n` } : f,
     )
-    await c.query('INSERT INTO public.lb_app_files(app_id,files) VALUES($1,$2)', [id, JSON.stringify(files)])
+    await c.query('INSERT INTO lb_app_files(app_id,files) VALUES($1,$2)', [id, JSON.stringify(files)])
     const bytes = files.reduce((n, f) => n + Buffer.byteLength(f.content, f.encoding === 'base64' ? 'base64' : 'utf8'), 0)
     await c.query(
-      `INSERT INTO public.lb_storage_files(key,user_id,project_id,category,bytes) VALUES($1,$2,$3,'source',$4)`,
+      `INSERT INTO lb_storage_files(key,user_id,project_id,category,bytes) VALUES($1,$2,$3,'source',$4)`,
       ['source:' + id, userId, id, bytes],
     )
   }
 
   /** Removes a template project's rows and its database. */
   private async discard(id: string) {
-    await this.pool.query('DELETE FROM public.lb_app_files WHERE app_id IN (SELECT id FROM public.lb_apps WHERE project_id=$1)', [id])
-    await this.pool.query('DELETE FROM public.lb_projects WHERE id=$1', [id])
+    await this.pool.query('DELETE FROM lb_app_files WHERE app_id IN (SELECT id FROM lb_apps WHERE project_id=$1)', [id])
+    await this.pool.query('DELETE FROM lb_projects WHERE id=$1', [id])
     await this.data.destroy(id)
   }
 }

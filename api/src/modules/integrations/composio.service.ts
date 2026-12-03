@@ -3,10 +3,10 @@ import { Logger } from '../../common/logger'
 import { AuthScheme, Composio, SessionPreset } from '@composio/core'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
-import type pg from 'pg'
 import { ConfigService } from '../../config/config.service'
 import { DomainError } from '../../common/errors'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool } from '../../database/pool.provider'
+import { NOW } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { CreditsService } from '../credits/credits.service'
 import type { SheetInfo, SheetSource } from '@lovbase/core/sheets'
@@ -33,7 +33,7 @@ export class ComposioService {
   private instance?: Composio
   constructor(
     private readonly cfg: ConfigService,
-    @Optional() @InjectPool() private readonly pool?: pg.Pool,
+    @Optional() @InjectPool() private readonly pool?: Pool,
     @Optional() private readonly schema?: SchemaService,
     @Optional() private readonly credits?: CreditsService,
   ) {}
@@ -54,7 +54,7 @@ export class ComposioService {
     await this.schema!.ready()
     const limit = kind === 'tool_call' ? this.cfg.env.COMPOSIO_HOBBY_TOOL_CALL_LIMIT : this.cfg.env.COMPOSIO_HOBBY_TRIGGER_LIMIT
     const r = await this.pool!.query(
-      'SELECT count(*)::int AS used FROM public.lb_composio_usage_events WHERE kind=$1 AND occurred_at >= $2',
+      'SELECT count(*) AS used FROM lb_composio_usage_events WHERE kind=$1 AND occurred_at >= $2',
       [kind, this.periodStart().toISOString()],
     )
     if (Number(r.rows[0]?.used ?? 0) >= limit)
@@ -68,7 +68,7 @@ export class ComposioService {
     if (!this.meteringEnabled) return
     await this.schema!.ready()
     await this.pool!.query(
-      `INSERT INTO public.lb_composio_usage_events
+      `INSERT INTO lb_composio_usage_events
         (user_id,project_id,kind,toolkit,tool_slug,operation,external_id,idempotency_key)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (idempotency_key) DO NOTHING`,
       [input.userId, input.projectId ?? null, input.kind, input.toolkit ?? null, input.toolSlug ?? null,
@@ -80,7 +80,7 @@ export class ComposioService {
   async recordTriggerEvent(userId: string, eventId: string, toolkit: string, trigger: string) {
     if (this.meteringEnabled) {
       await this.schema!.ready()
-      const existing = await this.pool!.query('SELECT 1 FROM public.lb_composio_usage_events WHERE idempotency_key=$1', [`trigger:${eventId}`])
+      const existing = await this.pool!.query('SELECT 1 FROM lb_composio_usage_events WHERE idempotency_key=$1', [`trigger:${eventId}`])
       if (existing.rowCount) return
     }
     await this.assertHobbyLimit(userId, 'trigger')
@@ -107,9 +107,9 @@ export class ComposioService {
         usage.summary({ from: fromMs, to: toMs, entityTypes: ['tool_calls', 'triggers'] }),
         usage.breakdown('tool_calls', { from: fromMs, to: toMs, groupBy: 'user_id', limit: 1000 }),
         this.pool!.query(`SELECT user_id,
-          count(*) FILTER (WHERE kind IN ('tool_call','trigger'))::int AS events,
-          count(*) FILTER (WHERE kind='connection')::int AS connections
-          FROM public.lb_composio_usage_events WHERE occurred_at >= $1 AND occurred_at < $2 GROUP BY user_id`, [from.toISOString(), to.toISOString()]),
+          count(*) FILTER (WHERE kind IN ('tool_call','trigger')) AS events,
+          count(*) FILTER (WHERE kind='connection') AS connections
+          FROM lb_composio_usage_events WHERE occurred_at >= $1 AND occurred_at < $2 GROUP BY user_id`, [from.toISOString(), to.toISOString()]),
       ])
       const groups = new Map<string, number>((breakdown.groups ?? []).map((g: any) => [String(g.key), Number(g.totalQuantity) || 0]))
       const localRows = local.rows as Array<{ user_id: string; events: number; connections: number }>
@@ -124,7 +124,7 @@ export class ComposioService {
         const connectionUsd = totalConnections ? connectionCharge * (Number(row.connections) / totalConnections) : 0
         const allocatedUsd = eventUsd + connectionUsd
         const targetCredits = Math.ceil(allocatedUsd / 0.01)
-        const previous = await this.pool!.query('SELECT charged_credits,allocated_usd FROM public.lb_composio_reconciliations WHERE period_start=$1 AND user_id=$2', [from.toISOString(), row.user_id])
+        const previous = await this.pool!.query('SELECT charged_credits,allocated_usd FROM lb_composio_reconciliations WHERE period_start=$1 AND user_id=$2', [from.toISOString(), row.user_id])
         const already = Number(previous.rows[0]?.charged_credits ?? 0)
         const previousUsd = Number(previous.rows[0]?.allocated_usd ?? 0)
         const delta = Math.max(0, targetCredits - already)
@@ -132,16 +132,16 @@ export class ComposioService {
           kind: 'composio', idempotencyKey: `composio:${from.toISOString()}:${row.user_id}:${targetCredits}`,
           credits: delta, costUsd: Math.max(0, allocatedUsd - previousUsd), note: 'Composio usage reconciliation',
         })) {
-          await this.pool!.query(`INSERT INTO public.lb_composio_reconciliations
+          await this.pool!.query(`INSERT INTO lb_composio_reconciliations
             (period_start,user_id,allocated_usd,charged_credits,provider_charge_usd)
             VALUES($1,$2,$3,$4,$5)
-            ON CONFLICT (period_start,user_id) DO UPDATE SET allocated_usd=$3,charged_credits=$4,provider_charge_usd=$5,updated_at=now()`,
+            ON CONFLICT (period_start,user_id) DO UPDATE SET allocated_usd=$3,charged_credits=$4,provider_charge_usd=$5,updated_at=${NOW}`,
             [from.toISOString(), row.user_id, allocatedUsd, Math.max(already, targetCredits), Number(summary.instantCharge) || 0])
         } else {
-          await this.pool!.query(`INSERT INTO public.lb_composio_reconciliations
+          await this.pool!.query(`INSERT INTO lb_composio_reconciliations
             (period_start,user_id,allocated_usd,charged_credits,provider_charge_usd)
             VALUES($1,$2,$3,$4,$5)
-            ON CONFLICT (period_start,user_id) DO UPDATE SET allocated_usd=$3,provider_charge_usd=$5,updated_at=now()`,
+            ON CONFLICT (period_start,user_id) DO UPDATE SET allocated_usd=$3,provider_charge_usd=$5,updated_at=${NOW}`,
             [from.toISOString(), row.user_id, allocatedUsd, already, Number(summary.instantCharge) || 0])
         }
       }

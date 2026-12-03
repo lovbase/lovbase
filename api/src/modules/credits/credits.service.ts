@@ -1,10 +1,10 @@
 import { creditPeriod, effectivePlan } from '@lovbase/core/billing'
 import { Injectable } from '../../di'
 import { Logger } from '../../common/logger'
-import type pg from 'pg'
 import { planOf, type CreditKind, type Plan } from '@lovbase/core/plans'
 import type { Usage } from '@lovbase/core/billing'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool, type PoolClient, type Queryable } from '../../database/pool.provider'
+import { bool, isoIn } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { DomainError } from '../../common/errors'
 import { addWalletGrant, spendLots, walletReady } from './wallet'
@@ -82,22 +82,22 @@ function periodOf(row: { plan: Plan; period_start: string | null; stripe_subscri
 export class CreditsService {
   private readonly log = new Logger('credits')
 
-  constructor(@InjectPool() private readonly pool: pg.Pool, private readonly schema: SchemaService) {}
+  constructor(@InjectPool() private readonly pool: Pool, private readonly schema: SchemaService) {}
 
   async balanceOf(userId: string): Promise<Balance> {
     await this.schema.ready()
     const u = await this.pool.query(`SELECT plan, period_start, credits_bonus, credit_debt, paid_credit_locked,
       stripe_subscription_id, stripe_paid_start, stripe_paid_until, stripe_interval,
-      (SELECT coalesce(sum(remaining),0)::int FROM public.lb_wallet_lots WHERE user_id=$1 AND source='purchase') AS paid_remaining
-      FROM public."user" WHERE id = $1`, [userId])
+      (SELECT coalesce(sum(remaining),0) FROM lb_wallet_lots WHERE user_id=$1 AND source='purchase') AS paid_remaining
+      FROM "user" WHERE id = $1`, [userId])
     const row = u.rows[0] ?? { plan: 'free', period_start: null, credits_bonus: 0 }
     const { start, end } = periodOf(row)
     const spent = await this.pool.query(
-      `SELECT coalesce(sum(credits), 0)::int AS used FROM public.lb_credits WHERE user_id = $1 AND created_at >= $2`,
+      `SELECT coalesce(sum(credits), 0) AS used FROM lb_credits WHERE user_id = $1 AND created_at >= $2`,
       [userId, start.toISOString()])
     const included = planOf(effectivePlan(row)).credits
     const bonus = row.credits_bonus ?? 0
-    const lockedPurchased = row.paid_credit_locked ? row.paid_remaining : 0
+    const lockedPurchased = bool(row.paid_credit_locked) ? row.paid_remaining : 0
     const used = spent.rows[0].used as number
     const includedLeft = Math.max(0, included - used)
     return {
@@ -143,10 +143,11 @@ export class CreditsService {
     await this.schema.ready()
     const db = await this.pool.connect()
     try {
+      // One transaction at a time on the platform database: the ledger row, the wallet debit and
+      // the period sum below cannot interleave with another charge or grant for this user.
       await db.query('BEGIN')
-      await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['credits:' + userId])
       const inserted = await db.query(
-        `INSERT INTO public.lb_credits
+        `INSERT INTO lb_credits
            (user_id, project_id, kind, credits, model, note, in_tokens, out_tokens, container_ms, cost_usd, byok, idempotency_key)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id`,
@@ -156,15 +157,15 @@ export class CreditsService {
           c.costUsd ?? 0, c.byok ?? false, c.idempotencyKey ?? null,
         ])
       if (inserted.rowCount) {
-        const before = await db.query('SELECT credits_bonus FROM public."user" WHERE id=$1 FOR UPDATE', [userId])
+        const before = await db.query('SELECT credits_bonus FROM "user" WHERE id=$1', [userId])
         await this.spendWallet(userId, c.credits, db, `usage:${inserted.rows[0].id}`)
-        const after = await db.query('SELECT credits_bonus FROM public."user" WHERE id=$1', [userId])
-        await db.query('UPDATE public.lb_credits SET wallet_debit=$2 WHERE id=$1', [inserted.rows[0].id, (before.rows[0]?.credits_bonus ?? 0) - (after.rows[0]?.credits_bonus ?? 0)])
+        const after = await db.query('SELECT credits_bonus FROM "user" WHERE id=$1', [userId])
+        await db.query('UPDATE lb_credits SET wallet_debit=$2 WHERE id=$1', [inserted.rows[0].id, (before.rows[0]?.credits_bonus ?? 0) - (after.rows[0]?.credits_bonus ?? 0)])
       }
       await db.query('COMMIT')
       return true
     } catch (err) {
-      await db.query('ROLLBACK')
+      await db.query('ROLLBACK').catch(() => {})
       this.log.error(`ledger write failed: ${err instanceof Error ? err.message : String(err)}`)
       return false
     } finally { db.release() }
@@ -178,13 +179,13 @@ export class CreditsService {
    * that already contains the charge, so two turns finishing at the same moment cannot both decide
    * they were the one inside the allowance.
    */
-  private async spendWallet(userId: string, credits: number, db: pg.PoolClient, entryKey: string) {
+  private async spendWallet(userId: string, credits: number, db: PoolClient, entryKey: string) {
     if (credits <= 0) return
-    const u = await db.query(`SELECT plan, period_start, stripe_subscription_id, stripe_paid_start, stripe_paid_until, stripe_interval FROM public."user" WHERE id = $1`, [userId])
+    const u = await db.query(`SELECT plan, period_start, stripe_subscription_id, stripe_paid_start, stripe_paid_until, stripe_interval FROM "user" WHERE id = $1`, [userId])
     if (!u.rows[0]) return
     const included = planOf(effectivePlan(u.rows[0])).credits
     const start = periodOf(u.rows[0]).start.toISOString()
-    const spent = await db.query('SELECT coalesce(sum(credits),0)::int AS used FROM public.lb_credits WHERE user_id=$1 AND created_at >= $2', [userId, start])
+    const spent = await db.query('SELECT coalesce(sum(credits),0) AS used FROM lb_credits WHERE user_id=$1 AND created_at >= $2', [userId, start])
     await spendLots(db, userId, Math.min(credits, Math.max(0, spent.rows[0].used - included)), entryKey)
   }
 
@@ -192,11 +193,10 @@ export class CreditsService {
   async usageOf(userId: string, days = 30): Promise<UsageRow[]> {
     await this.schema.ready()
     const r = await this.pool.query(
-      `SELECT to_char(date_trunc('day', created_at), 'YYYY-MM-DD') AS day, kind,
-              sum(credits)::int AS credits, count(*)::int AS turns
-         FROM public.lb_credits
-        WHERE user_id = $1 AND created_at > now() - ($2 || ' days')::interval
-        GROUP BY 1, 2 ORDER BY 1 DESC`, [userId, String(days)])
+      `SELECT substr(created_at, 1, 10) AS day, kind, sum(credits) AS credits, count(*) AS turns
+         FROM lb_credits
+        WHERE user_id = $1 AND created_at > $2
+        GROUP BY 1, 2 ORDER BY 1 DESC`, [userId, isoIn(-days * 86_400_000)])
     return r.rows as UsageRow[]
   }
 
@@ -204,11 +204,11 @@ export class CreditsService {
   async topConsumers(days = 30, limit = 50): Promise<TopUser[]> {
     await this.schema.ready()
     const r = await this.pool.query(
-      `SELECT c.user_id, u.email, u.name, u.plan, sum(c.credits)::int AS credits, count(*)::int AS turns,
+      `SELECT c.user_id, u.email, u.name, u.plan, sum(c.credits) AS credits, count(*) AS turns,
               max(c.created_at) AS last_at
-         FROM public.lb_credits c JOIN public."user" u ON u.id = c.user_id
-        WHERE c.created_at > now() - ($1 || ' days')::interval
-        GROUP BY 1, 2, 3, 4 ORDER BY credits DESC LIMIT $2`, [String(days), limit])
+         FROM lb_credits c JOIN "user" u ON u.id = c.user_id
+        WHERE c.created_at > $1
+        GROUP BY 1, 2, 3, 4 ORDER BY credits DESC LIMIT $2`, [isoIn(-days * 86_400_000), limit])
     return r.rows.map((x) => ({
       userId: x.user_id, email: x.email, name: x.name, plan: x.plan, credits: x.credits, turns: x.turns, lastAt: x.last_at,
     }))
@@ -216,14 +216,15 @@ export class CreditsService {
 
   async platformStats(): Promise<PlatformStats> {
     await this.schema.ready()
+    const since = isoIn(-30 * 86_400_000)
     const r = await this.pool.query(`
-      SELECT (SELECT count(*)::int FROM public."user") AS users,
-             (SELECT count(*)::int FROM public."user" WHERE plan <> 'free') AS paying,
-             (SELECT coalesce(sum(credits), 0)::int FROM public.lb_credits WHERE created_at >= date_trunc('day', now())) AS credits_today,
-             (SELECT coalesce(sum(credits), 0)::int FROM public.lb_credits WHERE created_at > now() - interval '30 days') AS credits_30d,
-             (SELECT count(*)::int FROM public.lb_credits WHERE created_at > now() - interval '30 days') AS turns_30d,
-             (SELECT count(*)::int FROM public.lb_credits WHERE kind = 'build_app' AND created_at > now() - interval '30 days') AS builds_30d,
-             (SELECT coalesce(sum(cost_usd), 0)::float FROM public.lb_credits WHERE created_at > now() - interval '30 days') AS cost_usd_30d`)
+      SELECT (SELECT count(*) FROM "user") AS users,
+             (SELECT count(*) FROM "user" WHERE plan <> 'free') AS paying,
+             (SELECT coalesce(sum(credits), 0) FROM lb_credits WHERE created_at >= strftime('%Y-%m-%dT00:00:00.000Z','now')) AS credits_today,
+             (SELECT coalesce(sum(credits), 0) FROM lb_credits WHERE created_at > $1) AS credits_30d,
+             (SELECT count(*) FROM lb_credits WHERE created_at > $1) AS turns_30d,
+             (SELECT count(*) FROM lb_credits WHERE kind = 'build_app' AND created_at > $1) AS builds_30d,
+             (SELECT coalesce(sum(cost_usd), 0) FROM lb_credits WHERE created_at > $1) AS cost_usd_30d`, [since])
     const x = r.rows[0]
     return {
       users: x.users, paying: x.paying, creditsToday: x.credits_today,
@@ -249,10 +250,9 @@ export class CreditsService {
     try {
       await client.query('BEGIN')
       await this.assertNotPaused(client)
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['credits:' + userId])
       await walletReady(client, userId)
       const ins = await client.query(
-        `INSERT INTO public.lb_credit_grants (user_id, credits, source, amount_usd, ref, note)
+        `INSERT INTO lb_credit_grants (user_id, credits, source, amount_usd, ref, note)
          VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING id`,
         [userId, amount, meta.source ?? 'admin', meta.amountUsd ?? 0, meta.ref ?? null, meta.note ?? null])
       if (!ins.rowCount) { await client.query('ROLLBACK'); return false }
@@ -271,7 +271,7 @@ export class CreditsService {
   async grantsOf(userId: string, limit = 20): Promise<Grant[]> {
     await this.schema.ready()
     const r = await this.pool.query(
-      `SELECT credits, source, amount_usd, note, created_at FROM public.lb_credit_grants
+      `SELECT credits, source, amount_usd, note, created_at FROM lb_credit_grants
         WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`, [userId, limit])
     return r.rows.map((x) => ({
       credits: x.credits, source: x.source, amountUsd: Number(x.amount_usd), note: x.note,
@@ -289,13 +289,13 @@ export class CreditsService {
   async setPlan(userId: string, plan: Plan, opts: { resetPeriod?: boolean } = {}) {
     await this.assertNotPaused()
     await this.pool.query(
-      `UPDATE public."user" SET plan = $2, plan_since = now()${opts.resetPeriod ? ', period_start = now()' : ''} WHERE id = $1`,
-      [userId, plan])
+      `UPDATE "user" SET plan = $2, plan_since = $3${opts.resetPeriod ? ', period_start = $3' : ''} WHERE id = $1`,
+      [userId, plan, new Date().toISOString()])
   }
 
-  private async assertNotPaused(db: Pick<pg.Pool, 'query'> = this.pool) {
+  private async assertNotPaused(db: Queryable = this.pool) {
     await this.schema.ready()
-    const control = await db.query('SELECT paused FROM public.lb_billing_control WHERE id=1')
-    if (control.rows[0]?.paused) throw new DomainError('Billing maintenance: generation and wallet changes are temporarily paused')
+    const control = await db.query('SELECT paused FROM lb_billing_control WHERE id=1')
+    if (bool(control.rows[0]?.paused)) throw new DomainError('Billing maintenance: generation and wallet changes are temporarily paused')
   }
 }

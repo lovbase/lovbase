@@ -1,7 +1,6 @@
-import { Injectable, type OnApplicationShutdown } from '../di'
+import { Inject, Injectable, Optional, type OnApplicationShutdown } from '../di'
 import { Logger } from './logger'
-import { Client } from 'pg'
-import { ConfigService } from '../config/config.service'
+import { CLOUDFLARE, stubOf, type CloudflareBindings } from '../runtime/cloudflare'
 
 export type LovbaseEvent = {
   topic: string
@@ -12,80 +11,84 @@ export type LovbaseEvent = {
 type Listener = (event: LovbaseEvent) => void
 
 /**
- * Small cross-process event bus for browser state updates.
+ * Small event bus for browser state updates. The database stays authoritative: an event only
+ * tells connected readers to fetch a fresh snapshot, so delivery is best effort.
  *
- * Postgres remains authoritative: publishing only tells connected readers to fetch a snapshot.
- * A dedicated LISTEN connection keeps a busy request pool from being held by every SSE client.
+ * Locally (one process) it is an in-memory fan-out. On Cloudflare, publishes go to the EventsHub
+ * Durable Object and each subscription holds a WebSocket to it, because the request that publishes
+ * and the event stream that should hear it usually run in different isolates.
  */
 @Injectable()
 export class EventsService implements OnApplicationShutdown {
   private readonly log = new Logger('events')
   private readonly listeners = new Map<string, Set<Listener>>()
-  private client: Client | null = null
-  private connecting: Promise<void> | null = null
+  private readonly sockets = new Set<WebSocket>()
   private closed = false
 
-  constructor(private readonly cfg: ConfigService) {}
+  constructor(@Optional() @Inject(CLOUDFLARE) private readonly cf?: CloudflareBindings) {}
 
-  private async ready() {
-    if (this.closed) throw new Error('events service closed')
-    if (this.client) return
-    this.connecting ??= (async () => {
-      const client = new Client({ connectionString: this.cfg.env.DATABASE_URL })
-      client.on('notification', (message) => {
-        if (message.channel !== 'lovbase_events' || !message.payload) return
-        try {
-          const event = JSON.parse(message.payload) as LovbaseEvent
-          if (!event?.topic || !event.type) return
-          for (const listener of this.listeners.get(event.topic) ?? []) listener(event)
-        } catch (error) {
-          this.log.warn(`invalid event payload: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      })
-      client.on('error', () => {
-        // A later publish/subscribe will establish a fresh connection. Event delivery is best
-        // effort and never changes the durable job or notification state.
-        this.client = null
-      })
-      await client.connect()
-      await client.query('LISTEN lovbase_events')
-      this.client = client
-    })().finally(() => { this.connecting = null })
-    await this.connecting
-  }
+  private get hub() { return this.cf?.EventsHub && stubOf(this.cf.EventsHub, 'events') }
 
   async publish(topic: string, type: string, payload: unknown = {}) {
-    const message = JSON.stringify({ topic, type, payload })
-    // Keep NOTIFY under PostgreSQL's payload limit. The payload is a hint; clients always reload
-    // the latest durable snapshot after receiving it.
-    if (Buffer.byteLength(message) > 7_500) return
-    try {
-      await this.ready()
-      await this.client!.query('SELECT pg_notify($1, $2)', ['lovbase_events', message])
-    } catch (error) {
+    // The payload is a hint; clients reload the durable snapshot anyway. Keep it small.
+    if (JSON.stringify(payload).length > 7_500) payload = {}
+    const hub = this.hub
+    if (!hub) return this.deliver({ topic, type, payload })
+    try { await hub.publish(topic, type, payload) } catch (error) {
       this.log.warn(`event publish failed: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
-  subscribe(topics: string[], listener: Listener) {
-    for (const topic of topics) {
-      let set = this.listeners.get(topic)
-      if (!set) this.listeners.set(topic, set = new Set())
-      set.add(listener)
+  private deliver(event: LovbaseEvent) {
+    for (const listener of this.listeners.get(event.topic) ?? []) {
+      try { listener(event) } catch { /* a listener's failure is its own */ }
     }
-    void this.ready().catch(() => {})
-    return () => {
+  }
+
+  subscribe(topics: string[], listener: Listener): () => void {
+    if (this.closed) return () => {}
+    const hub = this.hub
+    if (!hub) {
       for (const topic of topics) {
-        const set = this.listeners.get(topic)
-        set?.delete(listener)
-        if (set?.size === 0) this.listeners.delete(topic)
+        let set = this.listeners.get(topic)
+        if (!set) this.listeners.set(topic, set = new Set())
+        set.add(listener)
       }
+      return () => {
+        for (const topic of topics) {
+          const set = this.listeners.get(topic)
+          set?.delete(listener)
+          if (set?.size === 0) this.listeners.delete(topic)
+        }
+      }
+    }
+    let socket: WebSocket | null = null, stopped = false
+    const url = `https://events/subscribe?topics=${encodeURIComponent(topics.join(','))}`
+    void hub.fetch(new Request(url, { headers: { upgrade: 'websocket' } })).then((res) => {
+      const ws = (res as Response & { webSocket?: WebSocket | null }).webSocket
+      if (!ws) throw new Error(`events hub refused the subscription (${res.status})`)
+      ;(ws as WebSocket & { accept(): void }).accept()
+      if (stopped) { ws.close(1000); return }
+      socket = ws
+      this.sockets.add(ws)
+      ws.addEventListener('message', (m) => {
+        try {
+          const event = JSON.parse(String(m.data)) as LovbaseEvent
+          if (event?.topic && event.type) listener(event)
+        } catch { /* ignore a malformed hint */ }
+      })
+      ws.addEventListener('close', () => this.sockets.delete(ws))
+    }).catch((error) => this.log.warn(`event subscribe failed: ${error instanceof Error ? error.message : String(error)}`))
+    return () => {
+      stopped = true
+      if (socket) { this.sockets.delete(socket); try { socket.close(1000) } catch { /* closed */ } }
     }
   }
 
   async onApplicationShutdown() {
     this.closed = true
-    await this.client?.end().catch(() => {})
-    this.client = null
+    for (const ws of this.sockets) { try { ws.close(1001) } catch { /* closed */ } }
+    this.sockets.clear()
+    this.listeners.clear()
   }
 }

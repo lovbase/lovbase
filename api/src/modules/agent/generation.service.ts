@@ -4,8 +4,8 @@ import { LimitsService } from '../limits/limits.service'
 import { Injectable, Optional } from '../../di'
 import { Logger } from '../../common/logger'
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
-import type pg from 'pg'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool } from '../../database/pool.provider'
+import { bool, isoIn, json, NOW } from '../../database/sql'
 import { ConfigService } from '../../config/config.service'
 import { CreditsService, isOutOfCredits } from '../credits/credits.service'
 import { JobRepository } from '../jobs/job.repository'
@@ -27,11 +27,14 @@ type Run = {
   byok: boolean
   status: string
 }
+/** How long a generation run's token is honoured, and when an unfinished one is written off. */
+const RUN_WINDOW_MS = 31 * 60_000
+
 @Injectable()
 export class GenerationService {
   private readonly log = new Logger('generation-meter')
   constructor(
-    @InjectPool() private readonly pool: pg.Pool,
+    @InjectPool() private readonly pool: Pool,
     private readonly cfg: ConfigService,
     private readonly credits: CreditsService,
     private readonly rates: RatesService,
@@ -55,10 +58,10 @@ export class GenerationService {
     if (signature.length !== expected.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(expected)))
       return null
     const r = await this.pool.query(
-      "SELECT * FROM public.lb_generation_runs WHERE id=$1 AND status='running' AND created_at>now()-interval '31 minutes'",
-      [id],
+      "SELECT * FROM lb_generation_runs WHERE id=$1 AND status='running' AND created_at>$2",
+      [id, isoIn(-RUN_WINDOW_MS)],
     )
-    return r.rows[0] ?? null
+    return r.rows[0] ? { ...r.rows[0], byok: bool(r.rows[0].byok) } : null
   }
   async run(
     userId: string,
@@ -80,11 +83,11 @@ export class GenerationService {
     const id = randomUUID(),
       started = Date.now()
     await this.pool.query(
-      'INSERT INTO public.lb_generation_runs(id,user_id,project_id,app_id,model,tier,byok,parent_run_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+      'INSERT INTO lb_generation_runs(id,user_id,project_id,app_id,model,tier,byok,parent_run_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
       [id, userId, projectId, appId, cfg.model, cfg.tier, cfg.source === 'user', referenceOptions.parentRunId ?? null],
     )
     try {
-      const project = await this.pool.query('SELECT api_token FROM public.lb_projects WHERE id=$1', [projectId])
+      const project = await this.pool.query('SELECT api_token FROM lb_projects WHERE id=$1', [projectId])
       return await this.sandbox.run(appId, {
         workspaceId: projectId,
         apiToken: project.rows[0].api_token,
@@ -97,13 +100,13 @@ export class GenerationService {
       const ms = Date.now() - started,
         container = await this.rates.forContainer(ms)
       await this.pool.query(
-        `UPDATE public.lb_generation_runs SET status='finished',finished_at=now(),container_ms=$2,
+        `UPDATE lb_generation_runs SET status='finished',finished_at=${NOW},container_ms=$2,
         container_credits=$3,container_cost=$4 WHERE id=$1`,
         [id, ms, container.credits, container.costUsd],
       )
       await this.settleRun(id)
       const r = await this.pool.query(
-        'SELECT coalesce(sum(credits),0)::int n FROM public.lb_model_requests WHERE run_id=$1',
+        'SELECT coalesce(sum(credits),0) n FROM lb_model_requests WHERE run_id=$1',
         [id],
       )
       onCharge?.(container.credits + Number(r.rows[0].n))
@@ -123,7 +126,7 @@ export class GenerationService {
     }
     const id = randomUUID()
     await this.pool.query(
-      'INSERT INTO public.lb_model_requests(id,run_id,user_id,project_id,model,byok) VALUES($1,$2,$3,$4,$5,$6)',
+      'INSERT INTO lb_model_requests(id,run_id,user_id,project_id,model,byok) VALUES($1,$2,$3,$4,$5,$6)',
       [id, run.id, run.user_id, run.project_id, run.model, run.byok],
     )
     return id
@@ -131,7 +134,7 @@ export class GenerationService {
   async observe(id: string, run: Run, usage: ObservedUsage | null) {
     if (!usage) {
       await this.pool.query(
-        "UPDATE public.lb_model_requests SET status='usage_missing' WHERE id=$1 AND status='pending'",
+        "UPDATE lb_model_requests SET status='usage_missing' WHERE id=$1 AND status='pending'",
         [id],
       )
       this.log.warn(`Provider usage missing for request ${id}; no estimated model charge`)
@@ -140,14 +143,14 @@ export class GenerationService {
     const pricer = await this.rates.pricerFor(run.model, run.tier)
     const price = pricer.charge(usage, run.byok)
     await this.pool.query(
-      `UPDATE public.lb_model_requests SET usage=$2,credits=$3,cost_usd=$4,pricing=$5,status='measured'
+      `UPDATE lb_model_requests SET usage=$2,credits=$3,cost_usd=$4,pricing=$5,status='measured'
       WHERE id=$1 AND status='pending'`,
       [id, JSON.stringify(usage), price.credits, price.costUsd, JSON.stringify(pricer.pricing)],
     )
     await this.settleRequest(id)
   }
   private async settleRequest(id: string) {
-    const r = await this.pool.query("SELECT * FROM public.lb_model_requests WHERE id=$1 AND status='measured'", [id]),
+    const r = await this.pool.query("SELECT * FROM lb_model_requests WHERE id=$1 AND status='measured'", [id]),
       row = r.rows[0]
     if (!row) return
     if (
@@ -156,18 +159,18 @@ export class GenerationService {
         idempotencyKey: 'model:' + id,
         credits: row.credits,
         costUsd: row.cost_usd,
-        usage: row.usage,
-        byok: row.byok,
+        usage: json(row.usage),
+        byok: bool(row.byok),
         projectId: row.project_id,
         model: row.model,
         note: 'Coding model usage',
       })
     )
-      await this.pool.query("UPDATE public.lb_model_requests SET status='charged' WHERE id=$1", [id])
+      await this.pool.query("UPDATE lb_model_requests SET status='charged' WHERE id=$1", [id])
   }
   private async settleRun(id: string) {
     const r = await this.pool.query(
-        'SELECT * FROM public.lb_generation_runs WHERE id=$1 AND container_ms IS NOT NULL',
+        'SELECT * FROM lb_generation_runs WHERE id=$1 AND container_ms IS NOT NULL',
         [id],
       ),
       row = r.rows[0]
@@ -178,7 +181,7 @@ export class GenerationService {
       credits: row.container_credits,
       costUsd: row.container_cost,
       containerMs: Number(row.container_ms),
-      byok: row.byok,
+      byok: bool(row.byok),
       projectId: row.project_id,
       model: row.model,
       note: 'Measured container time',
@@ -187,21 +190,23 @@ export class GenerationService {
   async reconcile() {
     for (const row of (
       await this.pool.query(
-        "SELECT id FROM public.lb_model_requests WHERE status='measured' ORDER BY created_at LIMIT 100",
+        "SELECT id FROM lb_model_requests WHERE status='measured' ORDER BY created_at LIMIT 100",
       )
     ).rows)
       await this.settleRequest(row.id)
     for (const row of (
       await this.pool
-        .query(`SELECT g.id FROM public.lb_generation_runs g LEFT JOIN public.lb_credits c ON c.idempotency_key='container:'||g.id
+        .query(`SELECT g.id FROM lb_generation_runs g LEFT JOIN lb_credits c ON c.idempotency_key='container:'||g.id
       WHERE g.container_ms IS NOT NULL AND c.id IS NULL LIMIT 100`)
     ).rows)
       await this.settleRun(row.id)
     await this.pool.query(
-      "UPDATE public.lb_model_requests SET status='usage_missing' WHERE status='pending' AND created_at<now()-interval '31 minutes'",
+      "UPDATE lb_model_requests SET status='usage_missing' WHERE status='pending' AND created_at<$1",
+      [isoIn(-RUN_WINDOW_MS)],
     )
     await this.pool.query(
-      "UPDATE public.lb_generation_runs SET status='interrupted',finished_at=now() WHERE status='running' AND created_at<now()-interval '31 minutes'",
+      `UPDATE lb_generation_runs SET status='interrupted',finished_at=${NOW} WHERE status='running' AND created_at<$1`,
+      [isoIn(-RUN_WINDOW_MS)],
     )
   }
 }

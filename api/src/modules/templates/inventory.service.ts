@@ -1,7 +1,6 @@
-import type pg from 'pg'
 import { Injectable } from '../../di'
 import type { InventoryData } from '@lovbase/core/inventory'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool } from '../../database/pool.provider'
 import { SchemaService } from '../../database/schema.service'
 import { ProjectDataService } from '../projectdb/project-data.service'
 import { templateProject } from './template-project'
@@ -13,7 +12,7 @@ import { templateProject } from './template-project'
 @Injectable()
 export class InventoryService {
   constructor(
-    @InjectPool() private readonly pool: pg.Pool,
+    @InjectPool() private readonly pool: Pool,
     private readonly schema: SchemaService,
     private readonly data: ProjectDataService,
   ) {}

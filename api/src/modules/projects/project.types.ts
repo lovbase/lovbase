@@ -16,8 +16,8 @@ export type Project = {
   folder_id: string | null
   starred: boolean
   read_only: boolean
-  created_at: string
-  updated_at: string
+  created_at: Date
+  updated_at: Date
 }
 
 export type LogEntry = { id: number; role: string; content: any; created_at: string }

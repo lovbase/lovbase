@@ -1,6 +1,6 @@
-import type pg from 'pg'
 import { Injectable } from '../../di'
-import { InjectPool } from '../../database/pool.provider'
+import { InjectPool, type Pool } from '../../database/pool.provider'
+import { NOW } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { Forbidden, SqlError } from '../../common/errors'
 import { LimitsService } from '../limits/limits.service'
@@ -29,7 +29,7 @@ const isDelete = (sql: string) => /^\s*delete\b/i.test(codeOnly(sql))
 @Injectable()
 export class ProjectDataService {
   constructor(
-    @InjectPool() private readonly pool: pg.Pool,
+    @InjectPool() private readonly pool: Pool,
     private readonly schema: SchemaService,
     private readonly db: ProjectDbService,
     private readonly limits: LimitsService,
@@ -87,8 +87,8 @@ export class ProjectDataService {
     const { entities, ddl } = await this.describe(projectId, false)
     await this.schema.ready()
     await this.pool.query(
-      `UPDATE public.lb_projects
-          SET ir = jsonb_build_object('version', 1, 'appName', name, 'entities', $2::jsonb), ddl = $3, updated_at = now()
+      `UPDATE lb_projects
+          SET ir = json_object('version', 1, 'appName', name, 'entities', json($2)), ddl = $3, updated_at = ${NOW}
         WHERE id = $1`,
       [projectId, JSON.stringify(entities), ddl],
     )
@@ -143,8 +143,8 @@ export class ProjectDataService {
   private async recordSize(project: ProjectRef, bytes: number) {
     await this.schema.ready()
     await this.pool.query(
-      `INSERT INTO public.lb_storage_files(key, user_id, project_id, category, bytes) VALUES ($1, $2, $3, 'database', $4)
-       ON CONFLICT (key) DO UPDATE SET bytes = EXCLUDED.bytes, updated_at = now()`,
+      `INSERT INTO lb_storage_files(key, user_id, project_id, category, bytes) VALUES ($1, $2, $3, 'database', $4)
+       ON CONFLICT (key) DO UPDATE SET bytes = EXCLUDED.bytes, updated_at = ${NOW}`,
       [sizeKey(project.id), project.owner_id, project.id, bytes],
     )
   }

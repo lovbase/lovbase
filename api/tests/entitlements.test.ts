@@ -1,6 +1,6 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, test, expect } from 'bun:test'
-import pg from 'pg'
+import { localPool } from '@lovbase/core/platformdb/local'
 import { randomUUID } from 'node:crypto'
 import { writeFile, unlink, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -24,12 +24,9 @@ import { CreditsService } from '../src/modules/credits/credits.service'
 import { GenerationService } from '../src/modules/agent/generation.service'
 import type { ProjectCtx } from '../src/modules/auth/access.service'
 
-const url = process.env.ENTITLEMENTS_TEST_DATABASE_URL
-const suite = url ? describe : describe.skip
-suite('account entitlements on real PostgreSQL', () => {
-  const pool = new pg.Pool({ connectionString: url })
+describe('account entitlements on the platform database', () => {
+  const pool = localPool(':memory:')
   const cfg = ConfigService.of({
-    DATABASE_URL: url,
     DATA: 'local',
     DATA_DIR: join(tmpdir(), 'lovbase-entitlements-' + randomUUID()),
   })
@@ -47,7 +44,7 @@ suite('account entitlements on real PostgreSQL', () => {
     const id = 'entitlement-' + randomUUID()
     users.push(id)
     await pool.query(
-      'INSERT INTO public."user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,$3,now(),now())',
+      'INSERT INTO "user"(id,name,email,plan) VALUES($1,$1,$2,$3)',
       [id, id + '@test.invalid', plan],
     )
     const project = await projects.create(id)
@@ -67,7 +64,7 @@ suite('account entitlements on real PostgreSQL', () => {
   }, 30000)
   afterAll(async () => {
     for (const id of ids) await projects.remove(id)
-    for (const id of users) await pool.query('DELETE FROM public."user" WHERE id=$1', [id])
+    for (const id of users) await pool.query('DELETE FROM "user" WHERE id=$1', [id])
     await pool.end()
     await db.onApplicationShutdown?.()
     await rm(cfg.env.DATA_DIR, { recursive: true, force: true })
@@ -77,8 +74,8 @@ suite('account entitlements on real PostgreSQL', () => {
     const p = await projects.create(ctx.user.id)
     ids.push(p.id)
     await pool.query(
-      `UPDATE public."user" SET stripe_subscription_id='sub_expired',stripe_paid_until=now()-interval '1 second' WHERE id=$1`,
-      [ctx.user.id],
+      `UPDATE "user" SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`,
+      [ctx.user.id, new Date(Date.now() - 1000).toISOString()],
     )
     await expect(projects.create(ctx.user.id)).rejects.toThrow('Project limit')
     await expect(exports.sql(ctx)).rejects.toThrow('Pro')
@@ -185,7 +182,7 @@ suite('account entitlements on real PostgreSQL', () => {
   }, 30000)
   test('legacy source backfill is idempotent and old bytes count before the manifest exists', async () => {
     const ctx = await fixture()
-    await pool.query('INSERT INTO public.lb_app_files(app_id,files) VALUES($1,$2)', [
+    await pool.query('INSERT INTO lb_app_files(app_id,files) VALUES($1,$2)', [
       ctx.project.id,
       JSON.stringify([
         { path: 'old.txt', content: '你好' },
@@ -217,7 +214,7 @@ suite('account entitlements on real PostgreSQL', () => {
     const key = chatAttachmentKey(ctx.project.id, createHash('sha256').update(content).digest('hex'), 'note.txt')
     const storage = new StorageService(cfg, limits)
     await storage.inline(ctx.project.id, key, content.length)
-    await pool.query('INSERT INTO public.lb_chat(project_id,messages) VALUES($1,$2)', [
+    await pool.query('INSERT INTO lb_chat(project_id,messages) VALUES($1,$2)', [
       ctx.project.id,
       JSON.stringify([
         {
@@ -231,7 +228,7 @@ suite('account entitlements on real PostgreSQL', () => {
     await reconciler.reconcile()
     await reconciler.reconcile()
     expect((await limits.usage(ctx.user.id)).categories.attachments).toBe(content.length)
-    await pool.query("UPDATE public.lb_chat SET messages='[]'::jsonb WHERE project_id=$1", [ctx.project.id])
+    await pool.query("UPDATE lb_chat SET messages='[]' WHERE project_id=$1", [ctx.project.id])
     await reconciler.reconcile()
     expect((await limits.usage(ctx.user.id)).categories.attachments ?? 0).toBe(0)
   })
@@ -245,8 +242,8 @@ suite('account entitlements on real PostgreSQL', () => {
         1_100_000,
       )
       await pool.query(
-        `UPDATE public."user" SET stripe_subscription_id='sub_expired',stripe_paid_until=now()-interval '1 second' WHERE id=$1`,
-        [ctx.user.id],
+        `UPDATE "user" SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`,
+        [ctx.user.id, new Date(Date.now() - 1000).toISOString()],
       )
       await expect(limits.settle(id, true)).rejects.toThrow('quota')
       await limits.settle(id, false)
@@ -295,13 +292,13 @@ suite('account entitlements on real PostgreSQL', () => {
       )
       await (await own(new URL('json', server.url), { method: 'POST', body: '{}' })).text()
       const ledger = (
-        await pool.query('SELECT * FROM public.lb_model_requests WHERE run_id=$1 ORDER BY created_at', [runId])
+        await pool.query('SELECT * FROM lb_model_requests WHERE run_id=$1 ORDER BY created_at', [runId])
       ).rows
       expect(ledger).toHaveLength(5)
       expect(ledger.filter((r) => r.status === 'charged')).toHaveLength(3)
       expect(ledger.filter((r) => r.status === 'usage_missing')).toHaveLength(2)
       expect(ledger.find((r) => r.byok).credits).toBe(0)
-      expect(ledger[0].usage.cachedTokens).toBe(100)
+      expect(JSON.parse(ledger[0].usage).cachedTokens).toBe(100)
       expect(requests[1].stream_options.include_usage).toBe(true)
       const before = (await credits.balanceOf(ctx.user.id)).used
       const recovery = new GenerationService(pool, cfg, credits, rates, {} as any, {} as any, limits, meter)
@@ -309,8 +306,8 @@ suite('account entitlements on real PostgreSQL', () => {
       await recovery.reconcile()
       expect((await credits.balanceOf(ctx.user.id)).used).toBe(before)
       await pool.query(
-        `UPDATE public."user" SET stripe_subscription_id='sub_expired',stripe_paid_until=now()-interval '1 second' WHERE id=$1`,
-        [ctx.user.id],
+        `UPDATE "user" SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`,
+        [ctx.user.id, new Date(Date.now() - 1000).toISOString()],
       )
       await expect(own(new URL('json', server.url), { method: 'POST', body: '{}' })).rejects.toThrow('BYOK')
     } finally {
@@ -319,7 +316,7 @@ suite('account entitlements on real PostgreSQL', () => {
   })
   test('model and container reconciliation debit wallets once, including concurrent retries', async () => {
     const ctx = await fixture()
-    await pool.query('UPDATE public."user" SET credits_bonus=100 WHERE id=$1', [ctx.user.id])
+    await pool.query('UPDATE "user" SET credits_bonus=100 WHERE id=$1', [ctx.user.id])
     const charge = {
       kind: 'build_app' as const,
       idempotencyKey: 'test:' + randomUUID(),
@@ -331,13 +328,13 @@ suite('account entitlements on real PostgreSQL', () => {
     const runId = randomUUID(),
       requestId = randomUUID()
     await pool.query(
-      `INSERT INTO public.lb_generation_runs(id,user_id,project_id,app_id,model,tier,byok,status,container_ms,container_credits,container_cost)
-      VALUES($1,$2,$3,$3,'test','standard',false,'finished',1000,2,0.01)`,
+      `INSERT INTO lb_generation_runs(id,user_id,project_id,app_id,model,tier,byok,status,container_ms,container_credits,container_cost)
+      VALUES($1,$2,$3,$3,'test','standard',0,'finished',1000,2,0.01)`,
       [runId, ctx.user.id, ctx.project.id],
     )
     await pool.query(
-      `INSERT INTO public.lb_model_requests(id,run_id,user_id,project_id,model,byok,usage,credits,cost_usd,status)
-      VALUES($1,$2,$3,$4,'test',false,'{"inTokens":3,"outTokens":4}',3,0.01,'measured')`,
+      `INSERT INTO lb_model_requests(id,run_id,user_id,project_id,model,byok,usage,credits,cost_usd,status)
+      VALUES($1,$2,$3,$4,'test',0,'{"inTokens":3,"outTokens":4}',3,0.01,'measured')`,
       [requestId, runId, ctx.user.id, ctx.project.id],
     )
     const meter = new GenerationService(pool, cfg, credits, {} as any, {} as any, {} as any, limits, {} as any)
