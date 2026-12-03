@@ -8,12 +8,14 @@ import { verifySnapshotHost } from './snapshot-auth'
 import puppeteer from '@cloudflare/puppeteer'
 import { mimeFor, shq, type SandboxBackend, type SandboxCtx, type StaticStore } from './backend'
 import { ProjectDb } from './project-db'
+import { PlatformDb } from './platform-db'
 import type { DbOp } from '@lovbase/core/projectdb'
-export { Sandbox, ProjectDb }
+export { Sandbox, ProjectDb, PlatformDb }
 
 type Env = {
   Sandbox: DurableObjectNamespace<Sandbox>
   ProjectDb: DurableObjectNamespace<ProjectDb>
+  PlatformDb: DurableObjectNamespace<PlatformDb>
   LOVBASE_API_URL: string
   LOVBASE_PUBLIC_API_URL: string
   SANDBOX_HTTP_PROXY?: string
@@ -109,6 +111,19 @@ const app = new Hono<{ Bindings: Env; Variables: { sandbox: SandboxCtx } }>()
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err), status: 500 }, 500)
     }
+  })
+  // The platform database (one object), for an API running outside Workers. Internal only; an API
+  // Worker binds the object directly instead.
+  .post('/platform', async (c) => {
+    if (c.req.header('authorization') !== `Bearer ${c.env.INTERNAL_TOKEN}`) return c.json({ error: 'unauthorized' }, 401)
+    const stub = nearTheApp(c.env.PlatformDb).get(c.env.PlatformDb.idFromName('platform'))
+    const m = await c.req.json<{ op: 'begin' | 'exec' | 'commit' | 'rollback'; session: string | null; sql?: string; params?: unknown[] }>()
+    const reply = m.op === 'exec' ? await stub.exec(m.session, m.sql ?? '', m.params ?? [])
+      : m.op === 'begin' ? await stub.begin(m.session!)
+      : m.op === 'commit' ? await stub.commit(m.session!)
+      : await stub.rollback(m.session!)
+    const failed = !!reply && typeof reply === 'object' && 'error' in reply
+    return new Response(JSON.stringify(reply ?? null, blobs), { status: failed ? 400 : 200, headers: { 'content-type': 'application/json' } })
   })
   .use('*', async (c, next) => {
     const env = c.env

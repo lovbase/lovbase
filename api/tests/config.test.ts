@@ -11,7 +11,7 @@ const prod = (over: Record<string, string | undefined> = {}) =>
     NODE_ENV: 'production',
     STRIPE_MODE: 'disabled',
     BETTER_AUTH_SECRET: 'a-real-secret-from-openssl',
-    PROJECT_DB: 'cloudflare',
+    DATA: 'cloudflare',
     SANDBOX_INTERNAL_TOKEN: 'a-real-token',
     ...over,
   })
@@ -23,7 +23,7 @@ describe('production refuses the development defaults', () => {
   })
 
   test('where project databases live is never guessed', () => {
-    expect(() => prod({ PROJECT_DB: undefined })).toThrow(/PROJECT_DB/)
+    expect(() => prod({ DATA: undefined })).toThrow(/DATA=/)
   })
 
   test('the sandbox token, which is the only thing guarding that API', () => {

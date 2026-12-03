@@ -98,9 +98,9 @@ export class ProjectDbService implements OnApplicationShutdown {
   private readonly backend: Backend
 
   constructor(cfg: ConfigService) {
-    this.backend = cfg.projectDb === 'cloudflare'
+    this.backend = cfg.data === 'cloudflare'
       ? new CloudflareBackend(cfg.sandboxUrl, cfg.env.SANDBOX_INTERNAL_TOKEN)
-      : new LocalBackend(resolve(cfg.env.PROJECT_DB_DIR))
+      : new LocalBackend(resolve(cfg.env.DATA_DIR, 'projects'))
   }
 
   async call<T = unknown>(projectId: string, op: DbOp): Promise<DbReply<T>> {

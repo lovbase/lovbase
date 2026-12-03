@@ -28,12 +28,15 @@
     "bindings": [
       { "class_name": "Sandbox", "name": "Sandbox" },
       // One SQLite database per project (src/project-db.ts). Not a container: storage only.
-      { "class_name": "ProjectDb", "name": "ProjectDb" }
+      { "class_name": "ProjectDb", "name": "ProjectDb" },
+      // Lovbase's own tables, one object (src/platform-db.ts).
+      { "class_name": "PlatformDb", "name": "PlatformDb" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Sandbox"] },
-    { "tag": "v2", "new_sqlite_classes": ["ProjectDb"] }
+    { "tag": "v2", "new_sqlite_classes": ["ProjectDb"] },
+    { "tag": "v3", "new_sqlite_classes": ["PlatformDb"] }
   ],
   // Bound to the apex of the user-content domain, plus its one-level wildcard. The preview
   // hostname is derived from the host this Worker is reached on, so serving it from the apex

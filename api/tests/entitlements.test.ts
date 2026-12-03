@@ -30,8 +30,8 @@ suite('account entitlements on real PostgreSQL', () => {
   const pool = new pg.Pool({ connectionString: url })
   const cfg = ConfigService.of({
     DATABASE_URL: url,
-    PROJECT_DB: 'local',
-    PROJECT_DB_DIR: join(tmpdir(), 'lovbase-entitlements-' + randomUUID()),
+    DATA: 'local',
+    DATA_DIR: join(tmpdir(), 'lovbase-entitlements-' + randomUUID()),
   })
   const schema = new SchemaService(pool),
     limits = new LimitsService(pool, cfg, schema),
@@ -70,7 +70,7 @@ suite('account entitlements on real PostgreSQL', () => {
     for (const id of users) await pool.query('DELETE FROM public."user" WHERE id=$1', [id])
     await pool.end()
     await db.onApplicationShutdown?.()
-    await rm(cfg.env.PROJECT_DB_DIR, { recursive: true, force: true })
+    await rm(cfg.env.DATA_DIR, { recursive: true, force: true })
   }, 30000)
   test('expired Pro cannot create a third project or obtain exclusive capabilities', async () => {
     const ctx = await fixture()

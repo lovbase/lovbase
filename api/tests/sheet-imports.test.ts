@@ -28,7 +28,7 @@ const pool = {
   query,
   connect: async () => { const release = await acquire(); return { query, release } },
 } as unknown as pg.Pool
-const cfg = ConfigService.of({ COMPOSIO_API_KEY: 'test-only-never-sent', PROJECT_DB_DIR: mkdtempSync(join(tmpdir(), 'lovbase-sheets-')) })
+const cfg = ConfigService.of({ COMPOSIO_API_KEY: 'test-only-never-sent', DATA_DIR: mkdtempSync(join(tmpdir(), 'lovbase-sheets-')) })
 const schema = new SchemaService(pool)
 const limits = new LimitsService(pool,cfg,schema)
 const jobs = new JobRepository(pool, schema,limits)

@@ -1,0 +1,135 @@
+import { bind, codeOnly } from '../projectdb/sql'
+import type { Row, SqlEngine } from '../projectdb/database'
+import { commitUndo, installUndo, rollbackUndo, startUndo, undoPending } from './undo'
+
+// ── The platform database, served one transaction at a time ──
+// Lovbase's own tables (accounts, projects, billing, …) live in one SQLite database. Callers talk
+// to it the way they talked to Postgres — statements, and transactions they open, query inside and
+// close — and this is the side that answers: one transaction holds the database at a time, others
+// wait their turn, and a transaction whose caller went quiet is rolled back so it cannot wedge it.
+
+export type Reply = { rows: Row[]; columns: string[]; changes: number }
+
+/** An error with Postgres' SQLSTATE, so code written against `pg` keeps recognising it. */
+export class PlatformSqlError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message)
+    this.name = 'PlatformSqlError'
+  }
+}
+
+const CODES: [RegExp, string][] = [
+  [/UNIQUE constraint failed|PRIMARY KEY/i, '23505'],
+  [/FOREIGN KEY constraint failed/i, '23503'],
+  [/NOT NULL constraint failed/i, '23502'],
+  [/CHECK constraint failed/i, '23514'],
+  [/database is locked|SQLITE_BUSY/i, '40001'],
+]
+export function sqlError(err: unknown): PlatformSqlError {
+  if (err instanceof PlatformSqlError) return err
+  const message = err instanceof Error ? err.message : String(err)
+  return new PlatformSqlError(message, CODES.find(([re]) => re.test(message))?.[1])
+}
+
+/** How a transaction is held: real BEGIN on a local file, an undo log in a Durable Object. */
+export interface TxControl {
+  begin(): void
+  commit(): void
+  rollback(): void
+}
+
+export const localTx = (engine: SqlEngine): TxControl => ({
+  begin: () => { engine.exec('BEGIN IMMEDIATE') },
+  commit: () => { engine.exec('COMMIT') },
+  rollback: () => { engine.exec('ROLLBACK') },
+})
+
+/** For an engine that cannot hold BEGIN across calls: changes are recorded and replayed backwards. */
+export function undoTx(engine: SqlEngine): TxControl {
+  installUndo(engine)
+  // The process stopped mid-transaction last time: what it left behind was never committed.
+  if (undoPending(engine)) rollbackUndo(engine)
+  return { begin: () => startUndo(engine), commit: () => commitUndo(engine), rollback: () => rollbackUndo(engine) }
+}
+
+const firstWord = (sql: string) => /^\s*([a-z]+)/i.exec(codeOnly(sql))?.[1]?.toLowerCase() ?? ''
+const WRITES = new Set(['insert', 'update', 'delete', 'replace'])
+const DDL = new Set(['create', 'alter', 'drop'])
+
+export class PlatformServer {
+  private holder: string | null = null
+  private readonly waiting: (() => void)[] = []
+  private lease: ReturnType<typeof setTimeout> | undefined
+
+  constructor(
+    private readonly engine: SqlEngine,
+    private readonly tx: TxControl,
+    private readonly opts: { leaseMs?: number; onSchemaChange?: () => void } = {},
+  ) {}
+
+  /** Opens a transaction for `session`, after any transaction ahead of it. */
+  async begin(session: string) {
+    await this.acquire(session)
+    try { this.tx.begin() } catch (err) { this.release(); throw sqlError(err) }
+    this.touch()
+  }
+
+  /** A statement, inside the caller's open transaction or (no session) on its own. */
+  async exec(session: string | null, sql: string, params: readonly unknown[] = []): Promise<Reply> {
+    if (session) {
+      if (this.holder !== session) throw new PlatformSqlError('transaction is no longer open (timed out or ended)', '25P02')
+      this.touch()
+      return this.run(sql, params)
+    }
+    const mine = `auto:${crypto.randomUUID()}`
+    await this.acquire(mine)
+    try { return this.run(sql, params) } finally { this.release() }
+  }
+
+  commit(session: string) { this.end(session, true) }
+  rollback(session: string) { this.end(session, false) }
+
+  private end(session: string, keep: boolean) {
+    if (this.holder !== session) {
+      if (keep) throw new PlatformSqlError('transaction is no longer open (timed out or ended)', '25P02')
+      return
+    }
+    try { (keep ? this.tx.commit : this.tx.rollback)() } catch (err) { throw sqlError(err) } finally { this.release() }
+  }
+
+  private run(sql: string, params: readonly unknown[]): Reply {
+    try {
+      const { text, params: values } = bind(sql, params)
+      const word = firstWord(text)
+      const { rows, columns } = this.engine.exec(text, values)
+      const changes = WRITES.has(word) || word === 'with' ? Number(this.engine.exec('SELECT changes() AS n').rows[0]?.n ?? 0) : 0
+      if (DDL.has(word)) this.opts.onSchemaChange?.()
+      return { rows, columns, changes }
+    } catch (err) {
+      throw sqlError(err)
+    }
+  }
+
+  private async acquire(session: string) {
+    while (this.holder !== null) await new Promise<void>((resolve) => this.waiting.push(resolve))
+    this.holder = session
+  }
+
+  private release() {
+    clearTimeout(this.lease)
+    this.lease = undefined
+    this.holder = null
+    this.waiting.shift()?.()
+  }
+
+  /** A transaction idle for longer than the lease is abandoned: rolled back, and the next one goes. */
+  private touch() {
+    clearTimeout(this.lease)
+    const holder = this.holder
+    this.lease = setTimeout(() => {
+      if (this.holder !== holder || !holder) return
+      try { this.tx.rollback() } catch { /* nothing left to undo */ }
+      this.release()
+    }, this.opts.leaseMs ?? 30_000)
+  }
+}

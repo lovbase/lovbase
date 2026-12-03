@@ -10,9 +10,9 @@ import type { SqlValue } from './sql'
 type Stmt = { all(...p: SqlValue[]): unknown[]; columnNames?: string[]; columns?: () => { name: string }[]; finalize?: () => void }
 type Driver = { prepare(sql: string): Stmt; exec(sql: string): void; close(): void }
 
-const require = createRequire(import.meta.url)
-
 function open(file: string): Driver {
+  // Resolved on first use, so importing this module is harmless where neither exists (Workers).
+  const require = createRequire(import.meta.url)
   if (typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined') {
     const { Database } = require('bun:sqlite') as { Database: new (f: string, o?: object) => Driver & { query: unknown } }
     return new Database(file, { create: true, safeIntegers: false })
@@ -30,6 +30,8 @@ export class LocalEngine implements SqlEngine {
     // What a Durable Object does by default: foreign keys are enforced.
     this.db.exec('PRAGMA foreign_keys = ON')
     this.db.exec('PRAGMA journal_mode = WAL')
+    // Another process (the worker beside the web server) may hold the write lock for a moment.
+    this.db.exec('PRAGMA busy_timeout = 5000')
   }
 
   exec(sql: string, params: SqlValue[] = []): { rows: Row[]; columns: string[] } {

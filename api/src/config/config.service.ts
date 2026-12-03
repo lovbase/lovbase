@@ -10,8 +10,6 @@ const Env = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(3008),
 
-  DATABASE_URL: z.string().default('postgres://lovbase:lovbase@localhost:5433/lovbase'),
-  PG_POOL_MAX: z.coerce.number().default(10),
   REDIS_URL: z.string().url().regex(/^rediss?:\/\//).default('redis://localhost:6379'),
   RUN_CHUNKS_TTL_SECONDS: z.coerce.number().int().min(60).default(7200),
   RUN_CHUNKS_MAX_BYTES: z.coerce.number().int().min(8192).default(32 * 1024 * 1024),
@@ -45,12 +43,12 @@ const Env = z.object({
   ADMIN_EMAILS: z.string().default(''),
 
   SANDBOX_URL: z.string().optional(),
-  // Where each project's own SQLite database lives: `cloudflare` (a Durable Object per project,
-  // reached through the sandbox Worker at SANDBOX_URL) or `local` (one file per project under
-  // PROJECT_DB_DIR — development, tests, self-hosting). No default in production: guessing `local`
-  // on a host with an ephemeral disk would lose every project's data at the next deploy.
-  PROJECT_DB: z.enum(['local', 'cloudflare']).optional(),
-  PROJECT_DB_DIR: z.string().default('.data/projects'),
+  // Where the data lives — Lovbase's own database and each project's: `cloudflare` (SQLite
+  // Durable Objects in the sandbox Worker, bound directly or reached at SANDBOX_URL) or `local`
+  // (SQLite files under DATA_DIR — development, tests, self-hosting). No default in production:
+  // guessing `local` on a host with an ephemeral disk would lose everything at the next deploy.
+  DATA: z.enum(['local', 'cloudflare']).optional(),
+  DATA_DIR: z.string().default('.data'),
   SANDBOX_INTERNAL_TOKEN: z.string().default('dev-internal-token'),
   APPS_DOMAIN: z.string().default('lovbase.app'),
 
@@ -168,8 +166,8 @@ function parse(source: Record<string, string | undefined>): Env {
   const env = parsed.data
   if (env.NODE_ENV === 'production' && !source.STRIPE_MODE)
     throw new Error('Production requires explicit STRIPE_MODE=disabled|test|live')
-  if (env.NODE_ENV === 'production' && !env.PROJECT_DB)
-    throw new Error('Production requires explicit PROJECT_DB=cloudflare|local (where project databases live)')
+  if (env.NODE_ENV === 'production' && !env.DATA)
+    throw new Error('Production requires explicit DATA=cloudflare|local (where the databases live)')
   if (env.STRIPE_MODE !== 'disabled') {
     const required = ['STRIPE_ACCOUNT_ID', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PRICE_PRO_MONTHLY',
       'STRIPE_PRICE_PRO_YEARLY', 'STRIPE_PRICE_CREDITS_SMALL', 'STRIPE_PRICE_CREDITS_MEDIUM',
@@ -212,7 +210,7 @@ export class ConfigService {
 
   get isProduction() { return this.env.NODE_ENV === 'production' }
   /** Development and tests default to local files. */
-  get projectDb(): 'local' | 'cloudflare' { return this.env.PROJECT_DB ?? 'local' }
+  get data(): 'local' | 'cloudflare' { return this.env.DATA ?? 'local' }
 
   get billingEnabled() { return this.env.STRIPE_MODE !== 'disabled' && this.env.BILLING_MAINTENANCE !== 'true' }
   get billingOrigin() { return new URL(this.env.BETTER_AUTH_URL).origin }

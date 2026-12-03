@@ -121,7 +121,7 @@ function topLevelWrite(code: string): boolean {
  * with the parameters in order of appearance, so a reused `$1` works too. Statements that use
  * `?` already are passed through.
  */
-function bind(text: string, params: readonly unknown[]): { text: string; params: SqlValue[] } {
+export function bind(text: string, params: readonly unknown[]): { text: string; params: SqlValue[] } {
   const out: SqlValue[] = []
   let dollar = false
   const rewritten = segments(text).map((s) => {
