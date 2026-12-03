@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common'
+import { Logger } from '../../common/logger'
 
 export type PublicPrice = { inPer1M: number; outPer1M: number; cachedInPer1M?: number; source: 'vercel' | 'openrouter' }
 
