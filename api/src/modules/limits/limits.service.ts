@@ -12,9 +12,10 @@ type Db = Queryable
 
 /**
  * Bytes of one `lb_app_files.files` element (`f`, from json_each): base64 content counts as its
- * decoded size, text as its UTF-8 size.
+ * decoded size, text as its UTF-8 size. A file stored in parts carries its size (source-store.ts).
  */
-export const SOURCE_FILE_BYTES = `CASE WHEN f.value->>'encoding'='base64'
+export const SOURCE_FILE_BYTES = `CASE WHEN f.value->>'parts' IS NOT NULL THEN CAST(f.value->>'bytes' AS INTEGER)
+  WHEN f.value->>'encoding'='base64'
   THEN length(f.value->>'content')*3/4 - (CASE WHEN f.value->>'content' LIKE '%==' THEN 2 WHEN f.value->>'content' LIKE '%=' THEN 1 ELSE 0 END)
   ELSE length(CAST(f.value->>'content' AS BLOB)) END`
 export type StorageScope = { userId: string; projectId?: string; category: string; key: string }

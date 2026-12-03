@@ -127,6 +127,37 @@ describe('account entitlements on the platform database', () => {
       cfg.env.FREE_QUOTA_MB = old
     }
   })
+  test('large files are stored in parts and read back whole', async () => {
+    const ctx = await fixture()
+    const model = Buffer.alloc(3_000_000, 7).toString('base64')
+    const text = '墨'.repeat(600_000) + '😀'.repeat(300_000)
+    const tree = [
+      { path: 'public/model.glb', content: model, encoding: 'base64' as const },
+      { path: 'src/big.ts', content: text },
+      { path: 'src/main.ts', content: 'export {}' },
+    ]
+    await apps.saveSnapshot(ctx.project.id, tree)
+    const parts = await pool.query('SELECT count(*) n FROM lb_app_file_parts WHERE app_id=$1', [ctx.project.id])
+    expect(Number(parts.rows[0].n)).toBeGreaterThan(4)
+    const stored = await pool.query('SELECT length(files) n FROM lb_app_files WHERE app_id=$1', [ctx.project.id])
+    expect(Number(stored.rows[0].n)).toBeLessThan(1000)
+    expect(await apps.loadSnapshot(ctx.project.id)).toEqual(tree)
+    expect((await apps.versionedSnapshot(ctx.project.id)).files).toEqual(tree)
+    // Saving the same tree again is a no-op; its size counts as its decoded bytes.
+    const version = (await apps.versions(ctx.project.id)).sourceVersion
+    await apps.saveSnapshot(ctx.project.id, tree)
+    expect((await apps.versions(ctx.project.id)).sourceVersion).toBe(version)
+    const size = 3_000_000 + Buffer.byteLength(text) + 9
+    expect((await limits.usage(ctx.user.id)).categories.source).toBe(size)
+    await pool.query('DELETE FROM lb_storage_files WHERE key=$1', ['source:' + ctx.project.id])
+    expect((await limits.usage(ctx.user.id)).categories.source).toBe(size)
+    // A smaller tree drops the old parts; removing the tree drops the rest.
+    await apps.saveSnapshot(ctx.project.id, [{ path: 'src/main.ts', content: 'x' }])
+    expect(Number((await pool.query('SELECT count(*) n FROM lb_app_file_parts WHERE app_id=$1', [ctx.project.id])).rows[0].n)).toBe(0)
+    await apps.saveSnapshot(ctx.project.id, tree)
+    await pool.query('DELETE FROM lb_app_files WHERE app_id=$1', [ctx.project.id])
+    expect(Number((await pool.query('SELECT count(*) n FROM lb_app_file_parts WHERE app_id=$1', [ctx.project.id])).rows[0].n)).toBe(0)
+  })
   test('published slots are reserved atomically and failure frees the slot', async () => {
     const ctx = await fixture('free'),
       b = await apps.create(ctx.project.id, 'second')
@@ -166,6 +197,7 @@ describe('account entitlements on the platform database', () => {
       { path: 'public/a.bin', encoding: 'base64', content: 'AP+A' },
       { path: '.env', content: 'SECRET=do-not-export' },
       { path: 'src/main.ts', content: 'export {}' },
+      { path: 'public/large.bin', encoding: 'base64', content: Buffer.alloc(1_000_000, 9).toString('base64') },
     ])
     const zip = await bytes(await exports.source(ctx)),
       file = '/tmp/lovbase-export-' + randomUUID() + '.zip'
@@ -173,6 +205,9 @@ describe('account entitlements on the platform database', () => {
     try {
       const result = Bun.spawnSync(['unzip', '-p', file, `apps/${ctx.project.id}/public/a.bin`])
       expect([...result.stdout]).toEqual([0, 255, 128])
+      const large = Bun.spawnSync(['unzip', '-p', file, `apps/${ctx.project.id}/public/large.bin`]).stdout
+      expect(large.length).toBe(1_000_000)
+      expect(large.every((b: number) => b === 9)).toBe(true)
       const names = Bun.spawnSync(['unzip', '-Z1', file]).stdout.toString()
       expect(names).toContain('bun.lock')
       expect(names).not.toContain('.env')

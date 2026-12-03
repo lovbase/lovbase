@@ -1,10 +1,11 @@
 import { LimitsService } from '../limits/limits.service'
 import { Injectable } from '../../di'
 import { InjectPool, type Pool } from '../../database/pool.provider'
-import { json, NOW } from '../../database/sql'
+import { NOW } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { randomId } from '../../common/ids'
 import { NotFound, SlugTaken } from '../../common/errors'
+import { readSource, writeSource } from './source-store'
 
 /** A frontend built on a workspace. One workspace can have several, all sharing the same data. */
 export type App = { id: string; project_id: string; name: string; created_at: string; slug: string | null; published_at: string | null; snap_at: string | null; source_version: number; snapshot_version: number; runtime_state: 'live' | 'snapshot' | 'cold' | 'snapshot_failed' }
@@ -91,7 +92,7 @@ export class AppsService {
       const userId = await this.limits.owner(app.project_id,client)
       await this.limits.lock(client,userId)
       const saved = await client.query('SELECT files FROM lb_app_files WHERE app_id=$1', [appId])
-      const previousFiles = saved.rows[0] ? json<AppFile[]>(saved.rows[0].files, []) : null
+      const previousFiles = saved.rows[0] ? (await readSource(client, appId, saved.rows[0].files)) ?? [] : null
       if (previousFiles && canonicalSource(previousFiles) === canonicalSource(files)) {
         await client.query('COMMIT')
         return
@@ -102,10 +103,7 @@ export class AppsService {
       if (delta > 0) await this.limits.assertAccount(userId,client,delta)
       await client.query(`INSERT INTO lb_storage_files(key,user_id,project_id,category,bytes) VALUES($1,$2,$3,'source',$4)
         ON CONFLICT(key) DO UPDATE SET bytes=EXCLUDED.bytes,updated_at=${NOW}`,['source:' + appId,userId,app.project_id,bytes])
-      await client.query(
-        `INSERT INTO lb_app_files (app_id, files, updated_at) VALUES ($1, $2, ${NOW})
-         ON CONFLICT (app_id) DO UPDATE SET files = EXCLUDED.files, updated_at = ${NOW}`,
-        [appId, JSON.stringify(files)])
+      await writeSource(client, appId, files)
       await client.query(`UPDATE lb_apps SET source_version = source_version + 1, runtime_state = 'live', updated_at = ${NOW} WHERE id = $1`, [appId])
       if (delta > 0) await this.limits.assertAccount(userId,client)
       await client.query('COMMIT')
@@ -119,13 +117,13 @@ export class AppsService {
     const r = await this.pool.query(`SELECT a.source_version,f.files FROM lb_apps a
       LEFT JOIN lb_app_files f ON f.app_id=a.id WHERE a.id=$1`, [appId])
     if (!r.rowCount) throw new NotFound('App not found')
-    return { files: json<AppFile[] | null>(r.rows[0].files), version: Number(r.rows[0].source_version) }
+    return { files: await readSource(this.pool, appId, r.rows[0].files), version: Number(r.rows[0].source_version) }
   }
 
   async loadSnapshot(appId: string): Promise<AppFile[] | null> {
     await this.schema.ready()
     const r = await this.pool.query(`SELECT files FROM lb_app_files WHERE app_id = $1`, [appId])
-    return json<AppFile[] | null>(r.rows[0]?.files)
+    return readSource(this.pool, appId, r.rows[0]?.files)
   }
 
   /**

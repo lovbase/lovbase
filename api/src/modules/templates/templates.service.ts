@@ -12,6 +12,7 @@ import { DomainError, NotFound, PlanLimit } from '../../common/errors'
 import { ProjectDataService } from '../projectdb/project-data.service'
 import { ProjectDbService } from '../projectdb/project-db.service'
 import type { AppFile } from '../apps/apps.service'
+import { writeSource } from '../apps/source-store'
 import { templateDefinition } from './registry'
 
 export const remixInput = z.object({
@@ -154,7 +155,7 @@ export class TemplatesService {
     const files: AppFile[] = (await template.files()).map((f) =>
       f.path === 'src/template-config.ts' ? { ...f, content: `export const defaultLocale = '${locale}' as const\n` } : f,
     )
-    await c.query('INSERT INTO lb_app_files(app_id,files) VALUES($1,$2)', [id, JSON.stringify(files)])
+    await writeSource(c, id, files)
     const bytes = files.reduce((n, f) => n + Buffer.byteLength(f.content, f.encoding === 'base64' ? 'base64' : 'utf8'), 0)
     await c.query(
       `INSERT INTO lb_storage_files(key,user_id,project_id,category,bytes) VALUES($1,$2,$3,'source',$4)`,

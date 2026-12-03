@@ -279,6 +279,17 @@ const CORE: string[] = [
     files TEXT NOT NULL,
     updated_at ${CREATED}
   )`,
+  // The content of large source files, in pieces: one database value has a size ceiling
+  // (api/src/modules/apps/source-store.ts). The trigger keeps them from outliving their tree.
+  `CREATE TABLE IF NOT EXISTS lb_app_file_parts (
+    app_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (app_id, path, seq)
+  )`,
+  `CREATE TRIGGER IF NOT EXISTS lb_app_files_parts_gc AFTER DELETE ON lb_app_files
+   BEGIN DELETE FROM lb_app_file_parts WHERE app_id = old.app_id; END`,
   // One row per project marking an agent turn that is still running server-side, so a browser
   // refresh can tell "the model is still working" from "the turn ended". `id` is the turn's
   // identity, so its stream can be addressed after the connection that made it is gone: the row is

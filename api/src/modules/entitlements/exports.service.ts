@@ -8,6 +8,7 @@ import { ProjectDataService } from '../projectdb/project-data.service'
 import { LimitsService } from '../limits/limits.service'
 import { Forbidden } from '../../common/errors'
 import type { ProjectCtx } from '../auth/access.service'
+import { readPartedFile, type StoredFile } from '../apps/source-store'
 
 export function exportablePath(path: string) {
   return (
@@ -77,8 +78,9 @@ export class ExportsService {
             after = [last.path, last.i]
             for (const row of page.rows) {
               if (out.destroyed) break
-              const file = json<{ path: string; content: string; encoding?: string }>(row.file)
+              const file = json<StoredFile>(row.file)
               if (!file || typeof file.path !== 'string' || !exportablePath(file.path)) continue
+              if (file.parts) file.content = await readPartedFile(this.pool, id, file.path)
               await this.append(zip, out, `apps/${id}/${file.path}`, Buffer.from(file.content ?? '', file.encoding === 'base64' ? 'base64' : 'utf8'))
             }
           }
