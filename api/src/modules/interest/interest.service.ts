@@ -48,7 +48,7 @@ export class InterestService {
       `SELECT i.*, u.email, u.plan
          FROM lb_interest i
          LEFT JOIN "user" u ON u.id = i.user_id
-        ORDER BY i.created_at DESC
+        ORDER BY i.created_at DESC, i.rowid DESC
         LIMIT $1`, [limit])
     return r.rows as IntentRow[]
   }

@@ -108,7 +108,7 @@ export class McpService {
     if (!this.enabled) return { enabled: false, registries: [] }
     await this.schema.ready()
     const result = await this.pool.query(`SELECT id, url, display_name, state, last_synced_at, last_error
-      FROM lb_mcp_registries WHERE user_id = $1 ORDER BY created_at DESC`, [ctx.user.id])
+      FROM lb_mcp_registries WHERE user_id = $1 ORDER BY created_at DESC, rowid DESC`, [ctx.user.id])
     return { enabled: true, registries: result.rows.map((row) => ({
       id: row.id, url: row.url, displayName: row.display_name, state: row.state,
       lastSyncedAt: row.last_synced_at?.toISOString?.() ?? row.last_synced_at ?? null, lastError: row.last_error,
@@ -562,7 +562,7 @@ export class McpService {
     const existing = toolCallId ? await this.pool.query(`SELECT id FROM lb_mcp_approvals
       WHERE user_id = $1 AND project_id = $2 AND tool_call_id = $3 AND args_hash = $4
         AND state IN ('pending', 'approved') AND executed_at IS NULL AND expires_at > ${NOW}
-      ORDER BY created_at DESC LIMIT 1`, [userId, projectId, toolCallId, argsHash]) : { rows: [] }
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`, [userId, projectId, toolCallId, argsHash]) : { rows: [] }
     if (existing.rows[0]) return existing.rows[0].id as string
     await this.pool.query(`INSERT INTO lb_mcp_approvals(id,user_id,project_id,run_id,tool_call_id,server_id,tool_name,args,args_hash,expires_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,${nowPlus('+10 minutes')})`, [id, userId, projectId, runId ?? null, toolCallId ?? null, serverId, toolName, JSON.stringify(args), argsHash])
@@ -578,7 +578,7 @@ export class McpService {
       WHERE id = (SELECT id FROM lb_mcp_approvals
         WHERE user_id = $1 AND project_id = $2 AND server_id = $3 AND tool_name = $4 AND args_hash = $5
           AND ($6 IS NULL OR tool_call_id = $6) AND state = 'approved' AND expires_at > ${NOW} AND executed_at IS NULL
-        ORDER BY created_at DESC LIMIT 1)
+        ORDER BY created_at DESC, rowid DESC LIMIT 1)
       RETURNING id`, [userId, projectId, serverId, toolName, argsHash, toolCallId ?? null])
     if (!result.rowCount) throw new DomainError('MCP approval is missing, expired, or already used.')
     await this.audit({ userId, projectId, serverId, toolName, action: 'approval_execute', state: 'approved' })
@@ -612,7 +612,7 @@ export class McpService {
       const updated = await this.pool.query(`UPDATE lb_mcp_approvals SET state = $4, decided_at = ${NOW}
         WHERE user_id = $1 AND project_id = $2 AND tool_call_id = $3 AND state = 'pending' AND expires_at > ${NOW}`, [userId, projectId, toolCallId, response.approved ? 'approved' : 'denied'])
       if (updated.rowCount && !response.approved) {
-        const approval = await this.pool.query(`SELECT server_id, tool_name FROM lb_mcp_approvals WHERE user_id = $1 AND project_id = $2 AND tool_call_id = $3 ORDER BY created_at DESC LIMIT 1`, [userId, projectId, toolCallId])
+        const approval = await this.pool.query(`SELECT server_id, tool_name FROM lb_mcp_approvals WHERE user_id = $1 AND project_id = $2 AND tool_call_id = $3 ORDER BY created_at DESC, rowid DESC LIMIT 1`, [userId, projectId, toolCallId])
         if (approval.rows[0]) await this.audit({ userId, projectId, serverId: approval.rows[0].server_id, toolName: approval.rows[0].tool_name, action: 'approval', state: 'denied' })
       }
     }

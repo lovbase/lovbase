@@ -279,7 +279,7 @@ export class BillingService {
       }
       const coverage = subscription || checkout ? await this.subscriptionState(row) : undefined
       const pending = await this.pool.query(`SELECT id FROM lb_checkout_sessions
-        WHERE user_id=$1 AND kind='subscription' AND status='pending' ORDER BY created_at DESC LIMIT 20`, [row.id])
+        WHERE user_id=$1 AND kind='subscription' AND status='pending' ORDER BY created_at DESC, rowid DESC LIMIT 20`, [row.id])
       const sessions: Stripe.Checkout.Session[] = []
       for (const candidate of pending.rows) sessions.push(await this.stripe.checkout.sessions.retrieve(candidate.id))
       return this.transaction(async db => {

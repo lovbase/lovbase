@@ -18,6 +18,13 @@ const CREATED = `TEXT NOT NULL DEFAULT (${NOW})`
 const FALSE = `INTEGER NOT NULL DEFAULT 0`
 const TRUE = `INTEGER NOT NULL DEFAULT 1`
 
+/** A short, stable hash of the schema's statements (FNV-1a). */
+function fingerprint(statements: string[]) {
+  let h = 0x811c9dc5
+  for (const ch of statements.join('\n;\n')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0 }
+  return `${statements.length}-${h.toString(16)}`
+}
+
 /**
  * Creates every table the platform needs, plus Better Auth's own (it ships no runtime migrator).
  * Idempotent on every boot: each statement is `IF NOT EXISTS`, and each table is written with its
@@ -44,17 +51,17 @@ export class SchemaService implements OnModuleInit {
   }
 
   private async migrate() {
-    for (const sql of CORE) await this.pool.query(sql)
-    for (const sql of billingSchema) await this.pool.query(sql)
-    for (const sql of templateSchema) await this.pool.query(sql)
-    for (const sql of skillsSchema) await this.pool.query(sql)
-    for (const sql of integrationSchema) await this.pool.query(sql)
-    for (const sql of mcpServerSchema) await this.pool.query(sql)
-    for (const sql of entitlementsSchema) await this.pool.query(sql)
-    for (const sql of refundWalletSchema) await this.pool.query(sql)
-    for (const sql of feedbackSchema) await this.pool.query(sql)
-    for (const sql of leaseSchema) await this.pool.query(sql)
-    for (const sql of runtimeSchema) await this.pool.query(sql)
+    const statements = [...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...integrationSchema, ...mcpServerSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema]
+    // Every statement is a round trip to the database, which on Cloudflare is another machine; a
+    // fresh isolate re-running a couple of hundred of them took half a minute. The set of
+    // statements is fingerprinted, and an unchanged schema costs one query.
+    const version = fingerprint(statements)
+    const current = await this.pool.query(`SELECT value FROM lb_schema_version WHERE id = 1`)
+      .then((r) => r.rows[0]?.value as string | undefined, () => undefined)
+    if (current === version) return
+    for (const sql of statements) await this.pool.query(sql)
+    await this.pool.query(`CREATE TABLE IF NOT EXISTS lb_schema_version (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)`)
+    await this.pool.query(`INSERT INTO lb_schema_version (id, value) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET value = excluded.value`, [version])
     this.log.log('schema ready')
   }
 }

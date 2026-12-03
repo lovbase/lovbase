@@ -272,7 +272,7 @@ export class CreditsService {
     await this.schema.ready()
     const r = await this.pool.query(
       `SELECT credits, source, amount_usd, note, created_at FROM lb_credit_grants
-        WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`, [userId, limit])
+        WHERE user_id = $1 ORDER BY created_at DESC, rowid DESC LIMIT $2`, [userId, limit])
     return r.rows.map((x) => ({
       credits: x.credits, source: x.source, amountUsd: Number(x.amount_usd), note: x.note,
       createdAt: new Date(x.created_at).toISOString(),

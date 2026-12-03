@@ -282,10 +282,10 @@ export class RefundsService {
       this.pool.query(`SELECT CAST(g.id AS TEXT) AS id,g.user_id,u.email,g.ref,g.credits,g.amount_usd,g.created_at
         FROM lb_credit_grants g JOIN "user" u ON u.id=g.user_id
         LEFT JOIN lb_wallet_lots l ON l.grant_id=g.id
-        WHERE g.source='purchase' AND (g.stripe_charge_id IS NULL OR l.id IS NULL) ORDER BY g.created_at LIMIT 100`),
+        WHERE g.source='purchase' AND (g.stripe_charge_id IS NULL OR l.id IS NULL) ORDER BY g.created_at, g.rowid LIMIT 100`),
       this.pool.query(`SELECT d.entry_key,d.user_id,u.email,d.delta,d.actor,d.reason,d.created_at
-        FROM lb_credit_debt_entries d LEFT JOIN "user" u ON u.id=d.user_id ORDER BY d.created_at DESC LIMIT 100`),
-      this.pool.query(`SELECT action_key,actor,operation,reason,created_at FROM lb_billing_admin_audit ORDER BY created_at DESC LIMIT 100`),
+        FROM lb_credit_debt_entries d LEFT JOIN "user" u ON u.id=d.user_id ORDER BY d.created_at DESC, d.rowid DESC LIMIT 100`),
+      this.pool.query(`SELECT action_key,actor,operation,reason,created_at FROM lb_billing_admin_audit ORDER BY created_at DESC, rowid DESC LIMIT 100`),
     ])
     // RPC-safe values; do not expose event payloads or credentials.
     for (const d of debts.rows) d.paid_credit_locked = bool(d.paid_credit_locked)

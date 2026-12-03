@@ -25,7 +25,7 @@ export class AppsService {
 
   async list(projectId: string): Promise<App[]> {
     await this.schema.ready()
-    const r = await this.pool.query(`SELECT * FROM lb_apps WHERE project_id = $1 ORDER BY created_at`, [projectId])
+    const r = await this.pool.query(`SELECT * FROM lb_apps WHERE project_id = $1 ORDER BY created_at, rowid`, [projectId])
     return r.rows as App[]
   }
 

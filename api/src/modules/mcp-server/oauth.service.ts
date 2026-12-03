@@ -158,7 +158,7 @@ export class McpOAuthService implements OAuthTokenVerifier {
     await this.schema.ready()
     const r = await this.pool.query(`SELECT g.id,c.metadata->>'client_name' AS name,g.created_at,g.last_used_at
       FROM lb_mcp_grants g JOIN lb_mcp_clients c ON c.id=g.client_id
-      WHERE g.user_id=$1 AND g.revoked_at IS NULL ORDER BY g.created_at DESC`, [ctx.user.id])
+      WHERE g.user_id=$1 AND g.revoked_at IS NULL ORDER BY g.created_at DESC, g.rowid DESC`, [ctx.user.id])
     return r.rows.map(row => ({ id: String(row.id), name: String(row.name), createdAt: new Date(row.created_at).toISOString(), lastUsedAt: row.last_used_at ? new Date(row.last_used_at).toISOString() : null }))
   }
   async revoke(ctx: UserCtx, id: string) {

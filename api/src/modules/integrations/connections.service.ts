@@ -18,7 +18,7 @@ export class ConnectionsService {
 
   async list(ctx: UserCtx, refresh = false): Promise<ConnectionsView> {
     await this.schema.ready()
-    const result = await this.pool.query<Connection>('SELECT * FROM lb_connections WHERE user_id = $1 AND connected_at IS NOT NULL ORDER BY created_at DESC', [ctx.user.id])
+    const result = await this.pool.query<Connection>('SELECT * FROM lb_connections WHERE user_id = $1 AND connected_at IS NOT NULL ORDER BY created_at DESC, rowid DESC', [ctx.user.id])
     let syncFailed = false
     if (this.enabled) await Promise.all(result.rows.map(async c => {
       if (c.state === 'disconnected' || !refresh && c.synced_at && Date.now() - new Date(c.synced_at).getTime() < 60_000) return
@@ -30,7 +30,7 @@ export class ConnectionsService {
           WHERE id = $1 AND account_id = $4 AND state <> 'disconnected'`, [c.id, state, profile?.identity || remote.identity || null, c.account_id, profile?.identityId ?? null])
       } catch { syncFailed = true }
     }))
-    const rows = await this.pool.query<Connection>('SELECT * FROM lb_connections WHERE user_id = $1 AND connected_at IS NOT NULL ORDER BY created_at DESC', [ctx.user.id])
+    const rows = await this.pool.query<Connection>('SELECT * FROM lb_connections WHERE user_id = $1 AND connected_at IS NOT NULL ORDER BY created_at DESC, rowid DESC', [ctx.user.id])
     const refs = await this.pool.query<{ connection_id: string; id: string; name: string }>(`SELECT pc.connection_id, p.id, p.name FROM lb_project_connection_accounts pc
       JOIN lb_projects p ON p.id = pc.project_id JOIN lb_connections c ON c.id = pc.connection_id
       WHERE c.user_id = $1 AND p.owner_id = $1 ORDER BY p.name`, [ctx.user.id])

@@ -129,7 +129,7 @@ export class JobRepository {
     const result = await this.pool.query(
       `SELECT * FROM lb_jobs WHERE project_id = $1
        AND status IN ('queued','waiting_capacity','starting','running','finalizing','cancelling')
-       ORDER BY created_at DESC LIMIT 1`, [projectId])
+       ORDER BY created_at DESC, rowid DESC LIMIT 1`, [projectId])
     return result.rows[0] ? toJob(result.rows[0]) : null
   }
 
@@ -137,7 +137,7 @@ export class JobRepository {
     await this.schema.ready()
     const result = await this.pool.query(
       `SELECT * FROM lb_jobs WHERE app_id = $1 AND input->>'operation' = 'publish'
-       ORDER BY created_at DESC LIMIT 1`, [appId])
+       ORDER BY created_at DESC, rowid DESC LIMIT 1`, [appId])
     return result.rows[0] ? toJob(result.rows[0]) : null
   }
 
@@ -150,7 +150,7 @@ export class JobRepository {
        ) ELSE NULL END AS queue_position
        FROM lb_jobs j WHERE j.project_id = $1
          AND (j.finished_at IS NULL OR j.finished_at > $2)
-       ORDER BY j.created_at DESC LIMIT 1`, [projectId, isoIn(-24 * 3600_000)])
+       ORDER BY j.created_at DESC, j.rowid DESC LIMIT 1`, [projectId, isoIn(-24 * 3600_000)])
     const row = result.rows[0]
     if (!row) return null
     const job = { ...toJob(row), queue_position: row.queue_position as number | null }
@@ -333,7 +333,7 @@ export class JobRepository {
          updated_at = ${NOW}
        WHERE id = (SELECT id FROM lb_jobs WHERE project_id = $1 AND ($2 IS NULL OR id=$2)
          AND status IN ('queued','waiting_capacity','starting','running','finalizing')
-         ORDER BY created_at DESC LIMIT 1)
+         ORDER BY created_at DESC, rowid DESC LIMIT 1)
        AND (input->>'operation' IS NULL OR status IN ('queued','waiting_capacity','starting'))
        RETURNING *`, [projectId, jobId ?? null])
     const job = result.rows[0] ? toJob(result.rows[0]) : null
@@ -357,7 +357,7 @@ export class JobRepository {
     await this.schema.ready()
     const result = await this.pool.query(
       `SELECT * FROM lb_jobs WHERE status = 'queued' AND enqueued_at IS NULL
-       ORDER BY created_at ASC LIMIT $1`, [limit])
+       ORDER BY created_at ASC, rowid ASC LIMIT $1`, [limit])
     return result.rows.map(toJob)
   }
 

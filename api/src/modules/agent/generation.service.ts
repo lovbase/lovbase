@@ -190,7 +190,7 @@ export class GenerationService {
   async reconcile() {
     for (const row of (
       await this.pool.query(
-        "SELECT id FROM lb_model_requests WHERE status='measured' ORDER BY created_at LIMIT 100",
+        "SELECT id FROM lb_model_requests WHERE status='measured' ORDER BY created_at, rowid LIMIT 100",
       )
     ).rows)
       await this.settleRequest(row.id)

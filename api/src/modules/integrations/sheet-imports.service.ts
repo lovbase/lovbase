@@ -76,7 +76,7 @@ export class SheetImportsService {
   async list(ctx: ProjectCtx) {
     if (!this.enabled) return []
     await this.schema.ready()
-    const r = await this.pool.query('SELECT * FROM lb_sheet_imports WHERE project_id = $1 AND user_id = $2 ORDER BY created_at DESC LIMIT 10', [ctx.project.id, ctx.user.id])
+    const r = await this.pool.query('SELECT * FROM lb_sheet_imports WHERE project_id = $1 AND user_id = $2 ORDER BY created_at DESC, rowid DESC LIMIT 10', [ctx.project.id, ctx.user.id])
     return Promise.all(r.rows.map(row => this.view(importRow(row))))
   }
   async get(ctx: ProjectCtx, id: string) { return this.view(await this.row(ctx.user.id, ctx.project.id, id)) }
