@@ -21,6 +21,7 @@ import { ConfigService } from '../src/config/config.service'
 import { httpBackend } from '../src/database/pool.provider'
 import { SchemaService } from '../src/database/schema.service'
 import { ProjectDbService } from '../src/modules/projectdb/project-db.service'
+import { writeTemplateFiles } from '../src/modules/templates/community-files'
 import type { Description } from '@lovbase/core/projectdb'
 import { createTable, metaStatements, sqliteType, tableOrder, type IrEntity } from '../src/modules/projectdb/ir-sqlite'
 
@@ -97,11 +98,22 @@ async function copyPlatform() {
     const cols = newCols.filter((c) => oldCols.has(c.name))
     const dropped = [...oldCols].filter((c) => !newCols.some((n) => n.name === c))
     let read = 0, written = 0, failed = 0
+    // A community template's source can be larger than one database value may be: the row goes in
+    // with an empty list and the files follow in parts (community-files.ts).
+    const deferred: { id: string; files: unknown }[] = []
     for (let offset = 0; ; offset += 1000) {
       const page = await pg.unsafe(`SELECT ${cols.map((c) => qi(c.name)).join(',')} FROM public.${qi(table)} ORDER BY ctid LIMIT 1000 OFFSET ${offset}`) as Record<string, unknown>[]
       if (!page.length) break
+      if (table === 'lb_community_templates')
+        for (const row of page) { deferred.push({ id: String(row.id), files: row.files }); row.files = [] }
       const r = await insertRows(table, cols.map((c) => c.name), page.map((row) => cols.map((c) => convert(row[c.name], c.type))), cols.map((c) => c.fill))
       written += r.written; failed += r.failed; read += page.length
+    }
+    for (const { id, files } of deferred) {
+      const now = await pool.query('SELECT files FROM lb_community_templates WHERE id = $1', [id])
+      if (now.rows[0]?.files !== '[]') continue // already migrated, or not written
+      await writeTemplateFiles(pool, id, (typeof files === 'string' ? JSON.parse(files) : files) as never)
+      console.log(`  ${table}: ${id} source written in parts`)
     }
     console.log(`${failed ? '!' : '✓'} ${table}: ${read} read, ${written} written${read - written - failed ? `, ${read - written - failed} already there` : ''}${failed ? `, ${failed} REFUSED` : ''}${dropped.length ? ` (old columns not carried: ${dropped.join(', ')})` : ''}`)
   }
