@@ -1,18 +1,17 @@
 import 'reflect-metadata'
 import { expect, test } from 'bun:test'
-import { EventEmitter } from 'node:events'
-import { plugin } from 'bun'
-import { readFileSync } from 'node:fs'
+import { Hono } from 'hono'
+import { Container } from '../src/di'
+import { AccessService } from '../src/modules/auth/access.service'
+import { EventsService } from '../src/common/events.service'
+import { JobRepository } from '../src/modules/jobs/job.repository'
+import { ConversationService } from '../src/modules/projects/conversation.service'
+import { SandboxService } from '../src/modules/sandbox/sandbox.service'
+import { eventsRoutes } from '../src/common/events.routes'
 import type { LovbaseEvent } from '../src/common/events.service'
 import type { JobRow } from '../src/modules/jobs/job.types'
 import { publishState } from '../src/modules/jobs/publish-state'
 
-// Match Nest's legacy decorators when Bun tests run from the workspace root.
-const transpiler = new Bun.Transpiler({ loader: 'ts', tsconfig: { compilerOptions: { experimentalDecorators: true } } })
-plugin({ name: 'publish-events-decorators', setup(build) {
-  build.onLoad({ filter: /\/common\/events\.controller\.ts$/ }, args => ({ contents: transpiler.transformSync(readFileSync(args.path, 'utf8')), loader: 'js' }))
-} })
-const { EventsController } = await import('../src/common/events.controller')
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
 const row = (status: JobRow['status'] = 'running') => ({
@@ -34,26 +33,42 @@ function fixture() {
     },
   }
   const unused = new Proxy({}, { get() { throw Error('publish stream must not load chat or sandbox') } })
-  const controller = new EventsController(access as any, {
-    subscribe: (next: string[], fn: typeof listener) => {
-      topics.push(next); listener = fn
-      return () => { listener = undefined; unsubscribed++ }
-    },
-  } as any, { latestPublish: async (appId: string) => { expect(appId).toBe('app'); reads++; return read() } } as any,
-  unused as any, unused as any)
+  const c = new Container()
+    .provide(AccessService, () => access as any)
+    .provide(EventsService, () => ({
+      subscribe: (next: string[], fn: typeof listener) => {
+        topics.push(next); listener = fn
+        return () => { listener = undefined; unsubscribed++ }
+      },
+    }) as any)
+    .provide(JobRepository, () => ({ latestPublish: async (appId: string) => { expect(appId).toBe('app'); reads++; return read() } }) as any)
+    .provide(ConversationService, () => unused as any)
+    .provide(SandboxService, () => unused as any)
+  const app = new Hono().route('/api/events', eventsRoutes(c))
   const connect = () => {
-    const req = Object.assign(new EventEmitter(), { headers: {} })
+    const abort = new AbortController()
     const chunks: string[] = []
-    const res = Object.assign(new EventEmitter(), {
-      code: 0, writableEnded: false, headers: {} as Record<string, string>,
-      status(code: number) { this.code = code; return this },
-      set(headers: Record<string, string>) { this.headers = headers; return this },
-      write(chunk: string) { chunks.push(chunk); return true },
-      send(chunk: string) { chunks.push(chunk); return this },
-      end() { this.writableEnded = true; this.emit('close') },
-    })
-    return { req, res, chunks, close: () => res.emit('close'),
-      start: (projectId = 'project', appId = 'app') => controller.stream(req as any, res as any, 'publish', projectId, appId),
+    const res = { code: 0, contentType: '', ended: false }
+    /** Resolves once the stream has sent its first snapshot, or finished without one. */
+    const start = async (projectId = 'project', appId = 'app') => {
+      const r = await app.request(`/api/events?scope=publish&projectId=${projectId}&appId=${appId}`, { signal: abort.signal })
+      res.code = r.status
+      res.contentType = r.headers.get('content-type') ?? ''
+      if (r.status !== 200 || !r.body) { res.ended = true; return }
+      const reader = r.body.getReader(), decoder = new TextDecoder()
+      let buffer = ''
+      void (async () => {
+        for (;;) {
+          const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }))
+          if (done) { res.ended = true; return }
+          buffer += decoder.decode(value, { stream: true })
+          let end: number
+          while ((end = buffer.indexOf('\n\n')) >= 0) { chunks.push(buffer.slice(0, end + 2)); buffer = buffer.slice(end + 2) }
+        }
+      })()
+      while (!res.ended && !chunks.some(c => c.startsWith('event: snapshot'))) await tick()
+    }
+    return { res, chunks, close: () => abort.abort(), start,
       snapshots: () => chunks.filter(c => c.startsWith('event: snapshot')).map(c => JSON.parse(c.split('data: ')[1]!)),
     }
   }
@@ -69,7 +84,7 @@ test('publish SSE sends only a scoped durable snapshot, then success and failure
   try {
     await stream.start()
     expect(stream.res.code).toBe(200)
-    expect(stream.res.headers['Content-Type']).toBe('text/event-stream')
+    expect(stream.res.contentType).toBe('text/event-stream')
     expect(f.topics).toEqual([['app:app']])
     expect(stream.snapshots()).toEqual([{ task: publishState(row()) }])
     f.emit('activity', { jsonl: 'ignore' })
@@ -140,6 +155,6 @@ test('failed initial reads close the stream and release subscriptions for native
   const f = fixture(), stream = f.connect()
   f.setRead(async () => { throw Error('database unavailable') })
   await stream.start()
-  expect(stream.res.writableEnded).toBe(true)
+  expect(stream.res.ended).toBe(true)
   expect(f.unsubscribed()).toBe(1)
 })

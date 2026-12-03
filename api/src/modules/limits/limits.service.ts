@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import type pg from 'pg'
 import { randomUUID } from 'node:crypto'
 import { effectivePlan } from '@lovbase/core/billing'

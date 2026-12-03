@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../di'
 import { z } from 'zod'
 
 // ── Every environment variable the backend reads, in one place ──

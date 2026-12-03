@@ -1,6 +1,7 @@
 import { entitlementsSchema } from '../modules/limits/entitlements.schema'
 import { mcpServerSchema } from '../modules/mcp-server/schema'
-import { Injectable, Logger, type OnModuleInit } from '@nestjs/common'
+import { Injectable, type OnModuleInit } from '../di'
+import { Logger } from '../common/logger'
 import type pg from 'pg'
 import { templateSchema } from '../modules/templates/schema'
 import { skillsSchema } from '../modules/agent/skills.schema'

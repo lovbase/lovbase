@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable } from '../../di'
+import { Logger } from '../../common/logger'
 import { RunChunkStore } from './run-chunk.store'
 
 const FLUSH_MS = 250

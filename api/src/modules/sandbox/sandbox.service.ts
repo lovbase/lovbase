@@ -1,6 +1,7 @@
 import { LimitsService } from '../limits/limits.service'
 import { QuotaExceeded } from '../../common/errors'
-import { Injectable, Logger, Optional } from '@nestjs/common'
+import { Injectable, Optional } from '../../di'
+import { Logger } from '../../common/logger'
 import { hc, type ClientResponse } from 'hono/client'
 import type { SandboxApi } from '@lovbase/sandbox/api'
 import { ConfigService } from '../../config/config.service'

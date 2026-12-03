@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import type pg from 'pg'
 import type { SkillCatalogueItem } from '@lovbase/core/skills'
 import { DomainError, NotFound } from '../../common/errors'

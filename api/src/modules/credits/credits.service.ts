@@ -1,5 +1,6 @@
 import { creditPeriod, effectivePlan } from '@lovbase/core/billing'
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable } from '../../di'
+import { Logger } from '../../common/logger'
 import type pg from 'pg'
 import { planOf, type CreditKind, type Plan } from '@lovbase/core/plans'
 import type { Usage } from '@lovbase/core/billing'

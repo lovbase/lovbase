@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable } from '../../di'
+import { Logger } from '../../common/logger'
 import { ConfigService } from '../../config/config.service'
 
 /**

@@ -1,5 +1,5 @@
 import { LimitsService } from '../limits/limits.service'
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import type pg from 'pg'
 import { InjectPool } from '../../database/pool.provider'
 import { SchemaService } from '../../database/schema.service'

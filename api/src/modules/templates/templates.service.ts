@@ -1,6 +1,6 @@
 import { effectivePlan } from '@lovbase/core/billing'
 import { LimitsService } from '../limits/limits.service'
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import type pg from 'pg'
 import { z } from 'zod'
 import { planOf } from '@lovbase/core/plans'

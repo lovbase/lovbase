@@ -1,37 +1,37 @@
 import 'reflect-metadata'
-import type { INestApplication, Type } from '@nestjs/common'
-import { createApi } from './bootstrap'
+import type { Token } from './di'
+import { createApi, type Api } from './bootstrap'
 
 // ── What the web app imports ──
-// The API and the React app run in one process, so the app's server functions reach Nest providers
+// The API and the React app run in one process, so the app's server functions reach services
 // directly instead of making an HTTP call to themselves. `useApi` hands over the instance the HTTP
 // server already created, so there is exactly one container — one set of pools, one Better Auth.
 //
 // Nothing here is required for the API to run on its own (see main.ts); this is only the in-process
 // door, and it is the single line to delete if the two ever become separate services.
 
-let instance: INestApplication | null = null
-let booting: Promise<INestApplication> | null = null
+let instance: Api | null = null
+let booting: Promise<Api> | null = null
 
 /** Register the running application (called by the web server once, at startup). */
-export function useApi(app: INestApplication) {
+export function useApi(app: Api) {
   instance = app
 }
 
 /** The application, bootstrapping one on first use if nobody registered one (dev, tests, scripts). */
-export function api(): Promise<INestApplication> {
+export function api(): Promise<Api> {
   if (instance) return Promise.resolve(instance)
   booting ??= createApi().then((app) => (instance = app))
   return booting
 }
 
-/** Resolve a provider. `const projects = await svc(ProjectsService)` */
-export async function svc<T>(token: Type<T>): Promise<T> {
+/** Resolve a service. `const projects = await svc(ProjectsService)` */
+export async function svc<T>(token: Token<T>): Promise<T> {
   return (await api()).get(token)
 }
 
-export { createApi } from './bootstrap'
-export { AppModule } from './app.module'
+export { createApi, API_PATHS } from './bootstrap'
+export type { Api, ApiOptions } from './bootstrap'
 export { ConfigService } from './config/config.service'
 export { EventsService } from './common/events.service'
 export { PushService } from './modules/push/push.service'

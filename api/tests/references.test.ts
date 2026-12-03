@@ -1,18 +1,15 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { Readable } from 'node:stream'
 import { ReferenceFetcher, REFERENCE_LIMITS, referenceSummary } from '../src/modules/references/reference-fetch'
 import { readReferenceInput } from '../src/modules/references/reference-tools'
 import { ReferencesService } from '../src/modules/references/references.service'
-import { plugin } from 'bun'
-import { readFileSync } from 'node:fs'
 import { parseKey, chatPrefixes } from '../src/modules/storage/keys'
-
-const transpiler = new Bun.Transpiler({ loader: 'ts', tsconfig: { compilerOptions: { experimentalDecorators: true } } })
-plugin({ name: 'reference-controller-decorators', setup(build) {
-  build.onLoad({ filter: /\/references\/references\.controller\.ts$/ }, args => ({ contents: transpiler.transformSync(readFileSync(args.path, 'utf8')), loader: 'js' }))
-} })
-const { ReferencesController } = await import('../src/modules/references/references.controller')
+import { Hono } from 'hono'
+import { Container } from '../src/di'
+import { onError } from '../src/http/kit'
+import { GenerationService } from '../src/modules/agent/generation.service'
+import { LimitsService } from '../src/modules/limits/limits.service'
+import { referencesRoutes } from '../src/modules/references/references.routes'
 
 const id = '12345678-1234-4234-8234-123456789abc'
 const commit = 'a'.repeat(40)
@@ -312,14 +309,20 @@ describe('private reference storage and handoff', () => {
     const f = serviceFixture()
     const manifest = await f.service.fetch('project1', 'https://github.com/test/app')
     let active = true
-    const controller = new ReferencesController({ authorize: async (token: string) => active && token === 'run-token'
-      ? { project_id: 'project2', app_id: 'app2', user_id: 'user2' } : null } as any, f.service,
-    { allowRequest: () => true, assertAccount: async () => {} } as any)
-    const request = (token: string) => Object.assign(Readable.from([JSON.stringify({ id: manifest.id, path: 'LICENSE' })]),
-      { headers: { authorization: `Bearer ${token}` } }) as any
-    await expect(controller.read(request('workspace-api-token'))).rejects.toThrow('Active generation')
-    await expect(controller.read(request('run-token'))).rejects.toThrow('not found')
+    const c = new Container()
+      .provide(GenerationService, () => ({ authorize: async (token: string) => active && token === 'run-token'
+        ? { project_id: 'project2', app_id: 'app2', user_id: 'user2' } : null }) as any)
+      .provide(ReferencesService, () => f.service)
+      .provide(LimitsService, () => ({ allowRequest: () => true, assertAccount: async () => {} }) as any)
+    const app = new Hono().route('/api/reference-tools', referencesRoutes(c)).onError(onError)
+    const read = async (token: string) => {
+      const r = await app.request('/api/reference-tools/read', { method: 'POST',
+        headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ id: manifest.id, path: 'LICENSE' }) })
+      return { status: r.status, error: ((await r.json()) as { error: string }).error }
+    }
+    expect(await read('workspace-api-token')).toMatchObject({ status: 401, error: expect.stringContaining('Active generation') })
+    expect((await read('run-token')).error).toContain('not found')
     active = false
-    await expect(controller.read(request('run-token'))).rejects.toThrow('Active generation')
+    expect(await read('run-token')).toMatchObject({ status: 401, error: expect.stringContaining('Active generation') })
   })
 })

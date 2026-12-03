@@ -1,7 +1,7 @@
 import { LimitsService } from '../limits/limits.service'
 import { effectivePlan } from '@lovbase/core/billing'
 import type { UserCtx } from '../auth/access.service'
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import type pg from 'pg'
 import { emptyIR } from '@lovbase/core/ir'
 import { DEFAULT_APP_NAME } from '../apps/apps.service'

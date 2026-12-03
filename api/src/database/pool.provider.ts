@@ -1,4 +1,5 @@
-import { Inject, Logger, type OnApplicationShutdown, Provider } from '@nestjs/common'
+import { Container, Inject, Injectable, type OnApplicationShutdown } from '../di'
+import { Logger } from '../common/logger'
 import pg from 'pg'
 import { ConfigService } from '../config/config.service'
 
@@ -20,20 +21,14 @@ function make(name: string, connectionString: string, max: number) {
   return pool
 }
 
-export const poolProviders: Provider[] = [
-  {
-    provide: PG_POOL,
-    inject: [ConfigService],
-    useFactory: (cfg: ConfigService) => make('owner', cfg.env.DATABASE_URL, cfg.env.PG_POOL_MAX),
-  },
-  {
-    provide: PG_SQL_POOL,
-    inject: [ConfigService],
-    useFactory: (cfg: ConfigService) => make('executor', cfg.sqlUrl, cfg.env.PG_SQL_POOL_MAX),
-  },
-]
+/** Registers both pools on a container. */
+export function providePools(c: Container) {
+  c.provide(PG_POOL, (di) => { const cfg = di.get(ConfigService); return make('owner', cfg.env.DATABASE_URL, cfg.env.PG_POOL_MAX) })
+  c.provide(PG_SQL_POOL, (di) => { const cfg = di.get(ConfigService); return make('executor', cfg.sqlUrl, cfg.env.PG_SQL_POOL_MAX) })
+}
 
 /** Closes both pools on shutdown so a redeploy does not leave connections behind. */
+@Injectable()
 export class PoolCloser implements OnApplicationShutdown {
   constructor(@InjectPool() private readonly pool: pg.Pool, @InjectSqlPool() private readonly sqlPool: pg.Pool) {}
   async onApplicationShutdown() {

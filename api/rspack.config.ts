@@ -3,7 +3,7 @@ import { defineConfig } from '@rspack/cli'
 import type { ExternalItemFunctionData, ExternalItemValue, ExternalsType } from '@rspack/core'
 
 // The backend is bundled, not tsc-emitted, for two reasons: SWC applies `emitDecoratorMetadata`
-// (which esbuild cannot, and which Nest's DI needs), and the workspace packages ship raw .ts
+// (which esbuild cannot, and which the DI container in src/di.ts reads), and the workspace packages ship raw .ts
 // sources that a bundler can pull in directly — so `core` needs no build of its own.
 const dir = fileURLToPath(new URL('.', import.meta.url))
 
@@ -19,7 +19,7 @@ const external = (
 
 export default defineConfig({
   entry: {
-    // Imported in-process by the web app (server functions reach Nest providers through it).
+    // Imported in-process by the web app (server functions reach services through it).
     index: './src/index.ts',
     // Standalone HTTP server, for running the API as its own service.
     main: './src/main.ts',
@@ -55,7 +55,7 @@ export default defineConfig({
           jsc: {
             target: 'es2022',
             parser: { syntax: 'typescript', decorators: true },
-            // Nest resolves constructor dependencies from design:paramtypes metadata.
+            // src/di.ts resolves constructor dependencies from design:paramtypes metadata.
             transform: { legacyDecorator: true, decoratorMetadata: true },
           },
         },

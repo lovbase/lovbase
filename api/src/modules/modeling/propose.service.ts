@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import { diffIR, irEquals, isDestructive, type Change } from '@lovbase/core/diff'
 import { IR, assignIds, newId, validateIR, type IR as IRType } from '@lovbase/core/ir'
 import { ProjectsService } from '../projects/projects.service'

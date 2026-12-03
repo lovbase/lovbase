@@ -4,22 +4,20 @@ import { fileURLToPath } from 'node:url'
 import { loadLocalEnv } from './config/local-env'
 
 // Vite loads app/.env for the Web process. The Worker is a separate Node process, so load the
-// same local file before importing any Nest modules that construct ConfigService. Production
+// same local file before importing any services that construct ConfigService. Production
 // injects non-empty variables directly and therefore always wins over this development fallback.
 loadLocalEnv(resolve(dirname(fileURLToPath(import.meta.url)), '../../app/.env'))
 
-const [{ Logger }, { NestFactory }, { ConfigService }, { WorkerAppModule }] = await Promise.all([
-  import('@nestjs/common'),
-  import('@nestjs/core'),
+const [{ Logger }, { createContainer }, { ConfigService }, { WORKER_PROVIDERS }] = await Promise.all([
+  import('./common/logger'),
+  import('./bootstrap'),
   import('./config/config.service'),
-  import('./worker-app.module'),
+  import('./providers'),
 ])
 
-const app = await NestFactory.createApplicationContext(WorkerAppModule, {
-  logger: ['error', 'warn', 'log'],
-})
-app.enableShutdownHooks()
-const cfg = app.get(ConfigService)
+const container = await createContainer().init(WORKER_PROVIDERS)
+container.enableShutdownHooks()
+const cfg = container.get(ConfigService)
 const envModelConfigured = !!(
   (cfg.env.LLM_BASE_URL && cfg.env.LLM_MODEL) || cfg.env.ANTHROPIC_API_KEY
 )

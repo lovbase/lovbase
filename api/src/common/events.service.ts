@@ -1,4 +1,5 @@
-import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
+import { Injectable, type OnApplicationShutdown } from '../di'
+import { Logger } from './logger'
 import { Client } from 'pg'
 import { ConfigService } from '../config/config.service'
 

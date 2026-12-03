@@ -1,7 +1,7 @@
 import { betterAuth } from 'better-auth'
 import { captcha } from 'better-auth/plugins'
 import type pg from 'pg'
-import type { Provider } from '@nestjs/common'
+import type { Container } from '../../di'
 import { ConfigService } from '../../config/config.service'
 import { PG_POOL } from '../../database/pool.provider'
 
@@ -9,11 +9,12 @@ export const BETTER_AUTH = Symbol('BETTER_AUTH')
 export type BetterAuth = ReturnType<typeof betterAuth>
 
 /** Better Auth owns sessions, passwords and OAuth; its tables are created by SchemaService. */
-export const authProvider: Provider = {
-  provide: BETTER_AUTH,
-  inject: [ConfigService, PG_POOL],
-  useFactory: (cfg: ConfigService, pool: pg.Pool) =>
-    betterAuth({
+export function provideAuth(c: Container) {
+  c.provide(BETTER_AUTH, (di) => createAuth(di.get(ConfigService), di.get<pg.Pool>(PG_POOL)))
+}
+
+function createAuth(cfg: ConfigService, pool: pg.Pool) {
+  return betterAuth({
       database: pool,
       secret: cfg.env.BETTER_AUTH_SECRET,
       baseURL: cfg.env.BETTER_AUTH_URL,
@@ -52,5 +53,5 @@ export const authProvider: Provider = {
       plugins: cfg.authOptions.turnstileSiteKey
         ? [captcha({ provider: 'cloudflare-turnstile', secretKey: cfg.env.TURNSTILE_SECRET_KEY! })]
         : [],
-    }),
+    })
 }

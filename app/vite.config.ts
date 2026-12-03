@@ -8,7 +8,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { pwa } from './pwa/plugin'
 
 /**
- * Runs the Nest backend inside the dev server, mounted ahead of Vite's own middleware, so `/api/*`
+ * Runs the backend inside the dev server, mounted ahead of Vite's own middleware, so `/api/*`
  * and `/ingest/*` behave exactly as they do in production (see server.mjs) — and so the server
  * functions share the one DI container rather than booting a second set of pools.
  *
@@ -28,12 +28,13 @@ function lovbaseApi(): Plugin {
         import('@lovbase/api'),
       ])
       const app = express()
-      const nest = await createApi({ express: app })
-      useApi(nest)
+      const api = await createApi({ express: app })
+      useApi(api)
+      app.use(api.express())
       server.middlewares.use(app)
 
       // The backend is a bundle, so `rspack --watch` rewriting it does not reload the instance this
-      // process already imported. Restart the dev server on a rebuild — and close the old Nest app
+      // process already imported. Restart the dev server on a rebuild — and close the old backend
       // first, or every restart leaks a pair of connection pools.
       //
       // Polled with watchFile rather than handed to `server.watcher`: the bundle lives outside the
@@ -44,21 +45,21 @@ function lovbaseApi(): Plugin {
       // rename a bundler writes with, which `fs.watch` on a path does not.
       // Exit rather than `server.restart()`: the plugin's `import('@lovbase/api')` would return the
       // same cached module, so a restart in this process re-mounts the old backend. scripts/dev.mjs
-      // brings the process back. Close Nest first, or a reload leaks a pair of connection pools.
+      // brings the process back. Close the backend first, or a reload leaks a pair of connection pools.
       let reloading = false
       watchFile(bundle, { interval: 400 }, (now, before) => {
         if (reloading || now.mtimeMs === before.mtimeMs) return
         reloading = true
         unwatchFile(bundle)
         server.config.logger.info('api bundle changed, reloading the dev server')
-        void nest.close().catch(() => {}).finally(() => process.exit(75))
+        void api.close().catch(() => {}).finally(() => process.exit(75))
       })
     },
   }
 }
 
 // Plain Node target: `vite build` emits dist/client (static assets) and dist/server/server.js
-// (a fetch handler). server.mjs serves both behind Nest; there is no platform plugin.
+// (a fetch handler). server.mjs serves both behind the API; there is no platform plugin.
 const config = defineConfig({
   // One React for SSR: vendored UI deps otherwise get a second copy via SSR dep pre-bundling.
   resolve: {

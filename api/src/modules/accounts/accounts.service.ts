@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import type pg from 'pg'
 import type { Plan } from '@lovbase/core/plans'
 import { effectivePlan } from '@lovbase/core/billing'

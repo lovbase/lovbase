@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '../../di'
 import type { Plan } from '@lovbase/core/plans'
 import { ConfigService } from '../../config/config.service'
 import { Forbidden, NotFound, Unauthorized } from '../../common/errors'

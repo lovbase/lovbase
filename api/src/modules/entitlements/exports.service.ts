@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import type pg from 'pg'
 import { spawn } from 'node:child_process'
 import { PassThrough, Readable } from 'node:stream'

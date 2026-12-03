@@ -1,5 +1,5 @@
 import { LimitsService } from '../limits/limits.service'
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import { randomUUID } from 'node:crypto'
 import { ConfigService } from '../../config/config.service'
 import { DomainError } from '../../common/errors'

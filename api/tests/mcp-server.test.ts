@@ -5,7 +5,6 @@ import { PGlite } from '@electric-sql/pglite'
 import { createHash } from 'node:crypto'
 import express from 'express'
 import type pg from 'pg'
-import type { INestApplication } from '@nestjs/common'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { ConfigService } from '../src/config/config.service'
@@ -74,7 +73,7 @@ beforeAll(async () => {
     { assert: async () => { credits++ } } as any,{ configFor: async () => ({}) } as any,jobs,
     { enqueue: async () => { enqueued++; return true }, cancel: async () => {} } as any,new ConversationService(pool,schema),cfg)
   const values = new Map<any,any>([[ConfigService,cfg],[McpOAuthService,oauth],[McpToolsService,tools]])
-  mountMcp({ get: (key: any) => values.get(key),getHttpAdapter: () => ({ getInstance: () => http }) } as unknown as INestApplication)
+  mountMcp(http,{ get: (key: any) => values.get(key) })
   http.get('/mcp/authorize',(_req,res) => { res.send('consent UI') })
   const response = await fetch(origin+'/register',{ method: 'POST',headers: { 'content-type':'application/json' },body: JSON.stringify({ client_name:'Test client', redirect_uris:[redirectUri], token_endpoint_auth_method:'none' }) })
   expect(response.status).toBe(201)

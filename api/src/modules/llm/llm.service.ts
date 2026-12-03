@@ -1,5 +1,5 @@
 import { ModelMeterService, type ModelContext } from '../billing/model-meter.service'
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import OpenAI from 'openai'
 import { planOf } from '@lovbase/core/plans'
 import { TIERS, TIER_LABEL, type Tier } from '@lovbase/core/billing'

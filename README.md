@@ -182,7 +182,7 @@ all stay on your own network; models go through BYOK or an internal gateway.
 
 ## Deployment: the app on Railway, the sandbox on Cloudflare
 
-The main app is an ordinary Node process. `app/server.mjs` mounts NestJS first (`/api/*`, `/ingest/*`), then the
+The main app is an ordinary Node process. `app/server.mjs` mounts the Hono API first (`/api/*`, `/ingest/*`), then the
 static assets, and hands everything else to TanStack Start — one process, one port, with the backend and the UI
 sharing a single DI container and a single set of connection pools. It sits next to Postgres, so all database
 traffic stays on the private network. The sandbox stays on Cloudflare, where one container per app, preview
@@ -273,13 +273,13 @@ core/src/plans.ts     Plans, prices and credit costs (defined once, shared by bo
 core/src/templates.ts Versioned bilingual template catalog (see templates/README.md)
 templates/inventory/ Original inventory UI, shared by the read-only preview and editable copies
 
-api/                  The NestJS backend. Runs embedded in the app process, or on its own via `node dist/main.js`
+api/                  The backend (Hono routes, services wired by src/di.ts). Runs embedded in the app process, or on its own via `node dist/main.js`
   src/config/         Every environment variable, declared here and validated at boot
   src/database/       Two process-wide pools + table creation
   src/common/         Domain errors, the Express⇄fetch bridge, the global auth guard (@Public opts out)
   src/modules/        auth · projects · apps · modeling · data · sql · roles · credits
                       billing · llm · sandbox · agent · analytics · templates · ingest · limits
-  rspack.config.ts    Bundled with SWC (Nest's DI needs decorator metadata, which esbuild cannot emit)
+  rspack.config.ts    Bundled with SWC (the DI container needs decorator metadata, which esbuild cannot emit)
 
 app/                  TanStack Start: the interface and SSR
   src/functions/      Server functions, one file per domain, all authorized through _ctx.ts before calling a service

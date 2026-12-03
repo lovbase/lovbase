@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable } from '../../di'
+import { Logger } from '../../common/logger'
 import {
   DEFAULT_MODEL_RATES, TIER_MARGIN, containerCostUsd, creditsForContainer, creditsForTokens,
   rateFor, tokenCostUsd, type ModelRate, type Tier, type Usage,

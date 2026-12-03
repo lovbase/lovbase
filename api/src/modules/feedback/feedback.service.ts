@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import type pg from 'pg'
 import { feedbackInput, feedbackStatus, FEEDBACK_IMAGE_BYTES, type FeedbackInput, type FeedbackStatus } from '@lovbase/core/feedback'
 import { InjectPool } from '../../database/pool.provider'

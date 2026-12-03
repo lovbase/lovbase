@@ -1,31 +1,27 @@
 import 'reflect-metadata'
 import { expect, test } from 'bun:test'
-import { plugin } from 'bun'
-import { readFileSync } from 'node:fs'
-import { Reflector } from '@nestjs/core'
-import type { ExecutionContext } from '@nestjs/common'
-import { SessionGuard } from '../src/common/session.guard'
+import { Hono } from 'hono'
+import { Container } from '../src/di'
 import { Unauthorized } from '../src/common/errors'
-import type { AccessService } from '../src/modules/auth/access.service'
-
-// Match the backend's legacy Nest decorator transform when tests run from the workspace root.
-const transpiler = new Bun.Transpiler({ loader: 'ts', tsconfig: { compilerOptions: { experimentalDecorators: true } } })
-plugin({ name: 'mcp-controller-decorators', setup(build) {
-  build.onLoad({ filter: /\/mcp\.controller\.ts$/ }, args => ({ contents: transpiler.transformSync(readFileSync(args.path, 'utf8')), loader: 'js' }))
-} })
-const { McpController } = await import('../src/modules/integrations/mcp.controller')
+import { onError, type HttpEnv } from '../src/http/kit'
+import { AccessService } from '../src/modules/auth/access.service'
+import { McpService } from '../src/modules/integrations/mcp.service'
+import { mcpClientRoutes } from '../src/modules/integrations/mcp.routes'
 
 test('OAuth metadata is public but the callback still requires a signed-in user', async () => {
   let authChecks = 0
-  const access = { requireUser: async () => { authChecks++; throw new Unauthorized() } } as unknown as AccessService
-  const guard = new SessionGuard(new Reflector(), access)
-  const context = (handler: Function) => ({
-    getHandler: () => handler,
-    getClass: () => McpController,
-    switchToHttp: () => ({ getRequest: () => ({ headers: {} }) }),
-  }) as unknown as ExecutionContext
-  expect(await guard.canActivate(context(McpController.prototype.metadata))).toBe(true)
+  const c = new Container()
+    .provide(AccessService, () => ({ requireUser: async () => { authChecks++; throw new Unauthorized() } }) as unknown as AccessService)
+    .provide(McpService, () => ({ clientMetadataDocument: { client_name: 'Lovbase' } }) as unknown as McpService)
+  const app = new Hono<HttpEnv>().route('/api/integrations/mcp', mcpClientRoutes(c)).onError(onError)
+
+  const metadata = await app.request('/api/integrations/mcp/client-metadata')
+  expect(metadata.status).toBe(200)
+  expect(await metadata.json()).toEqual({ client_name: 'Lovbase' })
   expect(authChecks).toBe(0)
-  await expect(guard.canActivate(context(McpController.prototype.callback))).rejects.toThrow('Please sign in first')
+
+  const callback = await app.request('/api/integrations/mcp/callback?state=x')
+  expect(callback.status).toBe(401)
+  expect(await callback.json()).toEqual({ error: 'Please sign in first' })
   expect(authChecks).toBe(1)
 })

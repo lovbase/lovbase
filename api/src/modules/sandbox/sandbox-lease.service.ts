@@ -1,4 +1,5 @@
-import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
+import { Injectable, type OnApplicationShutdown } from '../../di'
+import { Logger } from '../../common/logger'
 import Redis from 'ioredis'
 import { ConfigService } from '../../config/config.service'
 

@@ -1,5 +1,5 @@
 import type { ModelContext } from '../billing/model-meter.service'
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import { z } from 'zod'
 import { IR, assignIds, validateIR, type IR as IRType } from '@lovbase/core/ir'
 import { LlmService, type LlmConfig } from '../llm/llm.service'

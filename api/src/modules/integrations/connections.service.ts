@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import type pg from 'pg'
 import { ConnectAccount, type ConnectionsView, type ProjectConnectionsView } from '@lovbase/core/connections'
 import { ConfigService } from '../../config/config.service'

@@ -1,5 +1,5 @@
 import { LimitsService } from '../limits/limits.service'
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import type pg from 'pg'
 import type { UIMessage } from 'ai'
 import { diffIR, irEquals } from '@lovbase/core/diff'

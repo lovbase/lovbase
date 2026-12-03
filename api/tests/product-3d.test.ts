@@ -9,21 +9,12 @@ import { TemplatesService } from '../src/modules/templates/templates.service'
 import { Product3dService } from '../src/modules/templates/product-3d.service'
 import { InventoryService } from '../src/modules/templates/inventory.service'
 import { ProjectsService } from '../src/modules/projects/projects.service'
-import { WorkspaceGuard } from '../src/modules/data/workspace.guard'
-import type { ExecutionContext } from '@nestjs/common'
+import { resolveWorkspace } from '../src/http/kit'
 import type { AccessService } from '../src/modules/auth/access.service'
 import { LimitsService } from '../src/modules/limits/limits.service'
 import { QuotaExceeded } from '../src/common/errors'
 
-const requestContext = (id: string, bearer?: string) =>
-  ({
-    switchToHttp: () => ({
-      getRequest: () => ({
-        params: { workspaceId: id },
-        headers: bearer ? { authorization: `Bearer ${bearer}` } : {},
-      }),
-    }),
-  }) as unknown as ExecutionContext
+const headers = (bearer?: string) => new Headers(bearer ? { authorization: `Bearer ${bearer}` } : {})
 
 const url = process.env.TEMPLATE_TEST_DATABASE_URL
 const suite = url ? describe : describe.skip
@@ -339,10 +330,10 @@ suite('3D template lifecycle and transactions on PostgreSQL', () => {
       currentUser: async () => null,
     } as unknown as AccessService
     const limits = { allowRequest: () => true } as unknown as LimitsService
-    const guard = new WorkspaceGuard(projects, access, limits)
-    await expect(guard.canActivate(requestContext(a.id))).rejects.toThrow('missing Authorization')
-    await expect(guard.canActivate(requestContext(b.id, token))).rejects.toThrow('invalid token')
-    expect(await guard.canActivate(requestContext(a.id, token))).toBe(true)
+    const deps = { projects, access, limits }
+    await expect(resolveWorkspace(a.id, headers(), deps)).rejects.toThrow('missing Authorization')
+    await expect(resolveWorkspace(b.id, headers(token), deps)).rejects.toThrow('invalid token')
+    expect((await resolveWorkspace(a.id, headers(token), deps)).id).toBe(a.id)
   })
   test('new template initialization rolls back schema, role, source and project together', async () => {
     const userId = await user()

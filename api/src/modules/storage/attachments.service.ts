@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { QuotaExceeded } from '../../common/errors'
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable } from '../../di'
+import { Logger } from '../../common/logger'
 import type { UIMessage } from 'ai'
 import { StorageService } from './storage.service'
 import { chatAttachmentKey, chatPrefixes, parseKey } from './keys'

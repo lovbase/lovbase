@@ -1,6 +1,6 @@
 import { LimitsService } from '../limits/limits.service'
 import { generationPriority } from '@lovbase/core/entitlements'
-import { Injectable, Optional } from '@nestjs/common'
+import { Injectable, Optional } from '../../di'
 import type pg from 'pg'
 import { DomainError, TooManyRequests } from '../../common/errors'
 import { randomId } from '../../common/ids'

@@ -18,7 +18,7 @@ COPY sandbox/src sandbox/src
 COPY sandbox/template sandbox/template
 COPY templates templates
 COPY api api
-# rspack bundles the backend (SWC emits the decorator metadata Nest's DI needs) and tsc emits the
+# rspack bundles the backend (SWC emits the decorator metadata api/src/di.ts reads) and tsc emits the
 # types the web app compiles against. The app build has to come second: it imports @lovbase/api.
 RUN cd api && bun run build
 

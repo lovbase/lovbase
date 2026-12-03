@@ -1,4 +1,5 @@
-import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
+import { Injectable, type OnApplicationShutdown } from '../../di'
+import { Logger } from '../../common/logger'
 import { JsonToSseTransformStream, readUIMessageStream, type UIMessage } from 'ai'
 import type { LlmConfig } from '../llm/llm.service'
 import type { Project } from '../projects/project.types'

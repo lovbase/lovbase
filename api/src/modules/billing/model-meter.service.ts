@@ -1,6 +1,7 @@
 import { LimitsService } from '../limits/limits.service'
 import { Forbidden } from '../../common/errors'
-import { Injectable, Logger, Optional } from '@nestjs/common'
+import { Injectable, Optional } from '../../di'
+import { Logger } from '../../common/logger'
 import type pg from 'pg'
 import { randomUUID } from 'node:crypto'
 import { InjectPool } from '../../database/pool.provider'

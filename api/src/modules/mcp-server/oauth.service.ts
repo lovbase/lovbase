@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import { createHash, randomBytes } from 'node:crypto'
 import type pg from 'pg'
 import type { Response } from 'express'

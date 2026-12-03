@@ -168,7 +168,7 @@ docker compose -f docker-compose.private.yml up -d                     # app + p
 
 ## 部署:Railway 跑主应用,Cloudflare 跑沙箱
 
-主应用是一个普通的 Node 进程:`app/server.mjs` 先挂 NestJS(`/api/*`、`/ingest/*`),再托管静态资源,
+主应用是一个普通的 Node 进程:`app/server.mjs` 先挂 Hono API(`/api/*`、`/ingest/*`),再托管静态资源,
 其余交给 TanStack Start。一个进程一个端口,后端和界面共用一个 DI 容器、一套连接池。
 它和 Postgres 部署在同一个地方,所有数据库访问都是内网。沙箱留在 Cloudflare:一个 app 一个容器、
 预览域名路由、闲置休眠、R2 静态托管都是平台给的。两边通过 HTTP 互调。
@@ -249,7 +249,7 @@ core/src/plans.ts     套餐、价格、额度成本(前后端共用的唯一定
 core/src/templates.ts 带版本号的中英文模板目录（见 templates/README.md）
 templates/inventory/ 原创库存应用，供只读预览和可编辑副本共用
 
-api/                  NestJS 后端。可以内嵌进 app 进程,也可以 `node dist/main.js` 单独跑
+api/                  后端(Hono 路由 + src/di.ts 组装的服务)。可以内嵌进 app 进程,也可以 `node dist/main.js` 单独跑
   src/config/         所有环境变量在这里声明 + 启动时校验一次
   src/database/       两个进程级连接池 + 建表
   src/common/         领域错误、Express⇄fetch 桥、全局鉴权守卫(@Public 才放行)

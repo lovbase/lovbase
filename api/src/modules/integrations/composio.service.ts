@@ -1,4 +1,5 @@
-import { Injectable, Logger, Optional } from '@nestjs/common'
+import { Injectable, Optional } from '../../di'
+import { Logger } from '../../common/logger'
 import { AuthScheme, Composio, SessionPreset } from '@composio/core'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'

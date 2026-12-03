@@ -1,11 +1,11 @@
 // Production entry: one Node process, one port.
 //
-//   Nest (api/)            /api/*, /ingest/*  — the backend, mounted first
+//   API (api/, Hono)       /api/*, /ingest/*, /w/*, MCP OAuth — the backend, mounted first
 //   static                 dist/client        — the built assets
 //   TanStack Start         everything else    — SSR and server functions
 //
-// Server functions run inside the Start handler and reach Nest providers directly (see
-// `useApi` below), so there is one DI container, one set of pools, one Better Auth instance.
+// Server functions run inside the Start handler and reach services directly (see `useApi`
+// below), so there is one DI container, one set of pools, one Better Auth instance.
 // `bun run --cwd api build && vite build` first; the Dockerfile does both.
 import express from 'express'
 import { createApi, sendFetchResponse, toFetchRequest, useApi } from '@lovbase/api'
@@ -15,7 +15,9 @@ const app = express()
 // Railway (and Cloudflare in front of it) terminate TLS; without this the app sees the proxy's
 // address and scheme, which breaks absolute URLs and auth rate limiting.
 app.set('trust proxy', true)
-useApi(await createApi({ express: app }))
+const api = await createApi({ express: app })
+useApi(api)
+app.use(api.express())
 
 // Vite hashes everything under /assets, so those never change; the rest of dist/client
 // (favicons, logo) is small and revalidated normally.
@@ -37,7 +39,7 @@ app.use(['/sw.js', '/manifest.webmanifest', '/offline.html'], (_req, res, next) 
 app.use(express.static('dist/client', { redirect: false }))
 app.use(async (req, res, next) => {
   try {
-    sendFetchResponse(res, await start.fetch(await toFetchRequest(req)))
+    sendFetchResponse(res, await start.fetch(await toFetchRequest(req, res)))
   } catch (err) {
     next(err)
   }

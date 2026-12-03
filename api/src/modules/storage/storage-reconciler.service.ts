@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable } from '../../di'
 import type pg from 'pg'
 import { createHash } from 'node:crypto'
 import { InjectPool } from '../../database/pool.provider'

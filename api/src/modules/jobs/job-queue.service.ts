@@ -1,4 +1,5 @@
-import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
+import { Injectable, type OnApplicationShutdown } from '../../di'
+import { Logger } from '../../common/logger'
 import { Queue, QueueEvents } from 'bullmq'
 import type { RedisOptions } from 'bullmq'
 import Redis from 'ioredis'

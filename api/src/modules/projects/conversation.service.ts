@@ -1,4 +1,5 @@
-import { Injectable, Logger, Optional } from '@nestjs/common'
+import { Injectable, Optional } from '../../di'
+import { Logger } from '../../common/logger'
 import type pg from 'pg'
 import { InjectPool } from '../../database/pool.provider'
 import { SchemaService } from '../../database/schema.service'

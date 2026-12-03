@@ -1,5 +1,4 @@
 import express from 'express'
-import type { INestApplication } from '@nestjs/common'
 import { mcpAuthRouter } from '@modelcontextprotocol/sdk/server/auth/router.js'
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
@@ -7,12 +6,11 @@ import { ConfigService } from '../../config/config.service'
 import { McpOAuthService, MCP_SCOPE } from './oauth.service'
 import { McpToolsService } from './tools.service'
 
-/** Mount before Nest registers its catch-all handlers. Parsing stays local to these routes. */
-export function mountMcp(app: INestApplication) {
+/** Mount before the API's fetch handler. Parsing stays local to these routes. */
+export function mountMcp(http: express.Express, app: { get<T>(token: abstract new (...args: any[]) => T): T }) {
   const cfg = app.get(ConfigService)
   if (!cfg.mcpServerEnabled) return
   const oauth = app.get(McpOAuthService), tools = app.get(McpToolsService)
-  const http = app.getHttpAdapter().getInstance() as express.Express
   // Rate-limit by the actual peer, never the globally permissive Express trust-proxy value.
   // Behind a gateway this is a shared cap; authenticated tools also have per-account limits.
   const rateLimit = { windowMs: 60_000, limit: 300, keyGenerator: (req: express.Request) => req.socket.remoteAddress || 'unknown' }
