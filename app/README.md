@@ -1,55 +1,15 @@
 # Lovbase web app
 
-## PWA
+## Service worker
 
-The production build supports installation as a standalone app. Serve it over HTTPS
-(localhost is also supported). Chrome/Edge offer **Install app** in the browser menu;
-on iPhone/iPad, use Safari's **Share → Add to Home Screen**. The installed app starts
-at `/home`, with the existing login flow for signed-out users.
+Lovbase is not an installable or offline app: there is no web app manifest, no
+offline page and no response cache. `public/sw.js` exists only for browser push
+notifications (build finished) and for opening the right project when one is
+clicked. It has no `fetch` handler. On activation it deletes the caches that the
+earlier PWA worker kept, so browsers that installed it recover on their own.
 
-- `pwa/plugin.ts` emits a versioned `/sw.js` into `dist/client` during the client build.
-  No worker is registered by the development server.
-- Only build-listed static assets are cached after use, with a 200-entry limit.
-  The small offline page and icons are precached. SSR documents, authentication,
-  APIs, server functions, AI streams, and sandbox previews are not cached.
-- A network failure during a full-page navigation shows an offline page with a retry
-  button. An already-open app shows a connection notice. AI and project operations
-  still require a connection; there is no offline editing or queued mutation replay.
-- Updates are checked on registration, when returning to a visible window or going
-  online, and hourly while visible. The user can defer the update or explicitly
-  refresh after saving work. Accepting an update refreshes only that window.
-- Keep `/sw.js`, `/manifest.webmanifest`, and `/offline.html` revalidated through
-  any CDN. `server.mjs` sets `Cache-Control: no-cache` for these URLs. Deploy the
-  client and server outputs together using the existing build process.
-
-The icons reuse `public/favicon.svg`; the maskable icon has an opaque background
-and safe padding. These settings apply to the Lovbase host, not generated apps.
-
-Validation: `bun test app/tests` from the repository root, plus
-`bun run --cwd app typecheck` and `bun run --cwd app build`. In a production browser,
-check installation, offline navigation, a second build's update prompt, and the
-absence of API/HTML responses in Cache Storage.
-
-### Testing updates locally
-
-Stop the running web server **before** rebuilding, keep the browser tab open, then
-run this from the repository root:
-
-```bash
-bun run build && bun run start:web
-```
-
-Wait for `lovbase on :3008` before checking for an update in the browser. Do not
-run a build and the production server concurrently: Vite replaces `dist/server`,
-while a running Node process retains its old module references. That can make
-page refreshes return `{"status":500,"unhandled":true,"message":"HTTPError"}`.
-If this happens, wait for the build to finish and restart `bun run start:web`;
-clearing the browser's PWA cache does not fix stale server modules.
-
-To exercise the update prompt, change a visible frontend string between builds.
-In DevTools → Application → Service Workers, click **Update** after the new server
-starts. Leave **Update on reload** disabled and do not click **skipWaiting**:
-use the app's **Refresh to update** button to test the actual activation flow.
+`/sw.js` is served with `Cache-Control: no-cache` (`public/_headers`, `server.mjs`).
+It is registered only in production builds.
 
 # Getting Started
 

@@ -6,7 +6,6 @@ import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import { cloudflare } from '@cloudflare/vite-plugin'
 import viteReact from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { pwa } from './pwa/plugin'
 
 /**
  * Runs the backend inside the dev server, mounted ahead of Vite's own middleware, so `/api/*`
@@ -107,7 +106,6 @@ const config = defineConfig(({ command }) => ({
     tailwindcss(),
     tanstackStart({ server: { entry: 'server.ts' } }),
     viteReact(),
-    pwa(),
   ],
 }))
 

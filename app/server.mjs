@@ -28,8 +28,8 @@ app.use('/assets', (_req, res) => {
   res.set('Cache-Control', 'no-store')
   res.status(404).type('text/plain').send('Not found')
 })
-// Stable PWA URLs must revalidate after a deployment, including through a CDN.
-app.use(['/sw.js', '/manifest.webmanifest', '/offline.html'], (_req, res, next) => {
+// The push worker's URL is stable, so it must revalidate after a deployment, including through a CDN.
+app.use('/sw.js', (_req, res, next) => {
   res.set('Cache-Control', 'no-cache')
   next()
 })
