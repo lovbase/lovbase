@@ -33,6 +33,9 @@ if (!process.env.OLD_DATABASE_URL || !/^(local:.+|cloudflare)$/.test(target)) {
 
 const pg = new SQL(process.env.OLD_DATABASE_URL, { max: 4 })
 const local = target.startsWith('local:') ? resolve(target.slice(6)) : null
+// `--only a,b`: copy just these platform tables and stop — for tables added after the first run.
+// Nothing else is touched, so rows deleted on the new platform since then stay deleted.
+const only = process.argv.includes('--only') ? new Set(process.argv[process.argv.indexOf('--only') + 1]!.split(',')) : null
 const cfg = ConfigService.of(local
   ? { DATA: 'local', DATA_DIR: local }
   : { DATA: 'cloudflare', SANDBOX_URL: process.env.SANDBOX_URL ?? '', SANDBOX_INTERNAL_TOKEN: process.env.SANDBOX_INTERNAL_TOKEN ?? '' })
@@ -88,7 +91,7 @@ function toDollar(sql: string) { let n = 0; return sql.replace(/\?/g, () => `$${
 async function copyPlatform() {
   await new SchemaService(pool).ready()
   const tables = (await pool.query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_lb\\_%' ESCAPE '\\' ORDER BY rowid`))
-    .rows.map((r) => String(r.name)).filter((t) => !SKIP.has(t))
+    .rows.map((r) => String(r.name)).filter((t) => !SKIP.has(t) && (!only || only.has(t)))
   const oldTables = new Set((await pg`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`).map((r: { table_name: string }) => r.table_name))
   for (const table of tables) {
     if (!oldTables.has(table)) { console.log(`- ${table}: not in the old database`); continue }
@@ -118,6 +121,7 @@ async function copyPlatform() {
     console.log(`${failed ? '!' : '✓'} ${table}: ${read} read, ${written} written${read - written - failed ? `, ${read - written - failed} already there` : ''}${failed ? `, ${failed} REFUSED` : ''}${dropped.length ? ` (old columns not carried: ${dropped.join(', ')})` : ''}`)
   }
 
+  if (only) return
   // Work that was in flight belongs to the old workers, which are gone.
   await pool.query(`UPDATE lb_jobs SET status = 'interrupted', finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
       error = coalesce(error, 'Lovbase moved to a new platform while this ran; please retry')
@@ -194,8 +198,10 @@ async function copyProjects() {
 try {
   console.log(`→ platform tables (${local ? `local ${local}` : 'Cloudflare'})`)
   await copyPlatform()
-  console.log('→ project databases')
-  await copyProjects()
+  if (!only) {
+    console.log('→ project databases')
+    await copyProjects()
+  }
 } finally {
   await pg.close()
   projects.onApplicationShutdown()
