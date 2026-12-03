@@ -51,7 +51,10 @@
   "vars": {
     "NODE_ENV": "production",
     "DATA": "cloudflare"
-  }
-  // The public hostname. Added at DNS cutover (see DEPLOY.md), not before:
-  // "routes": [{ "pattern": "<app domain>", "custom_domain": true }]
+  },
+  // The public hostname (BETTER_AUTH_URL). The sandbox Worker's LOVBASE_API_URL points here too.
+  "routes": [{ "pattern": "lovbase.dev", "custom_domain": true }],
+  // Kept for checks that bypass the custom domain.
+  "workers_dev": true,
+  "preview_urls": false
 }
