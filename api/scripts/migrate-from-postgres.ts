@@ -147,9 +147,21 @@ async function copyProject(id: string, irText: unknown) {
   const entities = ir.entities ?? []
   const byId = new Map(entities.map((e) => [e.id, e]))
 
+  // Referenced tables first, so every row's parent is already there when it arrives.
+  const parents = (table: string) => (entities.find((e) => e.dbName === table)?.fields ?? [])
+    .filter((f) => f.type === 'link' && f.linkTo).map((f) => byId.get(f.linkTo!)?.dbName).filter((t): t is string => !!t && t !== table)
+  const ordered: string[] = []
+  const visit = (t: string, seen = new Set<string>()) => {
+    if (ordered.includes(t) || seen.has(t) || !tables.includes(t)) return
+    seen.add(t)
+    for (const p of parents(t)) visit(p, seen)
+    ordered.push(t)
+  }
+  for (const t of tables) visit(t)
+
   const ddl: { sql: string; params?: unknown[] }[] = []
   const inserts: { sql: string; params: unknown[] }[] = []
-  for (const table of tables) {
+  for (const table of ordered) {
     const entity = entities.find((e) => e.dbName === table)
     const cols = await pg`SELECT column_name, data_type FROM information_schema.columns
       WHERE table_schema = ${schema} AND table_name = ${table} ORDER BY ordinal_position` as { column_name: string; data_type: string }[]
@@ -185,7 +197,8 @@ async function copyProject(id: string, irText: unknown) {
   await pool.query(`UPDATE lb_projects SET ir = json_object('version', 1, 'appName', name, 'entities', json($2)), ddl = $3 WHERE id = $1`,
     [id, JSON.stringify(described), text])
   await pool.query(`INSERT INTO lb_storage_files(key, user_id, project_id, category, bytes)
-      SELECT 'database:' || id, owner_id, id, 'database', $2 FROM lb_projects WHERE id = $1
+      SELECT 'database:' || id, owner_id, id, 'database', $2 FROM lb_projects
+       WHERE id = $1 AND owner_id IN (SELECT id FROM "user")  -- system-owned projects count against nobody
     ON CONFLICT (key) DO UPDATE SET bytes = excluded.bytes`, [id, r.size])
   return `${tables.length} tables, ${inserts.reduce((n, s) => n + s.params.length, 0)} values`
 }
