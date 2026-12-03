@@ -127,6 +127,20 @@ describe('template projects on the platform database + per-project SQLite', () =
     ).rejects.toThrow('read_only')
   })
 
+  test('a demo seeded by an older revision of the sample data is rebuilt under the same id', async () => {
+    const id = await service.ensureDemo()
+    const firstProduct = async () => (await inventory.read(id)).products.map((p) => p.id).sort()[0]
+    const before = await firstProduct()
+    expect(await service.ensureDemo()).toBe(id)
+    expect(await firstProduct()).toBe(before)
+    await pool.query('UPDATE lb_template_instances SET seed_revision = 0 WHERE project_id=$1', [id])
+    expect(await service.ensureDemo()).toBe(id)
+    expect(await firstProduct()).not.toBe(before)
+    const row = await pool.query('SELECT seed_revision FROM lb_template_instances WHERE project_id=$1', [id])
+    expect(Number(row.rows[0].seed_revision)).toBeGreaterThan(0)
+    expect((await inventory.read(id)).readOnly).toBe(true)
+  })
+
   test('seeded stock matches its ledger; replays apply once; errors keep their codes', async () => {
     const id = await remix(await user())
     const state = await inventory.read(id)

@@ -128,10 +128,10 @@ function seed(db: ProjectDatabase, now: Date) {
     const location = locations[i % 3]
     const quantity = i % 6 === 0 ? 0 : i % 3 === 0 ? 6 : 35 + i
     add('balances', { product_id: id, location_id: location, quantity })
-    add('movements', { product_id: id, location_id: location, kind: 'received', quantity: quantity + 12, note: 'Opening stock / 期初库存' },
+    add('movements', { product_id: id, location_id: location, kind: 'received', quantity: quantity + 12, note: 'Opening stock' },
       new Date(now.getTime() - 32 * day))
     for (let j = 0; j < 3; j++)
-      add('movements', { product_id: id, location_id: location, kind: 'shipped', quantity: 4, note: 'Sample order / 示例订单' },
+      add('movements', { product_id: id, location_id: location, kind: 'shipped', quantity: 4, note: 'Sample order' },
         new Date(now.getTime() - (2 + j * 8 + (i % 4)) * day))
     return id
   })
@@ -141,7 +141,7 @@ function seed(db: ProjectDatabase, now: Date) {
       supplier_id: suppliers[i % 4],
       status,
       expected_at: new Date(now.getTime() + (i - 2) * day).toISOString(),
-      notes: 'Sample purchase / 示例采购',
+      notes: 'Sample purchase',
     })
     const p = i % 4
     const received = status === 'received' ? 20 : status === 'partial' ? 8 : 0
@@ -151,7 +151,7 @@ function seed(db: ProjectDatabase, now: Date) {
     if (received) {
       all(db, 'UPDATE balances SET quantity = quantity + ? WHERE product_id=?', [received, products[p]])
       add('movements', {
-        product_id: products[p], location_id: locations[p % 3], order_id: order, kind: 'received', quantity: received, note: 'Purchase receipt / 采购收货',
+        product_id: products[p], location_id: locations[p % 3], order_id: order, kind: 'received', quantity: received, note: 'Purchase receipt',
       })
     }
   }

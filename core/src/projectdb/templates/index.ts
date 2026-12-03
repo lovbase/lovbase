@@ -2,6 +2,12 @@ import type { ProjectDatabase } from '../database'
 import { inkwave } from './inkwave'
 import { inventory } from './inventory'
 import { product3d } from './product-3d'
+import { ledger } from './ledger'
+import { crm } from './crm'
+import { projects } from './projects'
+import { booking } from './booking'
+import { recruiting } from './recruiting'
+import { helpdesk } from './helpdesk'
 
 /**
  * A template's database side. Everything runs inside the project's database (a Durable Object in
@@ -20,4 +26,10 @@ export const TEMPLATE_HANDLERS: Record<string, TemplateHandler> = {
   inkwave,
   inventory,
   'product-3d': product3d,
+  ledger,
+  crm,
+  projects,
+  booking,
+  recruiting,
+  helpdesk,
 }

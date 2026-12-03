@@ -82,7 +82,7 @@ function seed(db: ProjectDatabase, now: Date) {
     id: crypto.randomUUID(), created_at, product_id: product.id, part, name, name_en, color, roughness, price_cents, enabled: true,
   }))
   for (const option of options) insert(db, 'product_options', option)
-  for (const [index, name] of ['餐厅灵感 / Dining room', '工作室会客区 / Studio lounge'].entries()) {
+  for (const [index, name] of ['Dining room', 'Studio lounge'].entries()) {
     const selected = [options[index]!, options[4 + index]!]
     const quote = quoteProduct(product, options, { productId: product.id, optionIds: selected.map((o) => o.id), quantity: index ? 6 : 2 })
     const id = insert(db, 'configurations', { created_at, product_id: product.id, name, quantity: quote.quantity, snapshot: JSON.stringify(quote) })
@@ -90,9 +90,9 @@ function seed(db: ProjectDatabase, now: Date) {
     insert(db, 'inquiries', {
       created_at,
       product_id: product.id,
-      contact: index ? '示例工作室 / Sample Studio' : '示例客户 / Sample Customer',
+      contact: index ? 'Sample Studio' : 'Sample Customer',
       contact_info: `sample${index + 1}@example.invalid`,
-      notes: '虚构演示数据 / Fictional sample inquiry',
+      notes: 'Fictional sample inquiry',
       status: index ? 'following' : 'new',
       snapshot: JSON.stringify(quote),
     })

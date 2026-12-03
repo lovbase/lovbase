@@ -4,13 +4,32 @@ import { join } from 'node:path'
 import { templateById, type TemplateId } from '@lovbase/core/templates'
 import { NotFound } from '../../common/errors'
 import type { AppFile } from '../apps/apps.service'
+import { bookingTables } from '@lovbase/core/booking'
+import { crmTables } from '@lovbase/core/crm'
+import { helpdeskTables } from '@lovbase/core/helpdesk'
+import { projectsTables } from '@lovbase/core/projects'
+import { recruitingTables } from '@lovbase/core/recruiting'
 
 // Each template's tables, sample data and commands live in `@lovbase/core/projectdb/templates`,
 // keyed by the same id, and run inside the project's own database.
-const implementations: Record<TemplateId, { demoId: string }> = {
-  inkwave: { demoId: 'templateinkwavev1' },
-  inventory: { demoId: 'templateinventoryv1' },
-  'product-3d': { demoId: 'templateproduct3dv1' },
+type Implementation = {
+  demoId: string
+  /** Bumped whenever the sample data changes, so an existing demo is rebuilt from the new seed. */
+  seedRevision: number
+  /** SQL-backed templates only: the tables the preview reads, in the app's own shape. */
+  tables?: readonly string[]
+}
+
+const implementations: Record<TemplateId, Implementation> = {
+  inkwave: { demoId: 'templateinkwavev1', seedRevision: 1 },
+  inventory: { demoId: 'templateinventoryv1', seedRevision: 2 },
+  'product-3d': { demoId: 'templateproduct3dv1', seedRevision: 2 },
+  ledger: { demoId: 'templateledgerv1', seedRevision: 2 },
+  crm: { demoId: 'templatecrmv1', seedRevision: 1, tables: crmTables },
+  projects: { demoId: 'templateprojectsv1', seedRevision: 1, tables: projectsTables },
+  booking: { demoId: 'templatebookingv1', seedRevision: 1, tables: bookingTables },
+  recruiting: { demoId: 'templaterecruitingv1', seedRevision: 1, tables: recruitingTables },
+  helpdesk: { demoId: 'templatehelpdeskv1', seedRevision: 1, tables: helpdeskTables },
 }
 
 // ── A template's source files ──

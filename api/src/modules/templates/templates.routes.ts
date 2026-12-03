@@ -6,6 +6,7 @@ import { LimitsService } from '../limits/limits.service'
 import { AccountsService } from '../accounts/accounts.service'
 import { InventoryService } from './inventory.service'
 import { Product3dService } from './product-3d.service'
+import { LedgerService } from './ledger.service'
 
 type Commands = { read(projectId: string): Promise<unknown>; command(projectId: string, input: never): Promise<unknown> }
 
@@ -33,3 +34,5 @@ export const inventoryRoutes = (c: Container) =>
   commandRoutes(c, c.get(InventoryService) as unknown as Commands, 'Invalid inventory command')
 export const product3dRoutes = (c: Container) =>
   commandRoutes(c, c.get(Product3dService) as unknown as Commands, 'Invalid product configuration command')
+export const ledgerRoutes = (c: Container) =>
+  commandRoutes(c, c.get(LedgerService) as unknown as Commands, 'Invalid ledger command')

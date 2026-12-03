@@ -53,6 +53,8 @@ import { McpToolsService } from './modules/mcp-server/tools.service'
 import { TemplatesService } from './modules/templates/templates.service'
 import { InventoryService } from './modules/templates/inventory.service'
 import { Product3dService } from './modules/templates/product-3d.service'
+import { LedgerService } from './modules/templates/ledger.service'
+import { CommunityTemplatesService } from './modules/templates/community.service'
 import { WorkerRuntimeService } from './modules/jobs/worker-runtime.service'
 import { ProjectDbService } from './modules/projectdb/project-db.service'
 import { ProjectDataService } from './modules/projectdb/project-data.service'
@@ -73,7 +75,7 @@ export const WEB_PROVIDERS: Token[] = [
   AnalyticsService, EdgeAnalyticsService, BillingService, RefundsService, RatesService, ModelMeterService,
   JobRepository, JobQueueService, FeedbackService, PushService,
   ComposioService, ConnectionsService, SheetImportsService, McpService, AppOperationsService,
-  McpOAuthService, McpToolsService, TemplatesService, InventoryService, Product3dService,
+  McpOAuthService, McpToolsService, TemplatesService, InventoryService, Product3dService, LedgerService, CommunityTemplatesService,
   // Runs jobs and maintenance: in this process locally, from Queue messages and Cron Triggers on Cloudflare.
   WorkerRuntimeService,
 ]

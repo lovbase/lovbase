@@ -58,7 +58,7 @@ export function filesRoutes(c: Container) {
    * appear next to shared projects and on pages their owner is not signed in to. Keys are uuids
    * (covers are versioned by the caller), and nothing but an image is written under these prefixes.
    */
-  const shared = (kind: 'avatar' | 'thumb') => async (ctx: Ctx) => {
+  const shared = (kind: 'avatar' | 'thumb' | 'template') => async (ctx: Ctx) => {
     const key = keyOf(ctx)
     const parsed = key ? parseKey(key) : null
     if (!key || parsed?.kind !== kind) return ctx.text('bad key', 400)
@@ -70,4 +70,6 @@ export function filesRoutes(c: Container) {
     .get('/projects/:projectId/*', attachment)
     .get('/public/avatar/:userId/*', shared('avatar'))
     .get('/public/thumb/:projectId/*', shared('thumb'))
+    // A community template's uploaded cover. Public like a thumb; a new upload gets a new key.
+    .get('/public/template/:templateId/*', shared('template'))
 }

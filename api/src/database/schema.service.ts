@@ -59,7 +59,12 @@ export class SchemaService implements OnModuleInit {
     const current = await this.pool.query(`SELECT value FROM lb_schema_version WHERE id = 1`)
       .then((r) => r.rows[0]?.value as string | undefined, () => undefined)
     if (current === version) return
-    for (const sql of statements) await this.pool.query(sql)
+    for (const sql of statements)
+      await this.pool.query(sql).catch((err) => {
+        // SQLite has no `ADD COLUMN IF NOT EXISTS`: a column added by an earlier run is already there.
+        if (/^\s*ALTER TABLE \S+ ADD COLUMN/i.test(sql) && /duplicate column name/i.test(String(err?.message ?? err))) return
+        throw err
+      })
     await this.pool.query(`CREATE TABLE IF NOT EXISTS lb_schema_version (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)`)
     await this.pool.query(`INSERT INTO lb_schema_version (id, value) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET value = excluded.value`, [version])
     this.log.log('schema ready')

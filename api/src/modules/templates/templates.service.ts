@@ -4,8 +4,10 @@ import { Injectable } from '../../di'
 import { z } from 'zod'
 import { emptyIR } from '@lovbase/core/ir'
 import { planOf } from '@lovbase/core/plans'
-import type { TemplateId } from '@lovbase/core/templates'
+import { templates, type TemplateId } from '@lovbase/core/templates'
+import type { Cell, TemplateRows } from '@lovbase/core/template-data'
 import { InjectPool, type Pool, type Queryable } from '../../database/pool.provider'
+import { bool } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { randomId } from '../../common/ids'
 import { DomainError, NotFound, PlanLimit } from '../../common/errors'
@@ -16,7 +18,7 @@ import { writeSource } from '../apps/source-store'
 import { templateDefinition } from './registry'
 
 export const remixInput = z.object({
-  templateId: z.enum(['inventory', 'product-3d', 'inkwave']),
+  templateId: z.enum(templates.map((t) => t.id) as [TemplateId, ...TemplateId[]]),
   version: z.literal(1),
   name: z.string().trim().min(1).max(80),
   locale: z.enum(['zh', 'en']),
@@ -115,12 +117,14 @@ export class TemplatesService {
   private async buildDemo(template: Template): Promise<string> {
     const demoId = template.demoId
     await this.schema.ready()
-    const exists = await this.pool.query(
-      'SELECT 1 FROM lb_template_instances WHERE project_id=$1 AND demo=1',
+    const prior = await this.pool.query(
+      'SELECT seed_revision FROM lb_template_instances WHERE project_id=$1 AND demo=1',
       [demoId],
     )
-    if (exists.rowCount) return demoId
-    // Leftovers of an attempt that failed part-way.
+    // A demo seeded by an older revision of the sample data is rebuilt under the same id, so links
+    // to it keep working. Copies users made from the old data are theirs and stay as they are.
+    if (prior.rowCount && Number(prior.rows[0].seed_revision) === template.seedRevision) return demoId
+    // Leftovers of an attempt that failed part-way, or the stale demo.
     await this.discard(demoId)
     await this.insertProject(this.pool, demoId, DEMO_OWNER, template.name.en, true)
     // Straight to the database: the demo belongs to no account, so it has no storage to record.
@@ -129,6 +133,31 @@ export class TemplatesService {
     // Written last: its presence is what says the demo is complete.
     await this.insertInstance(this.pool, demoId, DEMO_OWNER, 'en', true, `${template.id}-v${template.version}`, template)
     return demoId
+  }
+
+  /**
+   * The rows of an SQL-backed template, the way its app sees them through the SQL API: app scope,
+   * one consistent read, numbers as numbers and timestamps as ISO strings.
+   */
+  async readTables(projectId: string, templateId: TemplateId): Promise<TemplateRows> {
+    const template = templateDefinition(templateId)
+    if (!template.tables) throw new NotFound('Template version not found')
+    await this.schema.ready()
+    const meta = await this.pool.query(
+      `SELECT p.id, p.owner_id, p.read_only FROM lb_projects p JOIN lb_template_instances t ON t.project_id=p.id
+        WHERE p.id=$1 AND t.template_id=$2`,
+      [projectId, templateId],
+    )
+    const project = meta.rows[0]
+    if (!project) throw new NotFound('template_project_not_found')
+    const ref = { id: String(project.id), owner_id: String(project.owner_id), read_only: bool(project.read_only) }
+    const data: TemplateRows = { readOnly: ref.read_only }
+    for (const table of template.tables) {
+      const result = await this.data.query(ref, `SELECT * FROM "${table}" ORDER BY created_at, id LIMIT 1001`, [], 'app')
+      if (result.rows.length > 1000) throw new DomainError('dataset_too_large')
+      data[table] = result.rows as Record<string, Cell>[]
+    }
+    return data
   }
 
   private async insertProject(c: Queryable, id: string, userId: string, name: string, demo: boolean) {
@@ -142,8 +171,8 @@ export class TemplatesService {
     c: Queryable, id: string, userId: string, locale: string, demo: boolean, requestId: string, template: Template,
   ) {
     await c.query(
-      `INSERT INTO lb_template_instances(project_id,template_id,version,locale,user_id,request_id,demo) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-      [id, template.id, template.version, locale, userId, requestId, demo],
+      `INSERT INTO lb_template_instances(project_id,template_id,version,locale,user_id,request_id,demo,seed_revision) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [id, template.id, template.version, locale, userId, requestId, demo, template.seedRevision],
     )
   }
 

@@ -18,7 +18,7 @@ import { pushRoutes } from '../modules/push/push.routes'
 import { exportsRoutes } from '../modules/entitlements/exports.routes'
 import { billingRoutes } from '../modules/billing/billing.routes'
 import { analyticsEventsRoutes } from '../modules/analytics/events.routes'
-import { inventoryRoutes, product3dRoutes } from '../modules/templates/templates.routes'
+import { inventoryRoutes, ledgerRoutes, product3dRoutes } from '../modules/templates/templates.routes'
 import { dataRoutes } from '../modules/data/data.routes'
 import { mcpServerRoutes } from '../modules/mcp-server/mcp.routes'
 import { ConfigService } from '../config/config.service'
@@ -37,10 +37,11 @@ export function createHttp(c: Container, fallback?: Fallback) {
   if (c.get(ConfigService).mcpServerEnabled) app.route('/', mcpServerRoutes(c))
   // Data API: the generated apps' own endpoints first, then the general workspace routes, whose
   // `OPTIONS /*` preflight would otherwise answer for them. `/w/:id` is the pre-rename path.
-  const events = analyticsEventsRoutes(c), inventory = inventoryRoutes(c), product3d = product3dRoutes(c), data = dataRoutes(c)
+  const events = analyticsEventsRoutes(c), inventory = inventoryRoutes(c), product3d = product3dRoutes(c), ledger = ledgerRoutes(c), data = dataRoutes(c)
   for (const base of ['/api/data/:workspaceId', '/w/:workspaceId']) app.route(`${base}/events`, events)
   app.route('/api/data/:workspaceId/inventory', inventory)
   app.route('/api/data/:workspaceId/product-3d', product3d)
+  app.route('/api/data/:workspaceId/ledger', ledger)
   for (const base of ['/api/data/:workspaceId', '/w/:workspaceId']) app.route(base, data)
 
   const integrations = integrationsRoutes(c)
