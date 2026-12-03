@@ -17,7 +17,8 @@ import { AccessService, type UserCtx } from '../src/modules/auth/access.service'
 import { AppsService } from '../src/modules/apps/apps.service'
 import { ProjectsService } from '../src/modules/projects/projects.service'
 import { ConversationService } from '../src/modules/projects/conversation.service'
-import { SqlService } from '../src/modules/sql/sql.service'
+import { ProjectDatabase } from '@lovbase/core/projectdb'
+import { LocalEngine } from '@lovbase/core/projectdb/local'
 import { JobRepository } from '../src/modules/jobs/job.repository'
 import { sourcePath } from '../src/modules/development/files'
 
@@ -43,6 +44,16 @@ const owner = { user: { id: 'owner', email: 'owner@test.invalid', name: 'Owner',
 const other = { user: { ...owner.user, id: 'other' } } as UserCtx
 let credits = 0, enqueued = 0
 let jobs: JobRepository
+const projectDb = new ProjectDatabase(new LocalEngine(':memory:'))
+let bookmarks = 0
+/** The owner's database: what `ProjectDataService` does around it is tested on its own. */
+const data = {
+  query: async (_project: unknown, sql: string, params: unknown[], scope: 'owner' | 'app') => {
+    const r = projectDb.query(sql,params,{ scope })
+    return r.kind === 'ddl' ? { ...r, bookmark: `b${++bookmarks}` } : r
+  },
+  describe: async () => projectDb.describe(),
+}
 
 beforeAll(async () => {
   await schema.ready()
@@ -50,12 +61,8 @@ beforeAll(async () => {
   await query(`INSERT INTO public.lb_projects(id,owner_id,name,ir,api_token) VALUES
     ('owned','owner','Owned','{"entities":[]}','DO-NOT-EXPOSE'),('foreign','other','Foreign','{"entities":[]}','FOREIGN-SECRET')`)
   await query(`INSERT INTO public.lb_apps(id,project_id,name) VALUES('app','owned','Main'),('foreign-app','foreign','Foreign')`)
-  await query('CREATE SCHEMA p_owned')
-  await query('CREATE TABLE p_owned.items(id integer PRIMARY KEY, label text)')
-  await query("INSERT INTO p_owned.items VALUES(1,'original')")
-  await query('CREATE ROLE ws_owned')
-  await query('GRANT USAGE ON SCHEMA p_owned TO ws_owned')
-  await query('GRANT SELECT,INSERT,UPDATE,DELETE ON p_owned.items TO ws_owned')
+  projectDb.query('CREATE TABLE items(id INTEGER PRIMARY KEY, label TEXT)',[],{ scope:'owner' })
+  projectDb.query("INSERT INTO items VALUES(1,'original')",[],{ scope:'owner' })
   const http = express()
   await new Promise<void>(resolve => { server = http.listen(0,'127.0.0.1',resolve) })
   origin = `http://127.0.0.1:${(server.address() as any).port}`
@@ -63,13 +70,11 @@ beforeAll(async () => {
   oauth = new McpOAuthService(pool,schema,cfg)
   const limits=new LimitsService(pool,cfg,schema)
   const accounts = new AccountsService(pool,schema), apps = new AppsService(pool,schema,limits)
-  const roles = { ensureWorkspaceRole: async () => 'ws_owned' }
-  const projects = new ProjectsService(pool,schema,roles as any,limits)
+  const projects = new ProjectsService(pool,schema,data as any,limits)
   const access = new AccessService({} as any,accounts,projects,apps,cfg)
   jobs = new JobRepository(pool,schema,limits)
-  tools = new McpToolsService(pool,access,accounts,projects,apps,{ write: async (_ctx: unknown,path: string) => ({ ok: true,path,version: 2 }) } as any,new SqlService(pool,pool,limits),roles as any,
+  tools = new McpToolsService(pool,access,accounts,projects,apps,{ write: async (_ctx: unknown,path: string) => ({ ok: true,path,version: 2 }) } as any,data as any,
     { allowRequest: () => true, assertWithinQuota: async () => {} } as any,
-    { parse: (v: unknown) => v, propose: async () => ({ applied: false,needsConfirmation: true,pendingId: 'pending',changes: [] }) } as any,
     { assert: async () => { credits++ } } as any,{ configFor: async () => ({}) } as any,jobs,
     { enqueue: async () => { enqueued++; return true }, cancel: async () => {} } as any,new ConversationService(pool,schema),cfg)
   const values = new Map<any,any>([[ConfigService,cfg],[McpOAuthService,oauth],[McpToolsService,tools]])
@@ -120,7 +125,7 @@ test('discovery, stateless protocol and consent route coexist',async () => {
   const g = await grant(), client = await connect(g.access_token)
   try {
     const list = await client.listTools()
-    expect(list.tools).toHaveLength(19)
+    expect(list.tools).toHaveLength(18)
     expect(list.tools.every(t => t.inputSchema && t.outputSchema)).toBe(true)
     expect(list.tools.find(t => t.name==='query_database')?.annotations?.readOnlyHint).toBe(true)
     expect(list.tools.some(t => /delete_project|delete_app|unpublish/.test(t.name))).toBe(false)
@@ -178,17 +183,19 @@ test('refresh rotates, replay revokes grant, and tokens survive provider reconst
   expect(JSON.stringify(rows.rows)).not.toContain(fresh.access_token)
 })
 
-test('SQL uses database read-only transactions and structure proposals remain pending',async () => {
+test('query_database only reads; execute_database changes rows and the schema, with a bookmark',async () => {
   const g = await grant(), client = await connect(g.access_token)
   try {
     expect((await client.callTool({ name:'query_database',arguments:{projectId:'owned',sql:"UPDATE items SET label='forbidden' WHERE id=1"} })).isError).toBe(true)
     const result = await client.callTool({ name:'query_database',arguments:{projectId:'owned',sql:'SELECT * FROM items'} })
     expect(JSON.stringify(result)).toContain('original')
     expect((await client.callTool({ name:'execute_database',arguments:{projectId:'owned',sql:'UPDATE items SET label=$1 WHERE id=$2',params:['changed',1]} })).isError).not.toBe(true)
-    expect((await client.callTool({ name:'execute_database',arguments:{projectId:'owned',sql:'DROP TABLE items'} })).isError).toBe(true)
-    expect((await client.callTool({ name:'query_database',arguments:{projectId:'owned',sql:'SELECT * FROM public.lb_mcp_tokens'} })).isError).toBe(true)
-    const proposal = await client.callTool({ name:'propose_schema',arguments:{projectId:'owned',ir:{entities:[]}} })
-    expect(proposal.structuredContent).toMatchObject({applied:false,needsConfirmation:true,pendingId:'pending'})
+    expect((await client.callTool({ name:'query_database',arguments:{projectId:'owned',sql:'SELECT * FROM lb_mcp_tokens'} })).isError).toBe(true)
+    const ddl = await client.callTool({ name:'execute_database',arguments:{projectId:'owned',sql:'ALTER TABLE items ADD COLUMN done BOOLEAN NOT NULL DEFAULT 0'} })
+    expect(ddl.structuredContent).toMatchObject({ kind:'ddl', bookmark:'b1' })
+    const schema = await client.callTool({ name:'get_schema',arguments:{projectId:'owned'} })
+    expect((schema.structuredContent as any).ddl).toContain('done BOOLEAN')
+    expect(JSON.stringify((schema.structuredContent as any).ir.entities)).toContain('items.label')
   } finally { await client.close() }
 })
 

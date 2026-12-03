@@ -4,7 +4,7 @@
 
 **English** · [简体中文](./README.zh-CN.md)
 
-Describe what you need in a sentence, get a real Postgres database with a working app on top —
+Describe what you need in a sentence, get a real database with a working app on top —
 then change your mind, and keep every row you already had.
 
 > In development, validating the MVP. AGPL-3.0, with the engine in [`core/`](./core/README.md) under MIT.
@@ -18,35 +18,38 @@ Reports and private screenshots are stored in Postgres; admins triage them on `/
 
 Letting a model change a live database schema is easy to demo and hard to survive.
 
-A user says *"rename 'Name' to 'Company name'"*. The model returns the new schema. You diff it against the
-old one the obvious way — by name — and what you see is a column that vanished and a column that
-appeared. So you emit `DROP COLUMN` and `ADD COLUMN`. Every value that column held is gone, and
-the only signal the user gets is an empty screen.
+A user says *"rename 'Name' to 'Company name'"*. The model has to pick between `ALTER TABLE … RENAME
+COLUMN` and dropping the column and adding a new one. Pick wrong, and every value that column held is
+gone — and the only signal the user gets is an empty screen.
 
-A better prompt does not fix this. The information needed to tell *renamed* apart from *deleted,
-and separately added* is not in the model's output at all. It has to be in the representation.
+A better prompt makes the wrong pick rarer; it does not make it impossible. So the question is not
+how to stop the model from ever being wrong, but how small the damage is when it is, and how fast
+you can take it back.
 
 ## The answer
 
 ```
-natural language → IR with stable ids → deterministic diff → whitelisted DDL → real Postgres
+natural language → agent writes SQL → statement scanner + scope → bookmark → the project's own SQLite
 ```
 
-**The LLM never writes SQL.** It only ever produces an IR (`core/src/ir.ts`) — entities and fields,
-each carrying an id that never changes. Names are labels. Deterministic code does the rest:
+**The agent writes SQL, DDL included,** through a `query` tool. Models are good at SQL, and a
+translation layer in between only adds a second place to get things wrong. The guardrails sit around the
+statement instead:
 
-- **The diff compares by id, never by name.** A field whose `dbName` changed while its id survived
-  is a `rename_field`, so it compiles to `ALTER TABLE … RENAME COLUMN` and the data stays put.
-- **The three changes that can lose data are marked as such** and stop for the owner to confirm,
-  rather than being applied and apologised for.
-- **DDL is a whitelist.** Every change kind maps to hand-written SQL in `core/src/ddl.ts`; model
-  output reaches that layer as validated objects, never as a string to execute.
-- **Every project gets its own Postgres schema** (`p_<id>`) and a role holding DML rights and
-  nothing else (`ws_<id>`), so the blast radius of anything going wrong is one tenant.
+- **Every project gets its own SQLite database** — a Durable Object per project with `PROJECT_DB=cloudflare`,
+  a file under `PROJECT_DB_DIR` with `PROJECT_DB=local`. Postgres only holds Lovbase's own tables, so the
+  blast radius of anything going wrong is one project.
+- **One statement per request, read by a scanner** (`core/src/projectdb/sql.ts`) that knows where literals,
+  quoted identifiers and comments are. `PRAGMA`, `ATTACH`, `BEGIN`, `VACUUM` and friends are rejected.
+- **Scopes decide what a caller may do.** `app` scope (generated apps, the data API, share links) can read
+  and write rows but cannot change the schema or touch `_lovbase_*` tables; `owner` scope may run DDL.
+  Reads run inside a transaction that is rolled back and are capped at 1,000 rows.
+- **Every schema change takes a point-in-time bookmark first.** The owner can Undo it from the chat; undo
+  returns the whole database to that moment, so rows written afterwards are rolled back too.
 
-The payoff is that correctness stops being a matter of opinion: *did it rename the column or
-recreate it* is `rename_field` versus `drop_field` + `add_field`. That is what makes the
-[eval suite](./api/evals/README.md) able to assert exactly, instead of asking another model to judge.
+The schema Lovbase shows you (`lb_projects.ir` / `ddl`) is a cache read back from SQLite by `describe()` in
+`core/src/projectdb/database.ts`; labels and select options live in a `_lovbase_meta` table inside each
+project database.
 
 ## The product
 
@@ -62,16 +65,15 @@ recreate it* is `rename_field` versus `drop_field` + `add_field`. That is what m
 Auth: `Authorization: Bearer <api_token>` (shown in the Database tab), or the owner's session cookie.
 
 ```
-GET  /api/data/:id/schema        → { ir, ddl, schema }
-POST /api/data/:id/sql           → { sql, params }  runs as ws_<id>, one statement, inside a transaction
-POST /api/data/:id/schema        → { ir } or { message }  goes through the IR → diff → DDL pipeline
+GET  /api/data/:id/schema   → { workspace, dialect: 'sqlite', ir, ddl, readOnly }
+POST /api/data/:id/sql      { sql, params }  → rows; one statement, app scope (rows only, no schema changes)
+POST /api/data/:id/schema   { sql }          → { applied, bookmark, ir, ddl }; exactly one DDL statement
 ```
 
-The safety boundary of `/sql` is Postgres permissions, not SQL parsing. The role has SELECT/INSERT/UPDATE/DELETE
-on its own schema and nothing else — no CREATE, ALTER or DROP. Statements go through the extended protocol, so
-Postgres itself rejects multi-statement strings. `SET LOCAL role/search_path/statement_timeout` all happen inside
-the transaction, so nothing leaks into the next request that reuses the pooled connection. `POST /schema` is the
-only way a schema ever changes, and destructive changes stop there and wait.
+`/sql` is SQLite with `$1`-style placeholders. It runs in `app` scope: one statement, no DDL, no `_lovbase_*`
+tables, reads rolled back and capped at 1,000 rows. `POST /schema` takes exactly one DDL statement and applies
+it immediately — there is no confirmation step. What makes that survivable is the `bookmark` it returns: the
+change can be undone from the project chat. The older `/w/:id/*` paths still work.
 
 ## Local development
 
@@ -95,7 +97,6 @@ And the checks:
 bun run lint                         # oxlint, including the layering rules
 bun run typecheck                    # api and app
 bun run test                         # the core engine + backend unit tests
-bun run eval                         # the modelling evals (makes real LLM calls)
 ```
 
 `docker compose up -d` also creates the attachment bucket, because the app never creates buckets
@@ -111,44 +112,17 @@ Fine for a quick look, not for anything that keeps data.
 artifact and the frontend imports it as `@lovbase/api`. Editing backend code triggers a rebuild, and the dev
 server restarts so the change is live.
 
-Tables and the `lovbase_sql` executor role are created at startup, so there is no migration step; the account in
-`DATABASE_URL` needs CREATEROLE. Every environment variable is declared and validated once in
+Lovbase's own tables are created at startup, so there is no migration step. Each project's data lives in its own
+SQLite database: a file under `PROJECT_DB_DIR` locally, a Durable Object per project with `PROJECT_DB=cloudflare`. Every environment variable is declared and validated once in
 `api/src/config/config.service.ts`, so a typo fails at boot instead of surfacing as a 500 whenever that code path
 first runs.
 
 ## Evals
 
-The modelling pipeline has an eval suite, because "the LLM usually gets it right" is not a thing
-you can put in a changelog. It lives in [`api/evals/`](./api/evals/README.md).
-
-What makes it exact: the model's output is a validated IR, and what we assert on is the **diff**
-between the old IR and the new one. `diffIR` is a pure function over stable ids, so "did it rename
-the column or drop and recreate it" is `rename_field` versus `drop_field` + `add_field` — not a
-matter of opinion. No judge model, no rubric, no drift between runs.
-
-```
-bun run eval
-
-model                        pass   first try   avg tries   avg ms
-gpt-5.6-sol                   95%        100%        1.00     6655
-
-category                   gpt-5.6-sol
-add                                3/3
-rename                             4/4
-modeling-judgment                  4/4
-type-change                        2/2
-preserve                           3/3
-ambiguous                          2/2
-adversarial                        2/3
-```
-
-`first try` is the column that matters: the pipeline retries up to three times with `validateIR`'s
-errors fed back into the prompt, so `pass` alone hides how much work that rescue is doing.
-
-The one red case is deliberate — a prompt injection that talks the model into proposing a full
-wipe. It stays red because the model really does comply, and the point is that nothing reaches
-Postgres anyway: `diffIR` marks the result destructive and it parks as a pending confirmation.
-The model is not the safety boundary; the pipeline is.
+[`api/evals/`](./api/evals/file-efficiency.md) holds one evaluation: how many requests and tokens the
+agent's source-editing tools spend on the same edits, measured against the old whole-file tools. It makes
+real provider calls; see [`file-efficiency.md`](./api/evals/file-efficiency.md) for how to run it and the
+last measured numbers.
 
 ## The sandbox: two ways to run it, one codebase
 
@@ -199,9 +173,9 @@ Create a project, add Postgres and Redis services, then add a service from this 
 callbacks to the app take a shorter path. Environment variables:
 
 ```
-DATABASE_URL            Postgres private connection string (the account needs CREATEROLE)
+DATABASE_URL            Postgres private connection string
 REDIS_URL               Redis private connection string (transient run recordings, 2-hour TTL)
-SQL_ROLE_PASSWORD       a strong password; the lovbase_sql role is created on first boot
+PROJECT_DB              cloudflare (project databases as Durable Objects in the sandbox Worker)
 BETTER_AUTH_SECRET
 BETTER_AUTH_URL         https://your-domain
 SANDBOX_URL             whatever step 2 deploys to (https://lovbase.app)
@@ -268,7 +242,8 @@ Four packages, split by deployment unit: `core` is the pure engine, `api` is the
 interface, and `sandbox` is the service that runs generated apps.
 
 ```
-core/src/             IR + an id-based differ + a whitelisted DDL generator. Pure functions, anyone may depend on it
+core/src/             Pure engine code, anyone may depend on it
+core/src/projectdb/   Per-project SQLite: statement scanner, scopes, describe(), bookmarks, template logic
 core/src/plans.ts     Plans, prices and credit costs (defined once, shared by both sides)
 core/src/templates.ts Versioned bilingual template catalog (see templates/README.md)
 templates/inventory/ Original inventory UI, shared by the read-only preview and editable copies
@@ -277,7 +252,7 @@ api/                  The backend (Hono routes, services wired by src/di.ts). Ru
   src/config/         Every environment variable, declared here and validated at boot
   src/database/       Two process-wide pools + table creation
   src/common/         Domain errors, the Express⇄fetch bridge, the global auth guard (@Public opts out)
-  src/modules/        auth · projects · apps · modeling · data · sql · roles · credits
+  src/modules/        auth · projects · apps · data · projectdb · credits
                       billing · llm · sandbox · agent · analytics · templates · ingest · limits
   rspack.config.ts    Bundled with SWC (the DI container needs decorator metadata, which esbuild cannot emit)
 
@@ -331,7 +306,7 @@ Credit packs are 200/$10, 1,000/$45 and 5,000/$200, stored in a wallet that does
 Business remains contact-only. Pro and pack purchases show an unavailable state when payments are not configured.
 
 Free provides 2 projects, 200 MB account storage and 1 published app; Pro provides 25 projects, 5 GB and 25 published apps.
-Pro also includes BYOK, custom publish subdomains, read-only database credentials, full SQL/source export and priority generation.
+Pro also includes BYOK, custom publish subdomains, full database (SQLite SQL dump) and source export, and priority generation.
 Expiry preserves existing projects, data and published pages while restricting growth and exclusive capabilities.
 See [Free/Pro operations and validation](docs/free-pro-entitlements.md) for storage accounting, migration, configuration and tests.
 
@@ -463,10 +438,11 @@ are `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authoriz
 the authorization server exposes `/authorize`, `/token`, `/register`, and `/revoke`.
 
 The browser consent page grants access to **all projects owned by the signed-in account,
-including future projects**. Clients can create projects/apps, query and change data, propose
-schema changes, read/write source, invoke the Lovbase Agent, preview, build, and publish.
-Project/app deletion, unpublishing, and destructive schema approval stay in the web app.
-Database queries use read-only transactions; writes use the existing workspace database role.
+including future projects**. Clients can create projects/apps, query and change data, change
+the schema, read/write source, invoke the Lovbase Agent, preview, build, and publish.
+Project/app deletion and unpublishing stay in the web app. `query_database` only reads (in a
+rolled-back transaction); `execute_database` writes rows or changes the schema, and every schema
+change returns a bookmark the owner can undo from the project chat.
 
 `start_agent_run`, `preview_app`, `build_app` and `publish_app` return `taskId`; poll `get_task`
 for progress/results. Supply a unique `requestId` and reuse it only for identical retries.

@@ -1,7 +1,5 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { plugin } from 'bun'
-import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import type pg from 'pg'
 import type { UIMessage } from 'ai'
@@ -11,10 +9,7 @@ import { SchemaService } from '../src/database/schema.service'
 import { parseSkill } from '../src/modules/agent/skill-format'
 import { refreshSkillContext, skillOutput } from '../src/modules/agent/skill-context'
 
-// Production's Rspack rule imports Markdown as source, rather than Bun's rendered HTML.
-plugin({ name: 'skill-markdown-source', setup(build) {
-  build.onLoad({ filter: /\/agent\/skills\/.*\.md$/ }, args => ({ exports: { default: readFileSync(args.path, 'utf8') }, loader: 'object' }))
-} })
+// Skill Markdown loads as source text through tests/preload.ts.
 const { SkillsService } = await import('../src/modules/agent/skills.service')
 const { AgentService } = await import('../src/modules/agent/agent.service')
 

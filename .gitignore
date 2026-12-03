@@ -18,3 +18,6 @@ templates/inkwave/public/game/vendor/lovbase-ui.js
 
 # Local browser automation output
 /.playwright-cli/
+
+# Local project databases (PROJECT_DB=local)
+.data/

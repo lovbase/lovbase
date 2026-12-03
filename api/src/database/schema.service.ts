@@ -48,6 +48,9 @@ export class SchemaService implements OnModuleInit {
       await this.pool.query(`CREATE INDEX IF NOT EXISTS lb_projects_owner ON public.lb_projects(owner_id)`)
       await this.pool.query(`ALTER TABLE public.lb_projects ADD COLUMN IF NOT EXISTS api_token text UNIQUE`)
       await this.pool.query(`ALTER TABLE public.lb_projects ADD COLUMN IF NOT EXISTS read_only boolean NOT NULL DEFAULT false`)
+      // The project database's DDL as last read back from it; `ir` is its entity view. Both are a
+      // cache of what the project's own SQLite database contains (see ProjectDataService.refresh).
+      await this.pool.query(`ALTER TABLE public.lb_projects ADD COLUMN IF NOT EXISTS ddl text NOT NULL DEFAULT ''`)
       // A workspace (project) owns the data; it can have many apps (frontends), each with its own sandbox.
       await this.pool.query(`CREATE TABLE IF NOT EXISTS public.lb_apps (
         id text PRIMARY KEY,
@@ -283,14 +286,8 @@ export class SchemaService implements OnModuleInit {
         llm_model text,
         updated_at timestamptz NOT NULL DEFAULT now()
       )`)
-      await this.pool.query(`CREATE TABLE IF NOT EXISTS public.lb_pending (
-        id text PRIMARY KEY,
-        project_id text NOT NULL REFERENCES public.lb_projects(id) ON DELETE CASCADE,
-        next_ir jsonb NOT NULL,
-        changes jsonb NOT NULL,
-        created_at timestamptz NOT NULL DEFAULT now()
-      )`)
-      await this.pool.query(`ALTER TABLE public.lb_pending ADD COLUMN IF NOT EXISTS base_ir jsonb`)
+      // Pending schema proposals ended with the IR pipeline: schema changes now apply at once and undo by bookmark.
+      await this.pool.query('DROP TABLE IF EXISTS public.lb_pending')
     for (const sql of templateSchema) await this.pool.query(sql)
     for (const sql of skillsSchema) await this.pool.query(sql)
     for (const sql of integrationSchema) await this.pool.query(sql)

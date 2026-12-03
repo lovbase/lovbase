@@ -65,7 +65,7 @@ async function fixture() {
     } },
     billingPortal: { sessions: { create: async () => ({ url: 'https://billing.stripe.com/test_portal' }) } },
   }
-  const service = new BillingService(pool, cfg, schema, {reconcile:async()=>{}} as any, {refreshPriorities:async()=>{}} as any)
+  const service = new BillingService(pool, cfg, schema, {refreshPriorities:async()=>{}} as any)
   Object.assign(service, { client: fake })
   function event(type: string, object: any, eventId = `evt_${++sequence}`) { return { id: eventId, type, livemode: false, data: { object } } as Stripe.Event }
   function paidSubscription(yearly = false) {
@@ -85,7 +85,7 @@ test('wrong-mode signed webhooks and direct application cannot touch the ledger'
   const payload = JSON.stringify(event)
   const sdk = new Stripe('sk_test_fixture')
   const header = await sdk.webhooks.generateTestHeaderStringAsync({ payload, secret: 'whsec_fixture' })
-  const verifier = new BillingService(pool, cfg, schema, {} as any, {} as any)
+  const verifier = new BillingService(pool, cfg, schema, {} as any)
   await expect(verifier.parseWebhook(Buffer.from(payload), header)).rejects.toThrow('mode mismatch')
   expect((await query('SELECT id FROM public.lb_billing_events WHERE id=$1', [event.id])).rowCount).toBe(0)
 })
@@ -100,21 +100,19 @@ test('an existing customer must match the verified account and mode', async () =
 test('post-commit sync failure stays durable and duplicate delivery can recover it', async () => {
   const f = await fixture()
   f.paidSubscription()
-  let failures = 1, direct = 0, queue = 0
+  let failures = 1, queue = 0
   Object.assign(f.service, {
-    direct: { reconcile: async () => { direct++; if (failures-- > 0) throw new Error('database unavailable') } },
-    queues: { refreshPriorities: async () => { queue++ } },
+    queues: { refreshPriorities: async () => { queue++; if (failures-- > 0) throw new Error('redis unavailable') } },
   })
   const event = f.event('invoice.paid', { customer: f.customer })
   expect(await f.service.apply(event)).toBe(true)
   expect((await query('SELECT attempts FROM public.lb_billing_sync WHERE user_id=$1', [f.id])).rows[0].attempts).toBe(1)
   expect(await f.service.apply(event)).toBe(false)
-  expect(direct).toBe(2)
-  expect(queue).toBe(1)
+  expect(queue).toBe(2)
   expect((await query('SELECT * FROM public.lb_billing_sync WHERE user_id=$1', [f.id])).rowCount).toBe(0)
 })
 
-test('worker retry recovers queue failure after the direct-role update succeeded', async () => {
+test('worker retry recovers a queue priority failure', async () => {
   const f = await fixture()
   f.paidSubscription()
   let failures = 1
@@ -335,7 +333,7 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
 
 test('official SDK checks raw bytes, timestamp tolerance, multiple signatures and malformed JSON', async () => {
   const sdk = new Stripe('sk_test_signature')
-  const service = new BillingService(pool, cfg, schema, {reconcile:async()=>{}} as any, {refreshPriorities:async()=>{}} as any)
+  const service = new BillingService(pool, cfg, schema, {refreshPriorities:async()=>{}} as any)
   const payload = JSON.stringify({ id: 'evt_signed', object: 'event', livemode: false, type: 'invoice.paid', data: { object: {} } })
   const header = await sdk.webhooks.generateTestHeaderStringAsync({ payload, secret: 'whsec_fixture' })
   expect((await service.parseWebhook(Buffer.from(payload), `v1=invalid,${header}`)).id).toBe('evt_signed')

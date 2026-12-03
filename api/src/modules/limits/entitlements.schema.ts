@@ -20,9 +20,7 @@ export const entitlementsSchema = [
   `CREATE TABLE IF NOT EXISTS public.lb_publish_reservations (
     app_id text PRIMARY KEY REFERENCES public.lb_apps(id) ON DELETE CASCADE,
     user_id text NOT NULL REFERENCES public."user"(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS public.lb_direct_connections (
-    project_id text PRIMARY KEY REFERENCES public.lb_projects(id) ON DELETE CASCADE,
-    role_name text NOT NULL UNIQUE, enabled boolean NOT NULL DEFAULT true, updated_at timestamptz NOT NULL DEFAULT now())`,
+  `DROP TABLE IF EXISTS public.lb_direct_connections`,
   `ALTER TABLE public.lb_credits ADD COLUMN IF NOT EXISTS idempotency_key text`,
   `CREATE UNIQUE INDEX IF NOT EXISTS lb_credit_idempotency ON public.lb_credits(idempotency_key) WHERE idempotency_key IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS public.lb_model_requests (

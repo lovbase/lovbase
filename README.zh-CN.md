@@ -4,7 +4,7 @@
 
 [English](./README.md) · **简体中文**
 
-一句话生成真实的 Postgres 数据库和可用的应用,改需求时已有数据一行不丢。
+一句话生成真实的数据库和可用的应用,改需求时已有数据一行不丢。
 
 > MVP 验证中。AGPL-3.0,引擎部分 [`core/`](./core/README.md) 用 MIT。
 
@@ -12,33 +12,33 @@
 
 让模型去改一个有数据的数据库结构,演示很容易,活下来很难。
 
-用户说「把"名称"改成"公司全称"」。模型返回新结构。你用最自然的方式去 diff——按名字比——
-看到的是一个字段消失了、一个字段出现了。于是你发出 `DROP COLUMN` 和 `ADD COLUMN`。
-这一列的数据全没了,而用户得到的唯一提示是一个空白页面。
+用户说「把"名称"改成"公司全称"」。模型得在 `ALTER TABLE … RENAME COLUMN` 和「删掉这一列再加一列」
+之间做选择。选错了,这一列的数据全没了,而用户得到的唯一提示是一个空白页面。
 
-**把 prompt 写得更好并不能解决它。** 区分「改名」和「删了一个、又加了一个」所需要的信息,
-根本不在模型的输出里。它必须在表示形式里。
+**把 prompt 写得更好只能让选错更少见,不能让它不可能。** 所以真正的问题不是怎么让模型永远不出错,
+而是出错时损失有多小、能多快撤回。
 
 ## 答案
 
 ```
-自然语言 → 带稳定 ID 的 IR → 确定性 diff → 白名单 DDL → 真实 Postgres
+自然语言 → agent 直接写 SQL → 语句扫描 + 权限范围 → 书签 → 项目自己的 SQLite
 ```
 
-**LLM 从不直接写 SQL。** 它只产出一份 IR(`core/src/ir.ts`)——实体和字段,每个都带一个永不改变的 ID。
-名字只是标签。剩下的全由确定性代码完成:
+**agent 直接写 SQL,包括 DDL,** 通过 `query` 工具执行。模型本来就擅长 SQL,中间再加一层翻译
+只会多一个出错的地方。护栏放在语句周围:
 
-- **diff 按 ID 比,不按名字比。** 一个 `dbName` 变了但 ID 还在的字段就是 `rename_field`,
-  编译出来是 `ALTER TABLE … RENAME COLUMN`,数据原地不动。
-- **三种会丢数据的变更被显式标记**,停下来等 workspace 主人确认,而不是先执行再道歉。
-- **DDL 是白名单。** 每一种变更都对应 `core/src/ddl.ts` 里手写的 SQL;模型的输出到这一层时
-  是校验过的对象,不是一段待执行的字符串。
-- **每个项目一个独立 Postgres schema**(`p_<id>`)+ 一个只有 DML 权限的角色(`ws_<id>`),
-  任何东西出问题,影响范围就是一个租户。
+- **每个项目一个独立的 SQLite 数据库**——`PROJECT_DB=cloudflare` 时是每个项目一个 Durable Object,
+  `PROJECT_DB=local` 时是 `PROJECT_DB_DIR` 下的一个文件。Postgres 只存 Lovbase 自己的平台表,
+  任何东西出问题,影响范围就是一个项目。
+- **一次请求一条语句,由扫描器把关**(`core/src/projectdb/sql.ts`):它认得字符串字面量、带引号的
+  标识符和注释。`PRAGMA`、`ATTACH`、`BEGIN`、`VACUUM` 等一律拒绝。
+- **权限范围决定调用方能做什么。** `app` 范围(生成的应用、数据 API、分享链接)只能读写行,不能改结构,
+  也碰不到 `_lovbase_*` 表;`owner` 范围才能执行 DDL。读取在一个最终回滚的事务里执行,最多返回 1000 行。
+- **每次结构变更前先打一个时间点书签。** 主人可以在对话里一键撤销;撤销会把整个数据库恢复到那一刻,
+  之后写入的行也会一起回退。
 
-这样做的回报是:**正确性不再是主观判断。**「它到底是改名了还是重建了」是 `rename_field` 对
-`drop_field` + `add_field`。这正是 [eval 套件](./api/evals/README.md) 能做精确断言、
-而不需要另一个模型当裁判的原因。
+Lovbase 展示给你的结构(`lb_projects.ir` / `ddl`)只是缓存,由 `core/src/projectdb/database.ts` 的
+`describe()` 从 SQLite 读回;字段标签和下拉选项存在每个项目库里的 `_lovbase_meta` 表中。
 
 ## 产品面
 
@@ -60,14 +60,14 @@
 鉴权:`Authorization: Bearer <api_token>`(Database tab 里能看到),或主人的登录态。
 
 ```
-GET  /api/data/:id/schema        → { ir, ddl, schema }
-POST /api/data/:id/sql           → { sql, params }  以 ws_<id> 角色、单条语句、事务内执行
-POST /api/data/:id/schema        → { ir } 或 { message }  走 IR → diff → DDL 管线
+GET  /api/data/:id/schema   → { workspace, dialect: 'sqlite', ir, ddl, readOnly }
+POST /api/data/:id/sql      { sql, params }  → 行数据;单条语句,app 范围(只读写行,不能改结构)
+POST /api/data/:id/schema   { sql }          → { applied, bookmark, ir, ddl };恰好一条 DDL
 ```
 
-`/sql` 的安全边界在 Postgres 权限,不在 SQL 解析:角色只有自己 schema 的 SELECT/INSERT/UPDATE/DELETE,
-没有 CREATE/ALTER/DROP;走扩展协议所以一次只能一条语句;`SET LOCAL role/search_path/statement_timeout`
-都在事务内,不会泄漏到连接池的下一个请求。改结构只有 `POST /schema` 这一条路,破坏性变更停在待确认。
+`/sql` 是 SQLite,占位符仍用 `$1` 写法。它以 `app` 范围执行:单条语句,不能执行 DDL,不能访问
+`_lovbase_*` 表,读取在回滚事务里执行并最多返回 1000 行。`POST /schema` 只接受一条 DDL,立即生效,
+没有确认这一步;让它可以承受的是返回的 `bookmark`:这次变更可以在项目对话里撤销。旧的 `/w/:id/*` 路径仍然可用。
 
 ## 本地开发
 
@@ -91,7 +91,6 @@ bun run dev                          # rspack 监听 api/ + vite dev,http://loca
 bun run lint                         # oxlint(含分层规则)
 bun run typecheck                    # api + app 的类型检查
 bun run test                         # core 引擎 + 后端单测
-bun run eval                         # 建模管线的 eval(会真的调模型)
 ```
 
 `docker compose up -d` 会顺带把附件桶建好——应用自己从不建桶,生产环境那是面板上的一次性动作,
@@ -104,41 +103,16 @@ bun run eval                         # 建模管线的 eval(会真的调模型)
 `bun run dev` 会先把 `api/` 打一次包,再并行跑 rspack watch 和 vite——后端是编译产物,前端从 `@lovbase/api`
 引它。改后端代码时 rspack 重新打包,vite 会跟着重载。
 
-启动时自动建表、建 `lovbase_sql` 执行角色;要求 `DATABASE_URL` 的账号有 CREATEROLE。
+启动时自动建平台自己的表。每个项目的数据在它自己的 SQLite 数据库里:本地是 `PROJECT_DB_DIR` 下的文件,
+`PROJECT_DB=cloudflare` 时是每个项目一个 Durable Object。
 环境变量在 `api/src/config/config.service.ts` 里集中声明并在启动时校验一次,填错的变量在启动就报错,
 不会等到某条代码路径跑到才 500。
 
 ## Eval
 
-建模管线有一套 eval,因为"模型大部分时候是对的"这种话没法写进 changelog。在
-[`api/evals/`](./api/evals/README.md)。
-
-它能做到**精确断言**的原因:模型的输出是一份校验过的 IR,而我们断言的是新旧 IR 之间的 **diff**。
-`diffIR` 是基于稳定 ID 的纯函数,所以"它到底是改名了,还是删了重建"是 `rename_field` 对
-`drop_field` + `add_field`,不是主观判断。不需要裁判模型、不需要评分标准、每次跑结果一致。
-
-```
-bun run eval
-
-model                        pass   first try   avg tries   avg ms
-gpt-5.6-sol                   95%        100%        1.00     6655
-
-category                   gpt-5.6-sol
-add                                3/3
-rename                             4/4
-modeling-judgment                  4/4
-type-change                        2/2
-preserve                           3/3
-ambiguous                          2/2
-adversarial                        2/3
-```
-
-真正要看的是 `first try`:管线最多重试三次,把 `validateIR` 的报错回喂给模型,所以光看 `pass`
-会掩盖这个重试救回了多少。
-
-唯一那条红是故意留的——一个把模型说服去提议清空所有表的注入。它保持红,是因为模型确实会照做,
-而重点在于这件事到不了 Postgres:`diffIR` 会把结果标成破坏性变更,停在待确认。
-**模型不是安全边界,管线才是。**
+[`api/evals/`](./api/evals/file-efficiency.md) 里只有一项评测:agent 改代码的工具在同样的修改上花了
+多少次请求和多少 token,并与旧的整文件读写工具对比。它会真的调用模型;运行方式和最近一次的测量结果见
+[`file-efficiency.md`](./api/evals/file-efficiency.md)。
 
 ## 沙箱:两种运行方式,同一份代码
 
@@ -182,9 +156,9 @@ docker compose -f docker-compose.private.yml up -d                     # app + p
 Railway 的区域选离 Cloudflare 容器近的,沙箱回调主应用的那条链路会短一些。环境变量:
 
 ```
-DATABASE_URL            Postgres 的私网连接串(账号要有 CREATEROLE)
+DATABASE_URL            Postgres 的私网连接串
 REDIS_URL               Redis 的私网连接串(运行增量记录,默认保留 2 小时)
-SQL_ROLE_PASSWORD       强密码;首次启动自动建 lovbase_sql 角色
+PROJECT_DB              cloudflare(项目数据库作为 sandbox Worker 里的 Durable Object)
 BETTER_AUTH_SECRET
 BETTER_AUTH_URL         https://你的域名
 SANDBOX_URL             第 2 步部署出来的地址(https://lovbase.app)
@@ -244,7 +218,8 @@ Pro 订阅和额度包通过 Stripe Checkout 收款，Business 保留联系入�
 四个包,按部署单元拆:`core` 是纯函数引擎,`api` 是后端,`app` 是界面,`sandbox` 是跑生成应用的服务。
 
 ```
-core/src/             IR + 基于稳定 ID 的 differ + 白名单 DDL 生成器。纯函数,谁都能依赖
+core/src/             纯引擎代码,谁都能依赖
+core/src/projectdb/   每个项目的 SQLite:语句扫描、权限范围、describe()、书签、模板业务逻辑
 core/src/plans.ts     套餐、价格、额度成本(前后端共用的唯一定义)
 core/src/templates.ts 带版本号的中英文模板目录（见 templates/README.md）
 templates/inventory/ 原创库存应用，供只读预览和可编辑副本共用
@@ -253,7 +228,7 @@ api/                  后端(Hono 路由 + src/di.ts 组装的服务)。可以�
   src/config/         所有环境变量在这里声明 + 启动时校验一次
   src/database/       两个进程级连接池 + 建表
   src/common/         领域错误、Express⇄fetch 桥、全局鉴权守卫(@Public 才放行)
-  src/modules/        auth · projects · apps · modeling · data · sql · roles · credits
+  src/modules/        auth · projects · apps · data · projectdb · credits
                       billing · llm · sandbox · agent · analytics · templates · ingest · limits
   rspack.config.ts    SWC 打包(Nest 的 DI 需要 decorator metadata,esbuild 给不了)
 
@@ -303,7 +278,7 @@ Pro 支持 $25/月或 $240/年，两种方式均每月提供 500 额度，年付
 Business 继续登记联系意向。未配置支付时，Pro 和额度包购买入口显示暂未开放。
 
 Free 为 2 个项目、账号总存储 200 MB、1 个发布应用；Pro 为 25 个项目、5 GB、25 个发布应用。
-Pro 包含 BYOK、自选发布子域名、数据库只读直连、完整 SQL/源码导出和优先生成队列。
+Pro 包含 BYOK、自选发布子域名、完整数据库导出(SQLite SQL)与源码导出,以及优先生成队列。
 到期保留现有项目、数据和已发布页面，按 Free 限制新增与写入，并停用 Pro 专属能力。
 配置、回填、校准及验证方式见 [Free/Pro 运维说明](docs/free-pro-entitlements.md)。
 
@@ -437,8 +412,9 @@ VS Code 将 `mcpServers` 改为 `servers`，并为服务器增加 `"type": "http
 授权端点为 `/authorize`、`/token`、`/register`、`/revoke`。
 
 在浏览器登录并同意后，客户端可以访问**当前及未来由自己拥有的全部项目**，包括创建项目和应用、
-查询及修改数据、提交表结构、读取和编辑代码、调用 Agent、预览、构建和发布。删除项目、删除应用、
-下线应用和确认破坏性表结构变更仍在网页完成。查询使用数据库只读事务，写入沿用工作区数据库角色。
+查询及修改数据、修改表结构、读取和编辑代码、调用 Agent、预览、构建和发布。删除项目、删除应用、
+下线应用仍在网页完成。`query_database` 只读(在回滚事务里执行);`execute_database` 写入行或修改表结构,
+每次结构变更都会返回一个书签,主人可在项目对话里撤销。
 
 `start_agent_run`、`preview_app`、`build_app`、`publish_app` 返回 `taskId`，使用 `get_task`
 查询状态及结果。提交时提供唯一 `requestId`，只有完全相同的重试才能复用。Agent 使用项目已有对话

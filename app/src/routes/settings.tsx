@@ -189,7 +189,7 @@ function Account() {
             <section className="rounded-xl border border-edge p-5 space-y-4">
               <div>
                 <p className="text-[14px] font-medium">{t('nav.upgrade', 'Upgrade')}</p>
-                <p className="text-[12.5px] text-fg-dim mt-0.5">{t('account.upgradeHint', 'Not enough credits, or you want more projects, a direct database connection and a custom domain.')}</p>
+                <p className="text-[12.5px] text-fg-dim mt-0.5">{t('account.upgradeHint', 'Not enough credits, or you want more projects, full data export and a custom domain.')}</p>
               </div>
               {d.subscription.hasCustomer && d.billing.enabled && <Button variant="ghost" onClick={() => portal().then(r => { location.href = r.url }).catch(e => dialogs.alert({ title: t('dialog.error', 'Something went wrong'), description: e.message }))}>{t('account.manage', 'Manage subscription')}</Button>}
               <UpgradeButton plan={d.user.plan} source="settings" className="inline-flex items-center justify-center h-9 px-4 rounded-lg bg-accent text-on-accent text-[13px] font-medium">

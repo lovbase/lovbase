@@ -7,10 +7,13 @@ import { servePublished } from './published-static'
 import { verifySnapshotHost } from './snapshot-auth'
 import puppeteer from '@cloudflare/puppeteer'
 import { mimeFor, shq, type SandboxBackend, type SandboxCtx, type StaticStore } from './backend'
-export { Sandbox }
+import { ProjectDb } from './project-db'
+import type { DbOp } from '@lovbase/core/projectdb'
+export { Sandbox, ProjectDb }
 
 type Env = {
   Sandbox: DurableObjectNamespace<Sandbox>
+  ProjectDb: DurableObjectNamespace<ProjectDb>
   LOVBASE_API_URL: string
   LOVBASE_PUBLIC_API_URL: string
   SANDBOX_HTTP_PROXY?: string
@@ -38,15 +41,16 @@ const APP = '/workspace/app'
  * namespace it is handed, and a fresh proxy per request would miss that cache every time.
  */
 const PLACEMENT: DurableObjectLocationHint = 'wnam'
-const placed = new WeakMap<DurableObjectNamespace<Sandbox>, DurableObjectNamespace<Sandbox>>()
-function nearTheApp(ns: DurableObjectNamespace<Sandbox>): DurableObjectNamespace<Sandbox> {
-  let p = placed.get(ns)
+const placed = new WeakMap<object, object>()
+function nearTheApp<T extends object>(ns: T): T {
+  let p = placed.get(ns) as T | undefined
   if (!p) {
     p = new Proxy(ns, {
       get(target, prop, receiver) {
         if (prop === 'get') {
+          const get = (target as unknown as DurableObjectNamespace).get.bind(target)
           return (id: DurableObjectId, opts?: DurableObjectNamespaceGetDurableObjectOptions) =>
-            target.get(id, { ...opts, locationHint: opts?.locationHint ?? PLACEMENT })
+            get(id, { ...opts, locationHint: opts?.locationHint ?? PLACEMENT })
         }
         const v = Reflect.get(target, prop, receiver)
         return typeof v === 'function' ? v.bind(target) : v
@@ -84,6 +88,28 @@ const app = new Hono<{ Bindings: Env; Variables: { sandbox: SandboxCtx } }>()
     }
     return (await servePublished(c.env.APPS, url.hostname.split('.')[0]!, url.pathname)) ?? next()
   })
+  // Project databases: one Durable Object each, spoken to with `DbOp` messages. Internal only.
+  .post('/db/:projectId', async (c) => {
+    if (c.req.header('authorization') !== `Bearer ${c.env.INTERNAL_TOKEN}`) return c.json({ error: 'unauthorized' }, 401)
+    const projectId = c.req.param('projectId')
+    if (!/^[a-z0-9]{1,40}$/.test(projectId)) return c.json({ error: 'bad project' }, 400)
+    const stub = nearTheApp(c.env.ProjectDb).get(c.env.ProjectDb.idFromName(projectId))
+    const m = await c.req.json<DbOp | { op: 'bookmark' } | { op: 'restore'; bookmark: string } | { op: 'destroy' }>()
+    try {
+      if (m.op === 'bookmark') return c.json({ result: await stub.bookmark() })
+      if (m.op === 'destroy') { await stub.destroy(); return c.json({ result: null }) }
+      if (m.op === 'restore') {
+        // The object aborts itself to apply the bookmark; the call reports that as an error.
+        await stub.restore(m.bookmark).catch(() => {})
+        return c.json({ result: null })
+      }
+      const reply = await stub.call(m)
+      const status = 'error' in reply ? reply.status : 200
+      return new Response(JSON.stringify(reply, blobs), { status, headers: { 'content-type': 'application/json' } })
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err), status: 500 }, 500)
+    }
+  })
   .use('*', async (c, next) => {
     const env = c.env
     c.set('sandbox', {
@@ -103,6 +129,16 @@ const app = new Hono<{ Bindings: Env; Variables: { sandbox: SandboxCtx } }>()
   .onError(onError)
 
 export default app
+
+/** BLOB columns travel as `{ "$base64": "…" }`. */
+function blobs(_key: string, value: unknown) {
+  if (value instanceof Uint8Array) {
+    let s = ''
+    for (const b of value) s += String.fromCharCode(b)
+    return { $base64: btoa(s) }
+  }
+  return value
+}
 
 /**
  * One card-sized PNG of a published app.

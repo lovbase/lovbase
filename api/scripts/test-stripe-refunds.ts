@@ -32,9 +32,9 @@ try {
   pool = new Pool({ connectionString: base.href })
   const cfg = ConfigService.of(process.env), schema = new SchemaService(pool)
   await schema.ready()
-  const direct = { reconcile: async () => {} }, queues = { refreshPriorities: async () => {} }
-  const refunds = new RefundsService(pool, cfg, schema, direct as any, queues as any)
-  const billing = new BillingService(pool, cfg, schema, direct as any, queues as any, refunds)
+  const queues = { refreshPriorities: async () => {} }
+  const refunds = new RefundsService(pool, cfg, schema, queues as any)
+  const billing = new BillingService(pool, cfg, schema, queues as any, refunds)
   const credits = new CreditsService(pool, schema), userId = randomUUID()
   const pm = await stripe.paymentMethods.create({ type: 'card', card: { token: 'tok_visa' } })
   const customer = await stripe.customers.create({ payment_method: pm.id, invoice_settings: { default_payment_method: pm.id }, metadata: { lovbase_refund_regression: userId } })

@@ -1,6 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { useServerFn } from '@tanstack/react-start'
-import type { IR } from '@lovbase/core/ir'
 import { agentPreview, appDelete, appRename, appRuntime, type getProjectState } from '../functions'
 
 /** How long a hidden tab keeps its live preview — and with it, a container — before letting go. */
@@ -286,13 +285,20 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
                   } />
         )}
         <Suspense fallback={<div className="h-full grid place-items-center"><LogoLoader size={32} /></div>}>
-          {pane === 'database' && <DatabasePane projectId={projectId} apiToken={state.project.apiToken} refreshKey={state.ir.entities.length} />}
+          {pane === 'database' && <DatabasePane projectId={projectId} apiToken={state.project.apiToken} refreshKey={hashOf(state.ddl)} />}
           {pane === 'analytics' && <AnalyticsPane projectId={projectId} />}
-          {pane === 'code' && <CodePane key={appId} projectId={projectId} appId={appId} ir={state.ir as IR} ddl={state.ddl} onSaved={() => setNonce((n) => n + 1)} openFile={focus?.pane === 'code' ? focus : null} />}
+          {pane === 'code' && <CodePane key={appId} projectId={projectId} appId={appId} ddl={state.ddl} onSaved={() => setNonce((n) => n + 1)} openFile={focus?.pane === 'code' ? focus : null} />}
         </Suspense>
       </div>
     </div>
   )
+}
+
+/** A number that changes whenever the schema does, so the database pane reloads its catalog. */
+function hashOf(text: string): number {
+  let h = 0
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0
+  return h
 }
 
 const RefreshIcon = ({ spinning }: { spinning?: boolean }) => (

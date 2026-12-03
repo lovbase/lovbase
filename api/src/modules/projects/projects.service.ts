@@ -5,24 +5,21 @@ import { Injectable } from '../../di'
 import type pg from 'pg'
 import { emptyIR } from '@lovbase/core/ir'
 import { DEFAULT_APP_NAME } from '../apps/apps.service'
-import { qi } from '@lovbase/core/ddl'
 import { InjectPool } from '../../database/pool.provider'
 import { SchemaService } from '../../database/schema.service'
-import { RolesService, schemaFor } from '../roles/roles.service'
+import { ProjectDataService } from '../projectdb/project-data.service'
 import { randomId } from '../../common/ids'
 import { planOf } from '@lovbase/core/plans'
 import { PlanLimit } from '../../common/errors'
 import { NotFound } from '../../common/errors'
 import type { LogEntry, Project } from './project.types'
 
-export { schemaFor }
-
 @Injectable()
 export class ProjectsService {
   constructor(
     @InjectPool() private readonly pool: pg.Pool,
     private readonly schema: SchemaService,
-    private readonly roles: RolesService,
+    private readonly data: ProjectDataService,
     private readonly limits: LimitsService,
   ) {}
 
@@ -30,7 +27,7 @@ export class ProjectsService {
     return this.create(ctx.user.id)
   }
 
-  /** Creates the row and schema atomically. Owner quota checks share this transaction. */
+  /** Creates the row. Its database comes into being on first use. Owner quota checks share this transaction. */
   async create(ownerId: string, fixedId?: string): Promise<Project> {
     await this.schema.ready()
     const id = fixedId ?? 'a' + randomId(11)
@@ -44,7 +41,6 @@ export class ProjectsService {
       if (count.rows[0].n >= planOf(effectivePlan(account.rows[0] ?? { plan: 'free' })).projects) throw new PlanLimit('Project limit reached')
       await this.limits.lock(client,ownerId)
       await this.limits.assertAccount(ownerId,client)
-      await client.query(`CREATE SCHEMA ${qi(schemaFor(id))}`)
       const r = await client.query(
         `INSERT INTO public.lb_projects (id, owner_id, ir, api_token) VALUES ($1, $2, $3, $4) RETURNING *`,
         [id, ownerId, JSON.stringify(emptyIR()), 'lb_' + randomId(32)])
@@ -55,7 +51,6 @@ export class ProjectsService {
       await client.query('ROLLBACK')
       throw e
     } finally { client.release() }
-    await this.roles.ensureWorkspaceRole(id)
     return project
   }
 
@@ -125,22 +120,23 @@ export class ProjectsService {
     await this.pool.query(`UPDATE public.lb_projects SET share_token = $2 WHERE id = $1`, [id, token])
   }
 
-  /** Drops the schema, the rows and the workspace role. Containers are reclaimed by the caller first. */
+  /** Drops the rows, then the project's database. Containers are reclaimed by the caller first. */
   async remove(id: string) {
     const client = await this.pool.connect()
     try {
       await client.query('BEGIN')
-      await client.query(`DROP SCHEMA IF EXISTS ${qi(schemaFor(id))} CASCADE`)
       await client.query(`DELETE FROM public.lb_app_files WHERE app_id IN (SELECT id FROM public.lb_apps WHERE project_id = $1)`, [id])
       await client.query(`DELETE FROM public.lb_projects WHERE id = $1`, [id])
       await client.query('COMMIT')
-      await this.roles.dropWorkspaceRole(id)
     } catch (e) {
       await client.query('ROLLBACK')
       throw e
     } finally {
       client.release()
     }
+    // After the rows: a database without a project is unreachable; a project without its
+    // database would show an app with no data.
+    await this.data.destroy(id)
   }
 
   async log(projectId: string, role: string, content: unknown) {

@@ -118,7 +118,7 @@ function Reel({ scene, onDone, dots }: { scene: Scene; onDone: () => void; dots:
       <div className="hero-wash hero-wash--column absolute inset-0" aria-hidden />
 
       <div className="relative h-full flex flex-col justify-center px-12 xl:px-20 max-w-[36rem] mx-auto">
-        <p className="eyebrow mb-6">{t('auth.showcase.eyebrow', 'One sentence, a working app · on real Postgres')}</p>
+        <p className="eyebrow mb-6">{t('auth.showcase.eyebrow', 'One sentence, a working app · on a real database')}</p>
 
         {/* the sentence, typing */}
         <p className="font-mono text-[15px] leading-relaxed text-fg min-h-[3.5rem]">

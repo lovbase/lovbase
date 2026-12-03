@@ -93,7 +93,7 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers }: Awaited
 
           {limitHit && (
             <div className="w-full max-w-[42rem] mt-4 flex items-center gap-4 text-left border border-accent/30 bg-accent/5 rounded-2xl px-4 py-3">
-              <p className="text-[13px] text-fg-mid flex-1">{t('home.limit.hint', 'Your plan allows {limit} projects. Pro includes 25 projects and read-only database access.').replace('{limit}', String(limit))}</p>
+              <p className="text-[13px] text-fg-mid flex-1">{t('home.limit.hint', 'Your plan allows {limit} projects. Pro includes 25 projects and full database export.').replace('{limit}', String(limit))}</p>
               <UpgradeButton plan={user.plan} source="home" className="px-3.5 py-1.5 bg-accent text-on-accent rounded-lg text-[12.5px] font-medium cursor-pointer shrink-0" />
             </div>
           )}

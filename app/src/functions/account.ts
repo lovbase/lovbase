@@ -1,5 +1,4 @@
-import { DirectDatabaseService, LimitsService } from '@lovbase/api'
-import { requireProject } from './_ctx'
+import { LimitsService } from '@lovbase/api'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
@@ -145,11 +144,3 @@ export const accountStorage = createServerFn().handler(async () => {
   const {user} = await requireUser()
   return (await svc(LimitsService)).usage(user.id)
 })
-export const directDatabase = createServerFn({method:'POST'})
-  .validator(z.object({projectId:z.string(),action:z.enum(['info','create','revoke'])}))
-  .handler(async ({data}) => {
-    const ctx=await requireProject(data.projectId), service=await svc(DirectDatabaseService)
-    if (data.action === 'create') return service.create(ctx)
-    if (data.action === 'revoke') { await service.revoke(ctx); return service.info(ctx) }
-    return service.info(ctx)
-  })

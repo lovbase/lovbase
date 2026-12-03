@@ -3,8 +3,8 @@ import { useServerFn } from '@tanstack/react-start'
 import { dbCommit, dbQuery, dbTables } from '../functions'
 import { ResizeHandle, useStoredResizable } from '../lib/use-resizable'
 
-// ── A small Postgres client over the workspace schema: catalog tree, editable grid, SQL console. ──
-// Every statement runs as the workspace role, so this can never touch structure or other schemas.
+// ── A small client for the project's SQLite database: catalog tree, editable grid, SQL console. ──
+// The console may change the schema too; schema changes can be undone like the agent's.
 
 type Column = { name: string; type: string; nullable: boolean; pk: boolean; fkTable: string | null; hasDefault: boolean }
 type Table = { name: string; columns: Column[]; rows: number }
@@ -50,7 +50,7 @@ export function DatabasePane({ projectId, apiToken, refreshKey }: { projectId: s
             <TableIcon /><span className="truncate">{tb.name}</span><span className="ml-auto text-fg-dim text-[11px]">{tb.rows}</span>
           </button>
         ))}
-        {tables?.length === 0 && <p className="px-3 text-fg-dim">{t('db.noTables', 'No tables in the schema yet')}</p>}
+        {tables?.length === 0 && <p className="px-3 text-fg-dim">{t('db.noTables', 'No tables in the database yet')}</p>}
         <p className="font-mono text-[10px] uppercase tracking-widest text-fg-dim px-3 pt-4 pb-1">{t('db.tools', 'Tools')}</p>
         <button onClick={() => setActive('sql')}
           className={`w-full text-left px-3 py-1.5 font-mono transition-colors cursor-pointer border-l-2 ${
@@ -126,7 +126,12 @@ function TableGrid({ projectId, table, onCommitted }: { projectId: string; table
       if (!cols.length) continue
       stmts.push({ sql: `INSERT INTO ${qi(table.name)} (${cols.map(qi).join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})`, params: cols.map((c) => r[c]) })
     }
-    if (edits.deleted.size) stmts.push({ sql: `DELETE FROM ${qi(table.name)} WHERE ${qi(pk)} = ANY($1)`, params: [[...edits.deleted]] })
+    // Durable Object SQLite binds at most 100 parameters per statement.
+    const deleted = [...edits.deleted]
+    for (let at = 0; at < deleted.length; at += 100) {
+      const ids = deleted.slice(at, at + 100)
+      stmts.push({ sql: `DELETE FROM ${qi(table.name)} WHERE ${qi(pk)} IN (${ids.map((_, i) => `$${i + 1}`).join(', ')})`, params: ids })
+    }
     if (!stmts.length) return
     setBusy(true)
     const r = await commit({ data: { projectId, statements: stmts } })
@@ -255,7 +260,7 @@ function SqlConsole({ projectId, onWrote }: { projectId: string; onWrote: () => 
     setBusy(true)
     const r = await query({ data: { projectId, sql } })
     setRes(r); setBusy(false)
-    if (r.kind === 'write' && !r.error) onWrote()
+    if (r.kind !== 'read' && !r.error) onWrote()
   }
   return (
     <div className="h-full flex flex-col min-w-0">
@@ -265,7 +270,7 @@ function SqlConsole({ projectId, onWrote }: { projectId: string; onWrote: () => 
           className="w-full bg-ink font-mono text-[13px] text-fg p-3 focus:outline-none resize-y" />
         <div className="h-9 flex items-center gap-3 px-3 bg-panel/40 font-mono text-[11.5px] text-fg-dim">
           <Btn onClick={run} disabled={busy} primary>{t('db.run', 'Run')} ⌘↵</Btn>
-          <span>{t('db.sqlHint', 'Runs as the workspace role, one SELECT / INSERT / UPDATE / DELETE statement, reads at most 1000 rows')}</span>
+          <span>{t('db.sqlHint', 'One SQLite statement (schema changes included), reads at most 1000 rows')}</span>
           {res && <span className="ml-auto">{res.error ? <span className="text-accent-soft">{res.error}</span> : `${res.kind === 'read' ? t('db.rows', '{n} rows').replace('{n}', String(res.rowCount)) : t('db.rowsAffected', '{n} rows affected').replace('{n}', String(res.rowCount))} · ${res.ms}ms`}</span>}
         </div>
       </div>

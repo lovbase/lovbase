@@ -1,12 +1,11 @@
 import { createServerFn } from '@tanstack/react-start'
-import { irToDDL } from '@lovbase/core/ddl'
 import { planOf } from '@lovbase/core/plans'
 import {
   AnalyticsService, AppsService, AttachmentsService, ConversationService, CoversService,
   CreditsService, EdgeAnalyticsService, FILES_PREFIX, FoldersService, JobRepository, LlmService, ProjectsService,
-  SandboxLeaseService, SandboxService, svc, schemaFor,
+  ProjectDataService, SandboxLeaseService, SandboxService, svc,
 } from '@lovbase/api'
-import { ApplyService, ConfigService, type ProjectCtx } from '@lovbase/api'
+import { ConfigService, type ProjectCtx } from '@lovbase/api'
 import { requireProject, requireUser } from './_ctx'
 import { randomShareToken } from './_ids'
 
@@ -89,6 +88,21 @@ export const setShare = createServerFn({ method: 'POST' })
     return { token }
   })
 
+/**
+ * Put the database back as it was just before a schema change. Every row written since then goes
+ * with it; the chat card that offers this says so.
+ */
+export const undoSchemaChange = createServerFn({ method: 'POST' })
+  .validator((d: { projectId: string; bookmark: string }) => {
+    if (typeof d.bookmark !== 'string' || !d.bookmark || d.bookmark.length > 200) throw new Error('Invalid restore point')
+    return { projectId: d.projectId, bookmark: d.bookmark }
+  })
+  .handler(async ({ data }) => {
+    const { project } = await requireProject(data.projectId)
+    await (await svc(ProjectDataService)).undo(project, data.bookmark)
+    return { ok: true }
+  })
+
 export const getProjectState = createServerFn()
   .validator((d: { projectId: string }) => d)
   .handler(async ({ data }) => {
@@ -100,25 +114,23 @@ export const getProjectState = createServerFn()
 async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project']) {
     const projects = await svc(ProjectsService)
     const project = await projects.ensureApiToken(p0)
-    const schema = schemaFor(project.id)
     const llm = await svc(LlmService)
     const cfg = await llm.configFor(user.id)
     const cfgSvc = await svc(ConfigService)
-    const [log, apps, chat, job, legacyLive, pendingIds] = await Promise.all([
+    const [log, apps, chat, job, legacyLive] = await Promise.all([
       projects.history(project.id),
       svc(AppsService).then((s) => s.list(project.id)),
       svc(ConversationService).then((s) => s.getChat(project.id)),
       svc(JobRepository).then((s) => s.stateForProject(project.id)),
       svc(ConversationService).then((s) => s.liveRun(project.id)),
-      svc(ApplyService).then((s) => s.listPendingIds(project.id)),
     ])
     const jobRunning = !!job && ['queued', 'waiting_capacity', 'starting', 'running', 'finalizing', 'cancelling'].includes(job.status)
     return {
       user: { plan: user.plan },
       project: { id: project.id, name: project.name, shareToken: project.share_token, apiToken: project.api_token },
       ir: project.ir,
-      schema,
-      ddl: irToDDL(project.ir, schema),
+      // Read back from the database after every schema change, never generated from the IR.
+      ddl: project.ddl,
       log,
       apps: await Promise.all(apps.map(async (a) => ({
         id: a.id, name: a.name, slug: a.slug, publishedAt: a.published_at,
@@ -142,7 +154,6 @@ async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project']) {
       // mid-build shows the build rather than deciding there is nothing happening.
       progress: legacyLive?.progress ?? null,
       startedAt: job?.startedAt ?? legacyLive?.startedAt ?? null,
-      pendingIds,
       hasKey: !!cfg,
       model: llm.describe(cfg),
       // What the composer offers. Empty when the admin configured nothing, one entry when they

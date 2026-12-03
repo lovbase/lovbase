@@ -9,8 +9,6 @@ import { SchemaService } from '../src/database/schema.service'
 import { BillingService } from '../src/modules/billing/billing.service'
 import { RefundsService } from '../src/modules/billing/refunds.service'
 import { CreditsService } from '../src/modules/credits/credits.service'
-import { DirectDatabaseService } from '../src/modules/entitlements/direct-database.service'
-import { LimitsService } from '../src/modules/limits/limits.service'
 
 // CI runs this entire suite with PostgreSQL 17. Local fallback exercises identical SQL on PGlite.
 const url = process.env.BILLING_TEST_DATABASE_URL
@@ -29,8 +27,8 @@ const cfg = ConfigService.of({
 })
 const charges = new Map<string, any>(), refundMap = new Map<string, any>(), sessions = new Map<string, any>()
 const subscriptions = new Map<string, any>(), invoices = new Map<string, any>(), disputes = new Map<string, any>()
-const cancelFailures = new Set<string>(), directFailures = new Set<string>()
-const canceled: string[] = [], directSynced: string[] = []
+const cancelFailures = new Set<string>()
+const canceled: string[] = []
 let refundApiFails = 0, queueFails = 0
 const fake = {
   accounts: { retrieve: async () => ({ id: 'acct_refunds', charges_enabled: true }) },
@@ -76,10 +74,9 @@ beforeAll(async () => {
   }
   schema = new SchemaService(pool)
   await schema.ready()
-  const direct = { reconcile: async (id: string) => { if (directFailures.has(id)) throw new Error('direct db unavailable'); directSynced.push(id) } }
   const queues = { refreshPriorities: async () => { if (queueFails-- > 0) throw new Error('redis unavailable') } }
-  refunds = new RefundsService(pool, cfg, schema, direct as any, queues as any)
-  billing = new BillingService(pool, cfg, schema, direct as any, queues as any, refunds)
+  refunds = new RefundsService(pool, cfg, schema, queues as any)
+  billing = new BillingService(pool, cfg, schema, queues as any, refunds)
   credits = new CreditsService(pool, schema)
   Object.assign(refunds, { client: fake }); Object.assign(billing, { client: fake })
 }, 30_000)
@@ -269,18 +266,17 @@ test('maintenance pause accepts the refund inbox but holds wallet mutations unti
 test('full Pro invoice refund revokes locally even if remote cancellation and permission sync fail', async () => {
   const u = await user(), s = await sub(u)
   expect((await credits.balanceOf(u)).plan).toBe('pro')
-  cancelFailures.add(s.id); directFailures.add(u); queueFails = 1
+  cancelFailures.add(s.id); queueFails = 1
   await deliver(refund(s.c, 2500))
   expect((await credits.balanceOf(u)).plan).toBe('free')
   expect(subscriptions.get(s.id).status).toBe('active')
   // Late invoice/subscription events cannot restore the refunded subscription.
   await billing.apply({ ...event('customer.subscription.updated', s.id), data: { object: { id: s.id, customer: s.c.customer } } } as any)
   expect((await credits.balanceOf(u)).plan).toBe('free')
-  cancelFailures.delete(s.id); directFailures.delete(u)
+  cancelFailures.delete(s.id)
   await due()
   expect(subscriptions.get(s.id).status).toBe('canceled')
   expect(canceled.filter(id => id === s.id)).toHaveLength(1)
-  expect(directSynced).toContain(u)
   expect((await pool.query("SELECT * FROM public.lb_billing_actions WHERE user_id=$1 AND status<>'complete'", [u])).rows).toHaveLength(0)
 })
 
@@ -369,39 +365,4 @@ test('concurrent spending and refunds serialize without negative balances or dup
   expect(b.bonus).toBe(0)
   expect([0, 75]).toContain(b.debt)
   expect((await pool.query('SELECT count(*)::int AS n FROM public.lb_credit_reversals WHERE user_id=$1', [u])).rows[0].n).toBe(1)
-})
-
-test.skipIf(!url)('real PostgreSQL refund disables login, terminates existing direct connections and keeps project data', async () => {
-  const u = await user(), s = await sub(u), projectId = 'refund_' + randomUUID().replaceAll('-', '')
-  const current = new URL(url!); current.pathname = '/' + database
-  const directCfg = ConfigService.of({ ...cfg.env, DATABASE_URL: current.href, DATABASE_PUBLIC_HOST: current.hostname,
-    DATABASE_PUBLIC_PORT: Number(current.port || 5432), DATABASE_PUBLIC_NAME: database, DATABASE_PUBLIC_SSLMODE: 'disable' })
-  const direct = new DirectDatabaseService(pool, directCfg, schema, new LimitsService(pool, directCfg, schema))
-  await pool.query('UPDATE public.lb_billing_control SET storage_ready=true WHERE id=1')
-  await pool.query('INSERT INTO public.lb_projects(id,owner_id,ir) VALUES($1,$2,$3)', [projectId, u, '{}'])
-  await pool.query(`CREATE SCHEMA "p_${projectId}"`)
-  await pool.query(`CREATE TABLE "p_${projectId}".kept_data(id integer)`)
-  await pool.query(`INSERT INTO "p_${projectId}".kept_data VALUES(1)`)
-  const ctx = { user: { id: u }, project: { id: projectId } } as any
-  const info = await direct.create(ctx)
-  const readUrl = new URL(current); readUrl.username = info.username; readUrl.password = info.password
-  const client = new pg.Client({ connectionString: readUrl.href })
-  client.on('error', () => {}) // The refund intentionally terminates this session.
-  try {
-    await client.connect()
-    expect((await client.query(`SELECT * FROM "p_${projectId}".kept_data`)).rows).toHaveLength(1)
-    const handler = new RefundsService(pool, cfg, schema, direct, { refreshPriorities: async () => {} } as any)
-    Object.assign(handler, { client: fake })
-    const r = refund(s.c, 2500)
-    await handler.accept(event('refund.created', r.id)); await handler.retry()
-    expect((await pool.query('SELECT rolcanlogin FROM pg_roles WHERE rolname=$1', [info.username])).rows[0].rolcanlogin).toBe(false)
-    await expect(client.query('SELECT 1')).rejects.toThrow()
-    expect((await pool.query(`SELECT * FROM "p_${projectId}".kept_data`)).rows).toHaveLength(1)
-    expect((await pool.query('SELECT enabled FROM public.lb_direct_connections WHERE project_id=$1', [projectId])).rows[0].enabled).toBe(false)
-  } finally {
-    await client.end().catch(() => {})
-    await pool.query(`DROP SCHEMA "p_${projectId}" CASCADE`)
-    await pool.query(`DROP OWNED BY "${info.username}"`)
-    await pool.query(`DROP ROLE "${info.username}"`)
-  }
 })

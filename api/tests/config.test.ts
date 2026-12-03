@@ -11,7 +11,7 @@ const prod = (over: Record<string, string | undefined> = {}) =>
     NODE_ENV: 'production',
     STRIPE_MODE: 'disabled',
     BETTER_AUTH_SECRET: 'a-real-secret-from-openssl',
-    SQL_ROLE_PASSWORD: 'a-real-password',
+    PROJECT_DB: 'cloudflare',
     SANDBOX_INTERNAL_TOKEN: 'a-real-token',
     ...over,
   })
@@ -22,8 +22,8 @@ describe('production refuses the development defaults', () => {
       .toThrow(/BETTER_AUTH_SECRET/)
   })
 
-  test('the SQL role password', () => {
-    expect(() => prod({ SQL_ROLE_PASSWORD: 'lovbase_sql' })).toThrow(/SQL_ROLE_PASSWORD/)
+  test('where project databases live is never guessed', () => {
+    expect(() => prod({ PROJECT_DB: undefined })).toThrow(/PROJECT_DB/)
   })
 
   test('the sandbox token, which is the only thing guarding that API', () => {
@@ -33,12 +33,12 @@ describe('production refuses the development defaults', () => {
   test('names every one that is wrong, not just the first', () => {
     const err = (() => {
       try {
-        prod({ BETTER_AUTH_SECRET: 'dev-only-secret-change-me', SQL_ROLE_PASSWORD: 'lovbase_sql' })
+        prod({ BETTER_AUTH_SECRET: 'dev-only-secret-change-me', SANDBOX_INTERNAL_TOKEN: 'dev-internal-token' })
         return ''
       } catch (e) { return e instanceof Error ? e.message : String(e) }
     })()
     expect(err).toContain('BETTER_AUTH_SECRET')
-    expect(err).toContain('SQL_ROLE_PASSWORD')
+    expect(err).toContain('SANDBOX_INTERNAL_TOKEN')
     // A deploy should be fixable in one pass rather than one variable per failed boot.
     expect(err).toContain('openssl rand')
   })
@@ -111,41 +111,5 @@ describe('storageConfigured', () => {
       S3_ACCESS_KEY_ID: 'k',
       S3_SECRET_ACCESS_KEY: 's',
     }).storageConfigured).toBe(true)
-  })
-})
-
-describe('databasePublicConnection', () => {
-  test('uses a hosted provider URL without exposing its credentials', () => {
-    const cfg = ConfigService.of({
-      DATABASE_PUBLIC_URL: 'postgresql://readonly:secret@db.example.com:6543/lovbase?sslmode=verify-full',
-    })
-    expect(cfg.databasePublicConnection).toEqual({
-      configured: true,
-      host: 'db.example.com',
-      port: 6543,
-      database: 'lovbase',
-      sslmode: 'verify-full',
-    })
-  })
-
-  test('explicit coordinates override values from the URL', () => {
-    const cfg = ConfigService.of({
-      DATABASE_PUBLIC_URL: 'postgres://user:secret@provider.example/lovbase',
-      DATABASE_PUBLIC_HOST: 'db.internal.example',
-      DATABASE_PUBLIC_PORT: '5432',
-      DATABASE_PUBLIC_NAME: 'production',
-      DATABASE_PUBLIC_SSLMODE: 'require',
-    })
-    expect(cfg.databasePublicConnection).toEqual({
-      configured: true,
-      host: 'db.internal.example',
-      port: 5432,
-      database: 'production',
-      sslmode: 'require',
-    })
-  })
-
-  test('remains unconfigured when no public address is supplied', () => {
-    expect(ConfigService.of({}).databasePublicConnection.configured).toBe(false)
   })
 })

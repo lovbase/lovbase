@@ -2,8 +2,10 @@ import 'reflect-metadata'
 import { afterAll, beforeAll, describe, test, expect } from 'bun:test'
 import pg from 'pg'
 import { randomUUID } from 'node:crypto'
-import { writeFile, unlink } from 'node:fs/promises'
-import { spawn } from 'node:child_process'
+import { writeFile, unlink, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Database } from 'bun:sqlite'
 import { ModelMeterService } from '../src/modules/billing/model-meter.service'
 import { RatesService } from '../src/modules/billing/rates.service'
 import { StorageReconciler } from '../src/modules/storage/storage-reconciler.service'
@@ -14,11 +16,10 @@ import { ConfigService } from '../src/config/config.service'
 import { SchemaService } from '../src/database/schema.service'
 import { LimitsService } from '../src/modules/limits/limits.service'
 import { ProjectsService } from '../src/modules/projects/projects.service'
-import { RolesService } from '../src/modules/roles/roles.service'
+import { ProjectDbService } from '../src/modules/projectdb/project-db.service'
+import { ProjectDataService } from '../src/modules/projectdb/project-data.service'
 import { AppsService } from '../src/modules/apps/apps.service'
-import { DirectDatabaseService } from '../src/modules/entitlements/direct-database.service'
 import { ExportsService } from '../src/modules/entitlements/exports.service'
-import { SqlService } from '../src/modules/sql/sql.service'
 import { CreditsService } from '../src/modules/credits/credits.service'
 import { GenerationService } from '../src/modules/agent/generation.service'
 import type { ProjectCtx } from '../src/modules/auth/access.service'
@@ -29,19 +30,16 @@ suite('account entitlements on real PostgreSQL', () => {
   const pool = new pg.Pool({ connectionString: url })
   const cfg = ConfigService.of({
     DATABASE_URL: url,
-    DATABASE_PUBLIC_HOST: new URL(url ?? 'postgres://localhost/test').hostname,
-    DATABASE_PUBLIC_PORT: Number(new URL(url ?? 'postgres://localhost/test').port || 5432),
-    DATABASE_PUBLIC_SSLMODE: 'disable',
-    PG_DUMP_PATH: process.env.TEST_PG_DUMP_PATH ?? 'pg_dump',
+    PROJECT_DB: 'local',
+    PROJECT_DB_DIR: join(tmpdir(), 'lovbase-entitlements-' + randomUUID()),
   })
   const schema = new SchemaService(pool),
     limits = new LimitsService(pool, cfg, schema),
-    roles = new RolesService(pool, cfg)
-  const projects = new ProjectsService(pool, schema, roles, limits),
+    db = new ProjectDbService(cfg),
+    data = new ProjectDataService(pool, schema, db, limits)
+  const projects = new ProjectsService(pool, schema, data, limits),
     apps = new AppsService(pool, schema, limits)
-  const direct = new DirectDatabaseService(pool, cfg, schema, limits),
-    exports = new ExportsService(pool, cfg, limits)
-  const sql = new SqlService(pool, pool, limits),
+  const exports = new ExportsService(pool, data, limits),
     credits = new CreditsService(pool, schema)
   const users: string[] = [],
     ids: string[] = []
@@ -71,6 +69,8 @@ suite('account entitlements on real PostgreSQL', () => {
     for (const id of ids) await projects.remove(id)
     for (const id of users) await pool.query('DELETE FROM public."user" WHERE id=$1', [id])
     await pool.end()
+    await db.onApplicationShutdown?.()
+    await rm(cfg.env.PROJECT_DB_DIR, { recursive: true, force: true })
   }, 30000)
   test('expired Pro cannot create a third project or obtain exclusive capabilities', async () => {
     const ctx = await fixture()
@@ -82,7 +82,6 @@ suite('account entitlements on real PostgreSQL', () => {
     )
     await expect(projects.create(ctx.user.id)).rejects.toThrow('Project limit')
     await expect(exports.sql(ctx)).rejects.toThrow('Pro')
-    await expect(direct.create(ctx)).rejects.toThrow('Pro')
     expect((await limits.usage(ctx.user.id)).plan).toBe('free')
     expect((await projects.listFor(ctx.user.id)).length).toBe(2)
   })
@@ -140,103 +139,31 @@ suite('account entitlements on real PostgreSQL', () => {
     await limits.reservePublish(ctx.user.id, b.id)
     await limits.releasePublish(b.id)
   })
-  test('read-only credentials isolate tenants, future tables and role escalation; expiry disconnects sessions', async () => {
-    const ctx = await fixture(),
-      other = await fixture()
-    await pool.query(`CREATE TABLE p_${ctx.project.id}.items(id int); INSERT INTO p_${ctx.project.id}.items VALUES(7)`)
-    await pool.query(`CREATE TABLE p_${other.project.id}.secret(id int)`)
-    const info = await direct.create(ctx),
-      conn = new URL(url!)
-    conn.username = info.username
-    conn.password = info.password
-    const client = new pg.Client({ connectionString: conn.toString() })
-    client.on('error', () => {})
-    await client.connect()
-    try {
-      expect((await client.query('SELECT * FROM items')).rows).toEqual([{ id: 7 }])
-      await client.query('SET default_transaction_read_only=off')
-      await expect(client.query('INSERT INTO items VALUES(8)')).rejects.toThrow()
-      await expect(client.query(`SELECT * FROM p_${other.project.id}.secret`)).rejects.toThrow()
-      await expect(client.query(`SET ROLE ws_${ctx.project.id}`)).rejects.toThrow()
-      await pool.query(`CREATE TABLE p_${ctx.project.id}.future(id int)`)
-      expect((await client.query('SELECT * FROM future')).rows).toEqual([])
-      const reset = await direct.create(ctx)
-      expect(reset.password).not.toBe(info.password)
-      const again = new pg.Client({ connectionString: conn.toString() })
-      await expect(again.connect()).rejects.toThrow()
-      await again.end().catch(() => {})
-      conn.password = reset.password
-      const active = new pg.Client({ connectionString: conn.toString() })
-      active.on('error', () => {})
-      await active.connect()
-      await pool.query(
-        `UPDATE public."user" SET stripe_subscription_id='sub_expired',stripe_paid_until=now()-interval '1 second' WHERE id=$1`,
-        [ctx.user.id],
-      )
-      await direct.reconcile(ctx.user.id)
-      await expect(active.query('SELECT 1')).rejects.toThrow()
-      await active.end().catch(() => {})
-      const denied = new pg.Client({ connectionString: conn.toString() })
-      await expect(denied.connect()).rejects.toThrow()
-      await denied.end().catch(() => {})
-    } finally {
-      await client.end().catch(() => {})
-    }
-  })
   test('over-quota SQL writes roll back while reads and cleanup remain available', async () => {
     const ctx = await fixture('free'),
-      role = await roles.ensureWorkspaceRole(ctx.project.id)
-    await pool.query(`CREATE TABLE p_${ctx.project.id}.items(id int);INSERT INTO p_${ctx.project.id}.items VALUES(1)`)
+      p = ctx.project
+    await data.query(p, 'CREATE TABLE items(id int)', [], 'owner')
+    await data.query(p, 'INSERT INTO items VALUES(1)', [], 'app')
     const old = cfg.env.FREE_QUOTA_MB
     cfg.env.FREE_QUOTA_MB = 0
     try {
-      await expect(sql.run(role, 'p_' + ctx.project.id, 'INSERT INTO items VALUES(2)')).rejects.toThrow('quota')
-      expect((await sql.run(role, 'p_' + ctx.project.id, 'SELECT * FROM items')).rows).toHaveLength(1)
-      await sql.run(role, 'p_' + ctx.project.id, 'DELETE FROM items')
-      expect((await sql.run(role, 'p_' + ctx.project.id, 'SELECT * FROM items')).rows).toHaveLength(0)
+      await expect(data.query(p, 'INSERT INTO items VALUES(2)', [], 'app')).rejects.toThrow('quota')
+      expect((await data.query(p, 'SELECT * FROM items', [], 'app')).rows).toHaveLength(1)
+      await data.query(p, 'DELETE FROM items', [], 'app')
+      expect((await data.query(p, 'SELECT * FROM items', [], 'app')).rows).toHaveLength(0)
     } finally {
       cfg.env.FREE_QUOTA_MB = old
     }
   })
   test('full SQL restores data; ZIP preserves binary files and excludes secret files', async () => {
     const ctx = await fixture()
-    await pool.query(
-      `CREATE TABLE p_${ctx.project.id}.sample(id int,label text);INSERT INTO p_${ctx.project.id}.sample VALUES(1,'你好')`,
-    )
+    await data.query(ctx.project, 'CREATE TABLE sample(id int, label text)', [], 'owner')
+    await data.query(ctx.project, "INSERT INTO sample VALUES(1, '你好')", [], 'app')
     const dump = await bytes(await exports.sql(ctx))
-    expect(dump.toString()).toContain('COPY')
-    expect(dump.toString()).not.toContain('CREATE TABLE public.')
-    const restore = 'restore_' + randomUUID().replaceAll('-', '')
-    const connection = new URL(url!)
-    connection.pathname = '/' + restore
-    await pool.query(`CREATE DATABASE "${restore}"`)
-    try {
-      const child = spawn(process.env.TEST_PSQL_PATH ?? 'psql', [], {
-        env: {
-          ...process.env,
-          PGHOST: connection.hostname,
-          PGPORT: connection.port,
-          PGUSER: decodeURIComponent(connection.username),
-          PGPASSWORD: decodeURIComponent(connection.password),
-          PGDATABASE: restore,
-        },
-        stdio: ['pipe', 'ignore', 'pipe'],
-      })
-      child.stderr.resume()
-      child.stdin.end(dump)
-      const code = await new Promise<number | null>((resolve, reject) => {
-        child.on('close', resolve)
-        child.on('error', reject)
-      })
-      expect(code).toBe(0)
-      const restored = new pg.Pool({ connectionString: connection.toString() })
-      expect((await restored.query(`SELECT * FROM p_${ctx.project.id}.sample`)).rows).toEqual([
-        { id: 1, label: '你好' },
-      ])
-      await restored.end()
-    } finally {
-      await pool.query(`DROP DATABASE "${restore}" WITH (FORCE)`)
-    }
+    const restored = new Database(':memory:')
+    restored.exec(dump.toString())
+    expect(restored.query('SELECT * FROM sample').all()).toEqual([{ id: 1, label: '你好' }])
+    restored.close()
     await apps.saveSnapshot(ctx.project.id, [
       { path: 'bun.lock', content: 'lock' },
       { path: 'public/a.bin', encoding: 'base64', content: 'AP+A' },

@@ -2,8 +2,7 @@ import { LimitsService } from '../limits/limits.service'
 import { Injectable } from '../../di'
 import type pg from 'pg'
 import type { UIMessage } from 'ai'
-import { diffIR, irEquals } from '@lovbase/core/diff'
-import { qi } from '@lovbase/core/ddl'
+import { ident } from '@lovbase/core/projectdb'
 import { SHEETS_MAX_BYTES, SheetMapping, SheetSource, type SheetSnapshot, type SheetPreview } from '@lovbase/core/sheets'
 import type { IR } from '@lovbase/core/ir'
 import { InjectPool } from '../../database/pool.provider'
@@ -12,9 +11,7 @@ import { ConfigService } from '../../config/config.service'
 import { DomainError, NotFound } from '../../common/errors'
 import { randomId } from '../../common/ids'
 import type { AppCtx, ProjectCtx } from '../auth/access.service'
-import { schemaFor } from '../projects/projects.service'
-import { ApplyService } from '../modeling/apply.service'
-import { ProposeService } from '../modeling/propose.service'
+import { ProjectDataService } from '../projectdb/project-data.service'
 import { JobRepository } from '../jobs/job.repository'
 import { JobQueueService } from '../jobs/job-queue.service'
 import { LlmService } from '../llm/llm.service'
@@ -23,6 +20,21 @@ import { ConversationService } from '../projects/conversation.service'
 import { ConnectionsService } from './connections.service'
 import { ComposioService } from './composio.service'
 import { convertSnapshot, defaultMapping } from './sheets'
+
+/** The declared SQLite type for each sheet column type; the schema view maps them back. */
+const COLUMN_TYPE = { text: 'TEXT', number: 'NUMERIC', boolean: 'BOOLEAN', date: 'DATE' } as const
+/** Durable Objects cap one statement at 100 KB; rows are inlined so wide sheets avoid the bound-parameter cap. */
+const STATEMENT_BYTES = 60_000
+
+function literal(v: string | number | boolean | null): string {
+  if (v === null) return 'NULL'
+  if (typeof v === 'boolean') return v ? '1' : '0'
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NULL'
+  return `'${v.replace(/'/g, "''")}'`
+}
+
+/** The table an import creates. Derived from the import, so a retried import finds its own table. */
+const tableFor = (importId: string) => `sheet_${importId.replace(/^si_/, '').toLowerCase().replace(/[^a-z0-9]/g, '')}`
 
 type ImportRow = {
   id: string; project_id: string; app_id: string; user_id: string; connection_id: string | null
@@ -34,7 +46,7 @@ export class SheetImportsService {
   constructor(
     @InjectPool() private readonly pool: pg.Pool, private readonly schema: SchemaService,
     private readonly cfg: ConfigService, private readonly connections: ConnectionsService, private readonly composio: ComposioService,
-    private readonly propose: ProposeService, private readonly apply: ApplyService,
+    private readonly data: ProjectDataService,
     private readonly jobs: JobRepository, private readonly queue: JobQueueService, private readonly llm: LlmService,
     private readonly credits: CreditsService, private readonly conversation: ConversationService, private readonly limits: LimitsService,
   ) {}
@@ -119,8 +131,8 @@ export class SheetImportsService {
       const locked = await this.row(ctx.user.id, ctx.project.id, id, client, true)
       if (locked.version !== version || locked.job_id !== row.job_id) throw new DomainError('This import changed. Refresh it.')
       if (locked.status !== 'imported') {
-        const p = await client.query('SELECT ir, read_only FROM public.lb_projects WHERE id = $1 FOR UPDATE', [ctx.project.id])
-        if (p.rows[0]?.read_only || !irEquals(p.rows[0]?.ir, locked.base_ir)) throw new DomainError('The data model changed. Prepare a new preview.')
+        const p = await client.query('SELECT read_only FROM public.lb_projects WHERE id = $1', [ctx.project.id])
+        if (!p.rows[0] || p.rows[0].read_only) throw new DomainError('This project cannot be changed.')
         const active = await this.connections.active(ctx.user.id, ctx.project.id, client, locked.connection_id ?? 'disconnected')
         if (active.id !== locked.connection_id) throw new DomainError('The source connection changed. Prepare a new preview.')
       }
@@ -135,47 +147,70 @@ export class SheetImportsService {
     await this.queue.enqueue(job.id)
     return { jobId: job.id }
   }
-  /** Worker-only: the queue contains an authenticated confirmation, never a model-supplied approval. */
+  /**
+   * Worker-only: the queue contains an authenticated confirmation, never a model-supplied approval.
+   * The table and its rows go into the project's database in one all-or-nothing batch; the import
+   * record is held locked meanwhile so two workers cannot both run it.
+   */
   async execute(userId: string, projectId: string, appId: string, id: string, jobId: string) {
     const client = await this.pool.connect()
     try {
       await client.query('BEGIN')
-      await this.limits.lock(client,userId)
-      await client.query("SET LOCAL statement_timeout = '30s'")
       await client.query("SET LOCAL lock_timeout = '10s'")
       const row = await this.row(userId, projectId, id, client, true)
       if (row.app_id !== appId || row.job_id !== jobId || !['queued', 'imported'].includes(row.status)) throw new DomainError('This import was not confirmed for this task.')
       if (row.status === 'imported') { await client.query('COMMIT'); return }
-      const p = await client.query('SELECT * FROM public.lb_projects WHERE id = $1 AND owner_id = $2 FOR UPDATE', [projectId, userId])
-      if (!p.rows[0] || p.rows[0].read_only || !irEquals(p.rows[0].ir, row.base_ir)) throw new DomainError('The data model changed. Prepare a new preview.')
-      const cancelled = await client.query('SELECT cancel_requested_at FROM public.lb_jobs WHERE id = $1', [jobId])
-      if (cancelled.rows[0]?.cancel_requested_at) throw new DomainError('Import cancelled.')
+      // Not FOR UPDATE: writing the batch refreshes this project's row from another connection.
+      const p = await client.query('SELECT id, owner_id, read_only FROM public.lb_projects WHERE id = $1 AND owner_id = $2', [projectId, userId])
+      const project = p.rows[0]
+      if (!project || project.read_only) throw new DomainError('This project cannot be changed.')
+      await this.assertNotCancelled(client, jobId)
       const active = await this.connections.active(userId, projectId, client, row.connection_id ?? 'disconnected')
       if (active.id !== row.connection_id) throw new DomainError('The source connection was changed or disabled.')
-      const { rows, errors } = convertSnapshot(row.snapshot, SheetMapping.parse(row.mapping))
+      const mapping = SheetMapping.parse(row.mapping)
+      const { rows, errors } = convertSnapshot(row.snapshot, mapping)
       if (errors.length) throw new DomainError(errors.join('\n'))
-      const entityId = 'e_' + randomId(20)
-      const next = this.propose.parse({ ...p.rows[0].ir, entities: [...p.rows[0].ir.entities, {
-        id: entityId, name: row.mapping.tableName, dbName: `sheet_${randomId(16).toLowerCase()}`,
-        fields: row.mapping.fields.map((f, i) => ({ id: 'f_' + randomId(20), name: f.name, dbName: `col_${i + 1}`, type: f.type, required: false })),
-      }] })
-      const changes = diffIR(p.rows[0].ir, next)
-      if (changes.some(c => c.kind !== 'create_entity')) throw new DomainError('An import may only add a new table.')
-      await this.apply.applyInTransaction(client, projectId, next, changes)
-      const entity = next.entities[next.entities.length - 1]
-      const ref = `${qi(schemaFor(projectId))}.${qi(entity.dbName)}`
-      const columns = entity.fields.map(f => qi(f.dbName)).join(',')
-      const batchSize = Math.max(1, Math.floor(30_000 / entity.fields.length))
-      for (let start = 0; start < rows.length; start += batchSize) {
-        const batch = rows.slice(start, start + batchSize)
-        const tuples = batch.map((values, i) => `(${values.map((_, j) => `$${i * entity.fields.length + j + 1}`).join(',')})`).join(',')
-        await client.query(`INSERT INTO ${ref} (${columns}) VALUES ${tuples}`, batch.flat())
-      }
-      await this.quota(client, projectId, userId)
-      const cancel = await client.query('SELECT cancel_requested_at FROM public.lb_jobs WHERE id = $1', [jobId])
-      if (cancel.rows[0]?.cancel_requested_at) throw new DomainError('Import cancelled.')
-      await client.query("UPDATE public.lb_sheet_imports SET status = 'imported', entity_id = $2, imported_at = now() WHERE id = $1", [id, entityId])
+      const table = tableFor(id)
+      // A previous attempt may have written the table and then failed to record it.
+      const existing = await this.data.describe(projectId, false)
+      if (!existing.tables.some(t => t.name === table)) await this.data.batch(project, this.statements(table, mapping, rows), 'owner')
+      await this.assertNotCancelled(client, jobId)
+      await client.query("UPDATE public.lb_sheet_imports SET status = 'imported', entity_id = $2, imported_at = now() WHERE id = $1", [id, table])
       await client.query('COMMIT')
     } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
+  }
+  private async assertNotCancelled(client: pg.PoolClient, jobId: string) {
+    const r = await client.query('SELECT cancel_requested_at FROM public.lb_jobs WHERE id = $1', [jobId])
+    if (r.rows[0]?.cancel_requested_at) throw new DomainError('Import cancelled.')
+  }
+  /** CREATE TABLE, its labels in `_lovbase_meta`, then the rows in statements under the size cap. */
+  private statements(table: string, mapping: SheetMapping, rows: (string | number | boolean | null)[][]) {
+    const columns = mapping.fields.map((f, i) => ({ name: `col_${i + 1}`, label: f.name, type: COLUMN_TYPE[f.type] }))
+    const out: { sql: string; params?: unknown[] }[] = [{
+      sql: `CREATE TABLE ${ident(table)} (
+  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+${columns.map(c => `  ${ident(c.name)} ${c.type}`).join(',\n')}
+)`,
+    }]
+    const labels = [{ column: '', label: mapping.tableName }, ...columns.map(c => ({ column: c.name, label: c.label }))]
+    out.push(...labels.map(l => ({
+      sql: 'INSERT INTO _lovbase_meta (table_name, column_name, label) VALUES ($1, $2, $3)',
+      params: [table, l.column, l.label],
+    })))
+    const head = `INSERT INTO ${ident(table)} (${columns.map(c => ident(c.name)).join(', ')}) VALUES `
+    let tuples: string[] = [], bytes = head.length
+    for (const values of rows) {
+      const tuple = `(${values.map(literal).join(', ')})`
+      if (tuples.length && bytes + tuple.length + 1 > STATEMENT_BYTES) {
+        out.push({ sql: head + tuples.join(',') })
+        tuples = []
+        bytes = head.length
+      }
+      tuples.push(tuple)
+      bytes += tuple.length + 1
+    }
+    if (tuples.length) out.push({ sql: head + tuples.join(',') })
+    return out
   }
 }

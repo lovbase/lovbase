@@ -1,11 +1,10 @@
 import { Injectable } from '../../di'
 import type pg from 'pg'
-import { spawn } from 'node:child_process'
 import { PassThrough, Readable } from 'node:stream'
 import { once } from 'node:events'
 import { ZipArchive } from 'archiver'
 import { InjectPool } from '../../database/pool.provider'
-import { ConfigService } from '../../config/config.service'
+import { ProjectDataService } from '../projectdb/project-data.service'
 import { LimitsService } from '../limits/limits.service'
 import { Forbidden } from '../../common/errors'
 import type { ProjectCtx } from '../auth/access.service'
@@ -34,43 +33,16 @@ export function exportablePath(path: string) {
 export class ExportsService {
   constructor(
     @InjectPool() private readonly pool: pg.Pool,
-    private readonly cfg: ConfigService,
+    private readonly data: ProjectDataService,
     private readonly limits: LimitsService,
   ) {}
   async assert(ctx: ProjectCtx) {
     if (!(await this.limits.plan(ctx.user.id)).exports) throw new Forbidden('Pro is required for complete exports')
   }
+  /** The project's database as SQLite SQL text: `sqlite3 new.db < project.sql` rebuilds it. */
   async sql(ctx: ProjectCtx): Promise<Readable> {
     await this.assert(ctx)
-    const url = new URL(this.cfg.env.DATABASE_URL)
-    const child = spawn(
-      this.cfg.env.PG_DUMP_PATH,
-      ['--format=plain', '--strict-names', '--schema=p_' + ctx.project.id, '--no-owner', '--no-acl', '--encoding=UTF8'],
-      {
-        env: {
-          ...process.env,
-          PGHOST: url.hostname,
-          PGPORT: url.port || '5432',
-          PGUSER: decodeURIComponent(url.username),
-          PGPASSWORD: decodeURIComponent(url.password),
-          PGDATABASE: decodeURIComponent(url.pathname.slice(1)),
-          ...(url.searchParams.has('sslmode') ? { PGSSLMODE: url.searchParams.get('sslmode')! } : {}),
-        },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    )
-    const out = new PassThrough()
-    child.stderr.resume() // Never include connection credentials in client errors or logs.
-    child.once('error', () => out.destroy(new Error('SQL export unavailable: check PostgreSQL client configuration')))
-    child.stdout.pipe(out, { end: false })
-    child.once('close', (code) => {
-      if (code === 0) out.end()
-      else out.destroy(new Error('SQL export failed'))
-    })
-    out.once('close', () => {
-      if (child.exitCode === null) child.kill('SIGTERM')
-    })
-    return out
+    return Readable.from([await this.data.dump(ctx.project.id)])
   }
   async source(ctx: ProjectCtx): Promise<Readable> {
     await this.assert(ctx)

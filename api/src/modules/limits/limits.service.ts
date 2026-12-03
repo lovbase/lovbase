@@ -64,29 +64,14 @@ export class LimitsService {
       db.release()
     }
   }
-  async schemaBytes(projectId: string, db: Db = this.pool): Promise<number> {
-    const r = await db.query(
-      `SELECT coalesce(sum(pg_total_relation_size(c.oid)),0)::bigint AS bytes
-      FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-      WHERE n.nspname=$1 AND c.relkind IN ('r','m')`,
-      ['p_' + projectId],
-    )
-    return Number(r.rows[0].bytes)
-  }
   async usage(userId: string, db: Db = this.pool) {
     const plan = await this.plan(userId, db)
-    const r = await db.query(
-      `SELECT coalesce(sum(pg_total_relation_size(c.oid)),0)::bigint bytes
-      FROM public.lb_projects p JOIN pg_namespace n ON n.nspname='p_'||p.id
-      JOIN pg_class c ON c.relnamespace=n.oid AND c.relkind IN ('r','m') WHERE p.owner_id=$1`,
-      [userId],
-    )
-    const database = Number(r.rows[0].bytes)
+    // Project databases report their own size after each write (category `database`).
     const f = await db.query(
       'SELECT category, sum(bytes)::bigint bytes FROM public.lb_storage_files WHERE user_id=$1 GROUP BY category',
       [userId],
     )
-    const categories: Record<string, number> = { database }
+    const categories: Record<string, number> = { database: 0 }
     for (const row of f.rows) categories[row.category] = Number(row.bytes)
     // Old snapshots count immediately, before the incremental manifest backfill reaches them.
     const legacy = await db.query(

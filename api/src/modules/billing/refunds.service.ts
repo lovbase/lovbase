@@ -5,7 +5,6 @@ import { InjectPool } from '../../database/pool.provider'
 import { SchemaService } from '../../database/schema.service'
 import { ConfigService } from '../../config/config.service'
 import { DomainError } from '../../common/errors'
-import { DirectDatabaseService } from '../entitlements/direct-database.service'
 import { JobQueueService } from '../jobs/job-queue.service'
 import { refreshWallet } from '../credits/wallet'
 import { STRIPE_API_VERSION } from './stripe-contract'
@@ -24,7 +23,6 @@ export class RefundsService {
     @InjectPool() private readonly pool: pg.Pool,
     private readonly cfg: ConfigService,
     private readonly schema: SchemaService,
-    private readonly direct: DirectDatabaseService,
     private readonly queues: JobQueueService,
   ) {}
 
@@ -162,7 +160,6 @@ export class RefundsService {
       stripe_entitlement_revoked_at=now(),stripe_cancel_at_period_end=false
       WHERE id=$1 AND stripe_subscription_id=$2 AND plan<>'business'`, [userId, subId])
     await this.action(db, `cancel:${subId}`, 'cancel_subscription', userId, { subscriptionId: subId })
-    await this.action(db, `direct:${subId}`, 'revoke_direct', userId, {})
     await this.action(db, `queue:${subId}`, 'refresh_queue', userId, {})
   }
 
@@ -254,7 +251,9 @@ export class RefundsService {
             || idOf(sub.customer) !== binding?.stripe_customer_id
             || sub.livemode !== (this.cfg.env.STRIPE_MODE === 'live')) throw new Review('Subscription cancellation association mismatch')
           if (!['canceled', 'incomplete_expired'].includes(sub.status)) await this.stripe.subscriptions.cancel(sub.id, { prorate: false, invoice_now: false })
-        } else if (action.kind === 'revoke_direct') await this.direct.reconcile(action.user_id)
+        } else if (action.kind === 'revoke_direct') {
+          // Direct database connections no longer exist; actions queued before their removal finish as no-ops.
+        }
         else if (action.kind === 'refresh_queue') await this.queues.refreshPriorities()
         else throw new Review('Unknown billing action')
         await this.pool.query(`UPDATE public.lb_billing_actions SET status='complete',lease_until=null,review_reason=null,updated_at=now()

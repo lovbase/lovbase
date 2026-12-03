@@ -1,6 +1,6 @@
 ---
 name: lovbase
-description: Read the Lovbase workspace schema and query its data from the sandbox; propose schema changes; know which UI components are installed.
+description: Read the Lovbase workspace schema and query its data from the sandbox; know which UI components are installed.
 ---
 
 # Lovbase data access
@@ -8,8 +8,8 @@ description: Read the Lovbase workspace schema and query its data from the sandb
 Commands available in this sandbox (already on PATH, env already set):
 
 - `lovbase schema` — prints `{ ir, ddl, schema }`. `ir.entities[].fields[]` has `dbName` (use in SQL), `name` (label), `type`, `options`, `linkTo`.
-- `lovbase sql "select * from customers limit 5"` — runs one statement as the workspace role. Only SELECT/INSERT/UPDATE/DELETE. Params: `lovbase sql "select * from orders where status = \$1" '["paid"]'`.
-- `lovbase propose "add an email field to the customers table"` — asks Lovbase to evolve the schema. Additive changes apply immediately; deletions wait for the owner to confirm in Lovbase.
+- `lovbase sql "select * from customers limit 5"` — runs one SQLite statement with the app's permissions: SELECT/INSERT/UPDATE/DELETE only, never schema changes. Params: `lovbase sql "select * from orders where status = \$1" '["paid"]'`. Booleans are 0/1; dates are ISO-8601 text.
+- Need a new table or field? Say so in your summary — the Lovbase agent changes the schema, never the app.
 
 Steps when building a page:
 1. `lovbase schema` to learn tables and field names.

@@ -1,62 +1,41 @@
 # @lovbase/core
 
-**MIT.** The engine behind [Lovbase](../README.md), packaged on its own because the problem it
-solves is not specific to Lovbase.
+**MIT.** The code that the [Lovbase](../README.md) backend, the Cloudflare worker and the UI all
+share.
 
-## The problem
+## Each project's database
 
-You let a model change a database schema from a sentence. The user says *"rename 'Name' to 'Company name'"*.
-The model returns a new schema. You diff it against the old one by name — and the column is gone
-and a new one has appeared, so you drop and recreate. Every row of that column is now empty.
+Every Lovbase project has its own SQLite database: a Durable Object in production, a file on disk
+in development, tests and self-hosting. `projectdb/` is everything that runs next to that database,
+the same code in both places:
 
-The fix is not a better prompt. It is to stop diffing by name.
-
-## The shape of the answer
-
-```
-natural language → IR with stable ids → deterministic diff → whitelisted DDL
-```
-
-- **`ir.ts`** — the schema as data: entities and fields, each carrying an `id` that never changes.
-  Names are labels. `validateIR` rejects what the model got structurally wrong before anything else
-  sees it.
-- **`diff.ts`** — `diffIR(prev, next)` compares **by id**, so a field whose `dbName` changed while
-  its id survived is a `rename_field`, not a drop plus an add. `isDestructive` marks the three
-  changes that can lose data, which is what lets a caller route them to a human.
-  `irEquals` is the complement: it sees the things the differ deliberately ignores (labels, select
-  options, `required`), because an empty diff is not the same as an unchanged model.
-- **`ddl.ts`** — every `Change` maps to hand-written SQL. Model output never reaches this layer as
-  SQL, only as validated `Change` objects, so the blast radius of a bad generation is bounded by
-  what this file is willing to emit.
-
-The payoff is that correctness stops being a matter of opinion. "Did it rename the column or
-recreate it" is `rename_field` versus `drop_field` + `add_field` — which is why the
-[eval suite](../api/evals/README.md) can assert exactly instead of asking another model to judge.
-
-## Use
+- **`projectdb/sql.ts`**: `prepare()` takes one statement with Postgres-style `$1` parameters,
+  rewrites them for SQLite, rejects more than one statement and anything that reaches outside the
+  database (PRAGMA, ATTACH, transactions), and classifies it as `read`, `write` or `ddl`.
+- **`projectdb/database.ts`**: `ProjectDatabase` runs statements in one of two scopes. `owner`
+  (the project's owner and the agent) may change the schema; `app` (a generated app) may only touch
+  rows. Reads run in a rolled-back transaction and are capped at 1000 rows. `describe()` reads the
+  schema back as entities (labels and select options come from the `_lovbase_meta` table), the DDL
+  and per-table row counts. That description is the only schema model there is: the database is
+  the source of truth, and the agent changes it with plain SQL.
+- **`projectdb/local.ts`**: the engine for a file on disk (`bun:sqlite` or `node:sqlite`).
 
 ```ts
-import { IR, assignIds, validateIR } from '@lovbase/core/ir'
-import { diffIR, isDestructive } from '@lovbase/core/diff'
-import { changeToSQL } from '@lovbase/core/ddl'
+import { ProjectDatabase } from '@lovbase/core/projectdb'
+import { LocalEngine } from '@lovbase/core/projectdb/local'
 
-const next = assignIds(IR.parse(fromTheModel))   // new entities/fields get ids here
-const errors = validateIR(next)
-if (errors.length) throw new Error(errors.join('; '))
-
-const changes = diffIR(current, next)
-if (changes.some(isDestructive)) return askTheHuman(changes)
-
-for (const c of changes) for (const sql of changeToSQL(c, next, 'my_schema')) await db.query(sql)
+const db = new ProjectDatabase(new LocalEngine('project.sqlite'))
+db.query('CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT NOT NULL)', [], { scope: 'owner' })
+db.query('INSERT INTO notes VALUES ($1, $2)', ['n1', 'hi'], { scope: 'app' })
+const { entities, ddl } = db.describe()
 ```
 
 Only dependency is `zod`.
 
 ## Two notes on scope
 
-`plans.ts` and `templates.ts` also live here, and they are **not** part of the engine — they are
-product data (pricing tiers, starter templates) that both the backend and the UI need, and this is
-the package both already depend on. The library described above is `ir` / `diff` / `ddl`.
+`plans.ts` and `templates.ts` also live here; they are product data (pricing tiers, starter
+templates) that both the backend and the UI need, and this is the package both already depend on.
 
 The package is not on npm. Its `exports` point at `.ts` source, which suits the bundlers in this
 repo but not a plain Node consumer; publishing would mean adding a build step first. Until then:

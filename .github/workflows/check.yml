@@ -58,8 +58,6 @@ jobs:
           ENTITLEMENTS_TEST_DATABASE_URL: postgres://lovbase:lovbase@localhost:5432/entitlements
           BILLING_TEST_DATABASE_URL: postgres://lovbase:lovbase@localhost:5432/entitlements
           TEMPLATE_TEST_DATABASE_URL: postgres://lovbase:lovbase@localhost:5432/entitlements
-          TEST_PG_DUMP_PATH: /usr/lib/postgresql/18/bin/pg_dump
-          TEST_PSQL_PATH: /usr/lib/postgresql/18/bin/psql
           S3_TEST_ENDPOINT: http://localhost:9000
           S3_TEST_BUCKET: lovbase-test
           S3_TEST_KEY: lovbase
@@ -68,6 +66,4 @@ jobs:
         run: bun test api/tests/entitlements.test.ts
         env:
           ENTITLEMENTS_TEST_DATABASE_URL: postgres://lovbase:lovbase@localhost:5434/entitlements
-          TEST_PG_DUMP_PATH: /usr/lib/postgresql/18/bin/pg_dump
-          TEST_PSQL_PATH: /usr/lib/postgresql/18/bin/psql
       - run: docker build -t lovbase-app:ci .

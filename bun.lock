@@ -129,6 +129,7 @@
       "name": "@lovbase/sandbox",
       "dependencies": {
         "@cloudflare/sandbox": "0.12.9",
+        "@lovbase/core": "workspace:*",
         "hono": "^4.13.5",
       },
       "devDependencies": {

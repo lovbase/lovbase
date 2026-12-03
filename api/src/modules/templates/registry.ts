@@ -1,35 +1,16 @@
 import { templateById, type TemplateId } from '@lovbase/core/templates'
 import { NotFound } from '../../common/errors'
-import { inventoryIR, installInventory, seedInventory } from './inventory-model'
-import { product3dIR, installProduct3d, seedProduct3d } from './product-3d-model'
 import inventoryFiles from './inventory-files.json'
 import product3dFiles from './product-3d-files.json'
 import inkwaveFiles from './inkwave-files.json'
-import { installInkwave, inkwaveIR, seedInkwave } from './inkwave-model'
 import type { AppFile } from '../apps/apps.service'
 
+// Each template's tables, sample data and commands live in `@lovbase/core/projectdb/templates`,
+// keyed by the same id, and run inside the project's own database.
 const implementations = {
-  inkwave: {
-    demoId: 'templateinkwavev1',
-    ir: inkwaveIR,
-    install: installInkwave,
-    seed: seedInkwave,
-    files: inkwaveFiles as AppFile[],
-  },
-  inventory: {
-    demoId: 'templateinventoryv1',
-    ir: inventoryIR,
-    install: installInventory,
-    seed: seedInventory,
-    files: inventoryFiles,
-  },
-  'product-3d': {
-    demoId: 'templateproduct3dv1',
-    ir: product3dIR,
-    install: installProduct3d,
-    seed: seedProduct3d,
-    files: product3dFiles,
-  },
+  inkwave: { demoId: 'templateinkwavev1', files: inkwaveFiles as AppFile[] },
+  inventory: { demoId: 'templateinventoryv1', files: inventoryFiles as AppFile[] },
+  'product-3d': { demoId: 'templateproduct3dv1', files: product3dFiles as AppFile[] },
 }
 export function templateDefinition(id: TemplateId, version = 1) {
   const metadata = templateById(id)

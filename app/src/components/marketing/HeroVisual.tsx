@@ -7,9 +7,9 @@ import { useT } from '../../lib/i18n'
 type T = ReturnType<typeof useT>
 
 const TABLES = [
-  { name: 'customers', cols: ['id  uuid  pk', 'name  text', 'city  text', 'created_at  timestamptz'] },
-  { name: 'contacts', cols: ['id  uuid  pk', 'customer_id  → customers', 'phone  text'] },
-  { name: 'follow_ups', cols: ['id  uuid  pk', 'customer_id  → customers', 'note  text', 'due_on  date'] },
+  { name: 'customers', cols: ['id  integer  pk', 'name  text', 'city  text', 'created_at  text'] },
+  { name: 'contacts', cols: ['id  integer  pk', 'customer_id  → customers', 'phone  text'] },
+  { name: 'follow_ups', cols: ['id  integer  pk', 'customer_id  → customers', 'note  text', 'due_on  text'] },
 ]
 
 const rows = (t: T) => [
@@ -52,10 +52,10 @@ export function HeroVisual() {
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-[11.5px] text-fg-dim">{t('hero.chat.noDrop', 'No DROP, and no change that loses data.')}</p>
+          <p className="mt-3 text-[11.5px] text-fg-dim">{t('hero.chat.noDrop', 'Every schema change can be undone from the chat.')}</p>
         </Pane>
 
-        <Pane label="Postgres schema">
+        <Pane label="SQLite schema">
           <div className="space-y-2">
             {TABLES.map((tb) => (
               <div key={tb.name} className="rounded-lg border border-edge bg-panel-2/60 overflow-hidden">
@@ -95,9 +95,9 @@ export function HeroVisual() {
           </div>
           <div className="mt-3 rounded-lg border border-edge bg-panel-2/60 px-2.5 py-2">
             <p className="font-mono text-[10.5px] text-fg-dim leading-relaxed">
-              psql postgres://ws_…@…:5432/lovbase
+              POST /api/data/:id/sql
             </p>
-            <p className="text-[11px] text-fg-mid mt-1">{t('hero.ui.sameData', 'The same data, reachable from any client.')}</p>
+            <p className="text-[11px] text-fg-mid mt-1">{t('hero.ui.sameData', 'The same data, from your own frontend too.')}</p>
           </div>
         </Pane>
       </div>

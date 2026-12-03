@@ -8,7 +8,6 @@ import { json } from '@codemirror/lang-json'
 import { sql } from '@codemirror/lang-sql'
 import { githubDark, githubLight } from '@uiw/codemirror-theme-github'
 import { Braces, Database, FileCode2, FileJson2, FileText, MoreHorizontal, Palette, RefreshCw, Settings2 } from 'lucide-react'
-import type { IR } from '@lovbase/core/ir'
 import { appFiles, appReadFile, appWriteFile } from '../functions'
 import { FileTree, FileTreeActions, FileTreeFile, FileTreeFolder } from './ai-elements/file-tree'
 import { ResizeHandle, useStoredResizable } from '../lib/use-resizable'
@@ -43,8 +42,8 @@ function iconFor(name: string) {
   return <FileText className={`${cls} text-fg-dim`} />
 }
 
-/** File tree + editor over the sandbox project, plus two virtual read-only files derived from the IR. */
-export function CodePane({ projectId, appId, ir, ddl, onSaved, openFile }: { projectId: string; appId: string; ir: IR; ddl: string; onSaved?: () => void; openFile?: { file?: string; n: number } | null }) {
+/** File tree + editor over the sandbox project, plus `schema.sql`: read-only, read back from the project's database. */
+export function CodePane({ projectId, appId, ddl, onSaved, openFile }: { projectId: string; appId: string; ddl: string; onSaved?: () => void; openFile?: { file?: string; n: number } | null }) {
   const t = useT()
   const dialogs = useDialogs()
   const listFn = useServerFn(appFiles)
@@ -60,7 +59,7 @@ export function CodePane({ projectId, appId, ir, ddl, onSaved, openFile }: { pro
   const [saving, setSaving] = useState(false)
   const cache = useRef(new Map<string, { content: string; version: number }>())
 
-  const virtual: Record<string, string> = useMemo(() => ({ 'schema.sql': ddl, 'ir.json': JSON.stringify(ir, null, 2) }), [ddl, ir])
+  const virtual: Record<string, string> = useMemo(() => ({ 'schema.sql': ddl }), [ddl])
   const readOnly = active in virtual
   const dirty = !readOnly && content !== saved
 
@@ -160,7 +159,7 @@ export function CodePane({ projectId, appId, ir, ddl, onSaved, openFile }: { pro
             <span className="text-fg-dim">{active.includes('/') ? active.slice(0, active.lastIndexOf('/') + 1) : ''}</span>
             <span className="text-fg">{active.slice(active.lastIndexOf('/') + 1)}</span>
           </span>
-          {readOnly ? <span className="text-[11.5px] text-fg-dim shrink-0">{t('code.readOnly', 'Read-only · generated from the IR')}</span>
+          {readOnly ? <span className="text-[11.5px] text-fg-dim shrink-0">{t('code.readOnly', 'Read-only · generated from the database')}</span>
             : dirty ? <span className="text-[11.5px] text-accent-soft shrink-0">{t('code.unsaved', 'Unsaved')}</span>
             : <span className="text-[11.5px] text-fg-dim shrink-0">{t('code.saved', 'Saved')}</span>}
           <span className="ml-auto shrink-0 font-mono text-[11px] text-fg-dim tabular-nums">{sizeOf(content)}</span>

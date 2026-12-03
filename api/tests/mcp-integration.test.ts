@@ -272,7 +272,7 @@ describe('MCP Agent tools', () => {
     const { ctx, service, remote } = await fixture()
     const connected = await service.createServer(ctx, { ...input, projectId: ctx.project.id })
     const stub = {} as any
-    const agent = new AgentService(stub, stub, stub, stub, stub, { configured: false } as any, stub, stub, stub, cfg, stub, { enabled: false } as any, service)
+    const agent = new AgentService(stub, stub, stub, { configured: false } as any, stub, stub, stub, cfg, stub, { enabled: false } as any, service)
     const tools = await (agent as any).tools(ctx.project, {}, ctx.project.id, ctx.user.id)
     const read = Object.values(tools).find((tool: any) => tool.mcpToolName === 'read') as any
     const write = Object.values(tools).find((tool: any) => tool.mcpToolName === 'write') as any

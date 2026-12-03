@@ -22,7 +22,7 @@ const steps = (t: T) => [
   {
     icon: Database,
     title: t('landing.steps.schema.title', 'It designs a real schema'),
-    body: t('landing.steps.schema.body', 'The model emits IR with stable IDs, deterministic code compiles that into DDL, and real tables appear in your Postgres.'),
+    body: t('landing.steps.schema.body', 'The agent writes the SQL itself and creates real tables in the project\'s own SQLite database. Every schema change can be undone from the chat.'),
   },
   {
     icon: Bot,
@@ -32,29 +32,29 @@ const steps = (t: T) => [
   {
     icon: Globe,
     title: t('landing.steps.ship.title', 'Publish, then keep changing it'),
-    body: t('landing.steps.ship.body', 'Publish a share link in one click. Change the requirements later and a rename is a RENAME, not a drop and recreate: not a row of existing data is lost.'),
+    body: t('landing.steps.ship.body', 'Publish a share link in one click. Change the requirements later and the agent alters the tables in place; if a change goes wrong, undo it from the chat and the rows come back.'),
   },
 ]
 
 const features = (t: T) => [
   {
     icon: Database,
-    title: t('landing.features.db.title', 'A real Postgres database'),
-    body: t('landing.features.db.body', 'Not a toy built-in store, and not a CSV export. Every project gets its own schema and a connection string, so psql, DBeaver, Metabase and Prisma connect straight to it.'),
+    title: t('landing.features.db.title', 'A real database for every project'),
+    body: t('landing.features.db.body', 'Not a toy built-in store, and not a CSV export. Every project gets its own SQLite database, read and written through a REST data API and exportable as plain SQL.'),
     points: [
-      t('landing.features.db.p1', 'Own schema + restricted role'),
+      t('landing.features.db.p1', 'One database per project'),
       t('landing.features.db.p2', 'Export SQL anytime'),
       t('landing.features.db.p3', 'REST data API'),
     ],
   },
   {
     icon: ShieldCheck,
-    title: t('landing.features.safe.title', 'The AI cannot delete your data'),
-    body: t('landing.features.safe.body', 'The LLM never writes SQL. It only emits IR; a deterministic diff works out the change and compiles it into whitelisted DDL. Dropping a table or a column, or changing a type, has to be confirmed by you in the UI.'),
+    title: t('landing.features.safe.title', 'AI mistakes can be undone'),
+    body: t('landing.features.safe.body', 'The agent writes SQL one statement at a time, through a scanner that rejects PRAGMA, ATTACH and the like. Generated apps can only touch rows, never the schema. Every schema change takes a bookmark first, so you can undo it from the chat.'),
     points: [
-      t('landing.features.safe.p1', 'IR → diff → whitelisted DDL'),
-      t('landing.features.safe.p2', 'Renames detected as RENAME'),
-      t('landing.features.safe.p3', 'Destructive changes need confirmation'),
+      t('landing.features.safe.p1', 'One statement, scanned first'),
+      t('landing.features.safe.p2', 'Apps can only touch rows'),
+      t('landing.features.safe.p3', 'Every schema change can be undone'),
     ],
   },
   {
@@ -82,7 +82,7 @@ const features = (t: T) => [
 const openFacts = (t: T) => [
   { k: t('landing.open.code.k', 'The whole codebase is readable'), v: t('landing.open.code.v', 'The engine, the SQL gateway and the sandbox runner are all in the repo. It is not just an open SDK.') },
   { k: t('landing.open.local.k', 'It runs on your machine'), v: t('landing.open.local.v', 'docker compose for Postgres, bun run dev, and that is the full product.') },
-  { k: t('landing.open.data.k', 'The data lives in your database'), v: t('landing.open.data.v', 'When you self-host, the connection string is yours and we cannot reach it.') },
+  { k: t('landing.open.data.k', 'The data lives in your database'), v: t('landing.open.data.v', 'When you self-host, the project databases live on your own infrastructure and we cannot reach them.') },
   { k: t('landing.open.model.k', 'The model is swappable'), v: t('landing.open.model.v', 'Self-hosted, you configure the model endpoint yourself; on the hosted version, BYOK from Pro up.') },
 ]
 
@@ -111,7 +111,7 @@ export function Landing() {
           <div className="max-w-3xl mx-auto text-center">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-panel border border-edge text-[12px] text-fg-mid">
               <span className="size-1.5 rounded-full bg-ok" />
-              {t('landing.hero.badge', 'The open-source Lovable alternative · built on your own Postgres')}
+              {t('landing.hero.badge', 'The open-source Lovable alternative · a real database for every app')}
             </div>
             <h1 className="font-display text-[38px] sm:text-[56px] font-semibold leading-[1.08] tracking-tight text-balance mt-6">
               {t('landing.hero.title.a', 'Describe it once.')}
@@ -119,7 +119,7 @@ export function Landing() {
               {t('landing.hero.title.b', 'Get a real database and an app.')}
             </h1>
             <p className="text-[15px] sm:text-[16.5px] leading-relaxed text-fg-mid mt-5 max-w-xl mx-auto text-balance">
-              {t('landing.hero.sub', 'AI designs the Postgres schema, Boris writes the app. The database is yours to connect to directly.')}
+              {t('landing.hero.sub', 'AI designs the schema, Boris writes the app. The data is yours: read it over the API, export it as SQL.')}
             </p>
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mt-8">
@@ -266,7 +266,7 @@ export function Landing() {
             {t('landing.cta.title', 'Create one table before you decide whether to trust it')}
           </h2>
           <p className="text-[14.5px] text-fg-mid mt-4 max-w-lg mx-auto">
-            {t('landing.cta.sub', 'Sign up, create a project, and get the connection string immediately. If it is not for you, export the data and take it with you.')}
+            {t('landing.cta.sub', 'Sign up, create a project, and get an API token immediately. If it is not for you, export the data and take it with you.')}
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mt-8">
             <PrimaryLink to="/signup" className="w-full sm:w-auto">

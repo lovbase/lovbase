@@ -1,6 +1,5 @@
 import { StorageReconciler } from '../storage/storage-reconciler.service'
 import { GenerationService } from '../agent/generation.service'
-import { DirectDatabaseService } from '../entitlements/direct-database.service'
 import { AppOperationsService } from '../development/app-operations.service'
 import { ConversationService } from '../projects/conversation.service'
 import { AccountsService } from '../accounts/accounts.service'
@@ -59,7 +58,6 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     private readonly accounts: AccountsService,
     private readonly sheetImports: SheetImportsService,
     private readonly composio: ComposioService,
-    private readonly direct: DirectDatabaseService,
     private readonly generation: GenerationService,
     private readonly storageReconciler: StorageReconciler,
     private readonly billing: BillingService,
@@ -95,7 +93,6 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
         if (job.name === 'entitlements.reconcile') {
           await this.refunds.retry()
           await this.billing.retrySync()
-          await this.direct.reconcile()
           await this.generation.reconcile()
           await this.composio.reconcileUsage()
           await this.queues.refreshPriorities()
@@ -118,7 +115,6 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     await this.queues.maintenance.add('entitlements.reconcile', {}, {
       jobId:'entitlements-reconcile',repeat:{every:60_000},removeOnComplete:10,removeOnFail:100,
     })
-    await this.direct.reconcile()
     await this.refunds.retry()
     await this.queues.refreshPriorities()
     await this.queues.reconcile()

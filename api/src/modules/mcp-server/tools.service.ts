@@ -3,17 +3,16 @@ import type pg from 'pg'
 import { z } from 'zod'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { InjectPool } from '../../database/pool.provider'
-import { DomainError, NotFound, TooManyRequests, Unauthorized } from '../../common/errors'
+import { DomainError, Forbidden, NotFound, SqlError, TooManyRequests, Unauthorized } from '../../common/errors'
+import { prepare, SqlError as CoreSqlError } from '@lovbase/core/projectdb'
 import { AccessService, type UserCtx, type AppCtx } from '../auth/access.service'
 import { AccountsService } from '../accounts/accounts.service'
-import { ProjectsService, schemaFor } from '../projects/projects.service'
+import { ProjectsService } from '../projects/projects.service'
 import { ConversationService } from '../projects/conversation.service'
 import { AppsService } from '../apps/apps.service'
 import { AppOperationsService } from '../development/app-operations.service'
-import { SqlService } from '../sql/sql.service'
-import { RolesService } from '../roles/roles.service'
+import { ProjectDataService } from '../projectdb/project-data.service'
 import { LimitsService } from '../limits/limits.service'
-import { ProposeService } from '../modeling/propose.service'
 import { CreditsService } from '../credits/credits.service'
 import { LlmService } from '../llm/llm.service'
 import { JobRepository } from '../jobs/job.repository'
@@ -30,13 +29,19 @@ const record = z.record(z.string(),z.unknown())
 const projectOutput = z.object({ id: z.string(), name: z.string(), readOnly: z.boolean(), url: z.string() })
 const appOutput = z.object({ id: z.string(), name: z.string(), sourceVersion: z.number(), publishedAt: z.string().nullable() })
 
+/** A statement's kind, before anything runs; malformed SQL surfaces as the caller's error. */
+function statementKind(sql: string, params: readonly unknown[]) {
+  try { return prepare(sql,params).kind }
+  catch (e) { throw e instanceof CoreSqlError ? new SqlError(e.message,e.status) : e }
+}
+
 @Injectable()
 export class McpToolsService {
   constructor(@InjectPool() private readonly pool: pg.Pool, private readonly access: AccessService,
     private readonly accounts: AccountsService, private readonly projects: ProjectsService,
     private readonly apps: AppsService, private readonly operations: AppOperationsService,
-    private readonly sql: SqlService, private readonly roles: RolesService, private readonly limits: LimitsService,
-    private readonly propose: ProposeService, private readonly credits: CreditsService, private readonly llm: LlmService,
+    private readonly data: ProjectDataService, private readonly limits: LimitsService,
+    private readonly credits: CreditsService, private readonly llm: LlmService,
     private readonly jobs: JobRepository, private readonly queues: JobQueueService,
     private readonly conversation: ConversationService, private readonly cfg: ConfigService) {}
 
@@ -54,7 +59,7 @@ export class McpToolsService {
     if (!user) throw new Unauthorized()
     const ctx: UserCtx = { user }
     const server = new McpServer({ name: 'lovbase', version: '1.0.0' }, {
-      instructions: 'Use list_projects and get_schema to discover IDs. You act as the signed-in owner. Read files before editing and pass their version. Async tools return taskId: poll get_task. Reuse requestId only for an identical retry. Destructive schema changes require confirmation in Lovbase; project/app deletion and unpublishing are available only in the web app. Agent calls consume the owner’s credits and use their saved conversation.',
+      instructions: 'Use list_projects and get_schema to discover IDs. You act as the signed-in owner. Read files before editing and pass their version. Async tools return taskId: poll get_task. Reuse requestId only for an identical retry. Each project has its own SQLite database: execute_database runs rows and schema changes (CREATE/ALTER/DROP TABLE) directly, and every schema change can be undone by the owner in Lovbase. Project/app deletion and unpublishing are available only in the web app. Agent calls consume the owner’s credits and use their saved conversation.',
     })
     const add = (name: string, description: string, inputSchema: z.ZodRawShape, outputSchema: z.ZodRawShape, readOnly: boolean,
       run: (args: any) => Promise<Record<string, unknown>>) => {
@@ -94,16 +99,20 @@ export class McpToolsService {
       const project = await this.projects.createFor(ctx)
       return { project: this.projectData(project), apps: (await this.apps.list(project.id)).map(app => this.appData(app)) }
     })
-    add('get_schema','Read the project IR and database tables. Use stable IR IDs when proposing changes.',projectInput,{ ir: record, schema: z.string(), tables: z.array(record) },true,async a => {
-      const { project } = await this.access.projectForUser(ctx,a.projectId)
-      return { ir: project.ir, schema: schemaFor(project.id), tables: await this.sql.introspect(schemaFor(project.id)) }
-    })
-    for (const readOnly of [true,false]) add(readOnly ? 'query_database' : 'execute_database',readOnly ? 'Execute one SQL query in a read-only transaction.' : 'Execute one parameterized data statement. Cannot change table structure.',
-      { ...projectInput, sql: z.string().min(1).max(100_000), params: z.array(z.unknown()).max(1000).default([]) },
-      { rows: z.array(record), rowCount: z.number(), fields: z.array(z.string()), truncated: z.boolean(), kind: z.enum(['read','write']) },readOnly,async a => {
+    add('get_schema','Read the project schema: entities (tables with labels, select options and links), the SQLite DDL and live tables with row counts.',projectInput,
+      { ir: record, ddl: z.string(), tables: z.array(record) },true,async a => {
         const { project } = await this.access.projectForUser(ctx,a.projectId)
-        const role = await this.roles.ensureWorkspaceRole(project.id)
-        const result = await this.sql.run(role,schemaFor(project.id),a.sql,a.params,readOnly)
+        const { entities, ddl, tables } = await this.data.describe(project.id)
+        return { ir: { ...project.ir, entities }, ddl, tables }
+      })
+    for (const readOnly of [true,false]) add(readOnly ? 'query_database' : 'execute_database',
+      readOnly ? 'Run one SQLite SELECT. Nothing it does is kept.'
+        : 'Run one SQLite statement with $1.. parameters: INSERT/UPDATE/DELETE, or a schema change (CREATE/ALTER/DROP TABLE, also kept in step with _lovbase_meta labels). A schema change returns a bookmark; the owner can undo it in Lovbase.',
+      { ...projectInput, sql: z.string().min(1).max(100_000), params: z.array(z.unknown()).max(1000).default([]) },
+      { rows: z.array(record), rowCount: z.number(), fields: z.array(z.string()), truncated: z.boolean(), kind: z.enum(['read','write','ddl']), bookmark: z.string().optional() },readOnly,async a => {
+        const { project } = await this.access.projectForUser(ctx,a.projectId)
+        if (readOnly && statementKind(a.sql,a.params) !== 'read') throw new Forbidden('query_database only reads; use execute_database')
+        const result = await this.data.query(project,a.sql,a.params,'owner')
         // A successful write must not look like a failed tool call merely because RETURNING is large.
         let bytes = 0
         const rows = []
@@ -113,11 +122,6 @@ export class McpToolsService {
           rows.push(row)
         }
         return { ...result, rows, truncated: result.truncated || rows.length < result.rows.length }
-      })
-    add('propose_schema','Submit a complete next IR. Destructive changes wait for owner confirmation in the web app.',
-      { ...projectInput, ir: record },{ applied: z.boolean(), needsConfirmation: z.boolean().optional(), pendingId: z.string().optional(), changes: z.array(record), url: z.string() },false,async a => {
-        const { project } = await this.access.projectForUser(ctx,a.projectId)
-        return { ...await this.propose.propose(project,this.propose.parse(a.ir)), url: this.url(project.id) }
       })
     add('list_apps','List applications in a project.',projectInput,{ apps: z.array(appOutput) },true,async a => {
       await this.access.projectForUser(ctx,a.projectId)
@@ -142,8 +146,8 @@ export class McpToolsService {
       { ...taskInput, prompt: z.string().trim().min(1).max(50_000) },taskOutput,false,async a => this.submit(await this.app(ctx,a),'agent',a.requestId,a.prompt))
     for (const operation of ['preview','build','publish'] as const) add(`${operation}_app`,`${operation} the application. Returns a durable task; poll get_task for results. No model is invoked.`,
       taskInput,taskOutput,false,async a => this.submit(await this.app(ctx,a),operation,a.requestId))
-    add('get_task','Read a task status, result and pending web confirmations.',{ taskId: id },
-      { taskId: z.string(), status: z.string(), result: record.nullable(), progress: record.nullable(), pendingIds: z.array(z.string()), error: z.string().nullable(), url: z.string() },true,async a => {
+    add('get_task','Read a task status and result.',{ taskId: id },
+      { taskId: z.string(), status: z.string(), result: record.nullable(), progress: record.nullable(), error: z.string().nullable(), url: z.string() },true,async a => {
         const job = await this.ownedTask(ctx,a.taskId)
         const active = !['succeeded','failed','cancelled','interrupted'].includes(job.status)
         const live = active ? await this.conversation.liveRun(job.project_id) : null
@@ -155,9 +159,8 @@ export class McpToolsService {
           while (messages.length && Buffer.byteLength(JSON.stringify(messages)) > 500_000) messages.shift()
           result = { messages, truncated: true, hint: 'Open the project for the full result' }
         }
-        const pending = await this.pool.query('SELECT id FROM public.lb_pending WHERE project_id=$1', [job.project_id])
         return { taskId: job.id, status: job.status, result, progress: live?.progress ?? (active ? { phase: job.status, operation: job.input.operation ?? 'agent' } : null),
-          pendingIds: pending.rows.map(row => String(row.id)), error: job.error, url: this.url(job.project_id) }
+          error: job.error, url: this.url(job.project_id) }
       })
     add('cancel_task','Cancel a queued task or a running Agent turn. Application operations cannot be cancelled after execution starts.',{ taskId: id },{ ok: z.boolean() },false,async a => {
       const job = await this.ownedTask(ctx,a.taskId)

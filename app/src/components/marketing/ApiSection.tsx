@@ -3,7 +3,7 @@ import { useT } from '../../lib/i18n'
 import { Container, SectionHead } from './MarketingChrome'
 
 type T = ReturnType<typeof useT>
-type TabId = 'rest' | 'psql' | 'schema'
+type TabId = 'rest' | 'export' | 'schema'
 
 // Endpoints and semantics here mirror the real data API (README + src/routes/api.data.*).
 const tabs = (t: T): { id: TabId; label: string; note: string; lines: string[] }[] => [
@@ -24,42 +24,40 @@ const tabs = (t: T): { id: TabId; label: string; note: string; lines: string[] }
       '  }),',
       '})',
       '',
-      t('api.rest.code.c1', '// Runs as the ws_<id> role, one statement, inside a transaction.'),
-      t('api.rest.code.c2', '// That role only has SELECT/INSERT/UPDATE/DELETE on its own schema.'),
+      t('api.rest.code.c1', '// One statement, in app scope: rows only, no schema changes.'),
+      t('api.rest.code.c2', '// Reads run in a rolled-back transaction, capped at 1,000 rows.'),
     ],
   },
   {
-    id: 'psql',
-    label: 'psql',
-    note: t('api.psql.note', 'It is just Postgres. psql, DBeaver, Metabase and Prisma connect straight to it.'),
+    id: 'export',
+    label: 'Export',
+    note: t('api.export.note', 'On Pro, export the whole project database as a SQLite SQL dump; sqlite3 rebuilds it anywhere.'),
     lines: [
-      '$ psql "postgres://ws_a1b2c3:••••@db.example.com:5432/lovbase"',
+      t('api.export.code.c1', '# Database tab → Export SQL (Pro)  →  project.sql'),
       '',
-      'lovbase=> \\dt',
-      '  Schema  |    Name    | Type',
-      ' ---------+------------+-------',
-      '  p_a1b2  | customers  | table',
-      '  p_a1b2  | contacts   | table',
-      '  p_a1b2  | follow_ups | table',
+      '$ sqlite3 crm.db < project.sql',
+      '$ sqlite3 crm.db',
+      'sqlite> .tables',
+      'contacts    customers   follow_ups',
       '',
-      'lovbase=> select city, count(*) from customers group by 1;',
+      'sqlite> select city, count(*) from customers group by 1;',
     ],
   },
   {
     id: 'schema',
     label: 'Schema',
-    note: t('api.schema.note', 'Structural change has exactly one path: IR to diff to whitelisted DDL, with destructive changes held for your confirmation.'),
+    note: t('api.schema.note', 'POST /schema takes exactly one DDL statement and applies it at once, with a bookmark so you can undo it from the chat.'),
     lines: [
-      t('api.schema.code.get', 'GET  /api/data/:id/schema   → { ir, ddl, schema }'),
-      t('api.schema.code.post', 'POST /api/data/:id/schema   → { ir } or { message }'),
+      t('api.schema.code.get', 'GET  /api/data/:id/schema   → { dialect, ir, ddl, readOnly }'),
+      t('api.schema.code.post', 'POST /api/data/:id/schema   { sql } → { applied, bookmark, ir, ddl }'),
+      '',
+      '{ "sql": "ALTER TABLE customers ADD COLUMN phone TEXT" }',
       '',
       '{',
-      '  "ir": {',
-      '    "entities": [',
-      '      { "id": "e_1", "name": "customers", "fields": [ … ] }',
-      '    ]',
-      '  },',
-      '  "schema": "p_a1b2"',
+      '  "applied": true,',
+      '  "bookmark": "…",',
+      '  "ir": { "entities": [ … ] },',
+      '  "ddl": "CREATE TABLE customers (…)"',
       '}',
     ],
   },
@@ -79,12 +77,12 @@ export function ApiSection() {
             <SectionHead
               eyebrow={t('footer.api', 'Data API')}
               title={t('api.title', 'Once it is generated, the data is still yours')}
-              sub={t('api.sub', 'Every project gets its own Postgres schema plus a role with DML permissions only. Connect directly with the connection string, or serve a frontend of your own through the REST endpoint.')}
+              sub={t('api.sub', 'Every project gets its own SQLite database. Serve a frontend of your own through the REST endpoint, or export the whole thing as SQL.')}
             />
             <ul className="mt-7 space-y-3">
               {[
-                t('api.point1', 'The LLM never writes SQL; it emits IR, and deterministic code compiles that into DDL'),
-                t('api.point2', 'The executing role has no CREATE / ALTER / DROP permission'),
+                t('api.point1', 'One statement per request, checked by a scanner before it runs'),
+                t('api.point2', 'App tokens can only touch rows; schema changes take a bookmark and can be undone'),
                 t('api.point3', 'Export the whole database as SQL and take it with you'),
               ].map((line) => (
                 <li key={line} className="flex gap-2.5 text-[13.5px] leading-relaxed text-fg-mid">

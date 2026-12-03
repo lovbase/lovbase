@@ -1,5 +1,4 @@
 import { JobQueueService } from '../jobs/job-queue.service'
-import { DirectDatabaseService } from '../entitlements/direct-database.service'
 import { billingReturnPath } from '@lovbase/core/entitlements'
 import { Injectable, Optional } from '../../di'
 import { Logger } from '../../common/logger'
@@ -32,12 +31,11 @@ export class BillingService {
     @InjectPool() private readonly pool: pg.Pool,
     private readonly cfg: ConfigService,
     private readonly schema: SchemaService,
-    private readonly direct: DirectDatabaseService,
     private readonly queues: JobQueueService,
     @Optional() private refunds?: RefundsService,
   ) {}
 
-  private get refundService() { return this.refunds ??= new RefundsService(this.pool, this.cfg, this.schema, this.direct, this.queues) }
+  private get refundService() { return this.refunds ??= new RefundsService(this.pool, this.cfg, this.schema, this.queues) }
 
   get enabled() { return this.cfg.billingEnabled }
   private get stripe(): Stripe {
@@ -276,7 +274,6 @@ export class BillingService {
       WHERE ($1::text IS NULL OR user_id=$1) ORDER BY updated_at LIMIT 100`, [userId ?? null])
     for (const row of pending.rows) {
       try {
-        await this.direct.reconcile(row.user_id)
         await this.queues.refreshPriorities()
         await this.pool.query('DELETE FROM public.lb_billing_sync WHERE user_id=$1 AND version=$2', [row.user_id, row.version])
       } catch {

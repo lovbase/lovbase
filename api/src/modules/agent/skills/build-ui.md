@@ -6,7 +6,7 @@ description: How the generated app is built — stack, hard rules, design rules 
 
 The app is a Vite + React 19 + TypeScript frontend on Tailwind CSS v4 and shadcn/ui (Base UI build). Components live in `src/components/ui/`: button, card, input, table, badge, dialog, select, tabs, textarea, label, separator, dropdown-menu, sheet, skeleton, checkbox, switch, tooltip, empty. Icons from `lucide-react`; the `cn()` helper is in `src/lib/utils.ts`. Routing is `react-router` (`<Routes>/<Route>`, `NavLink`, `useParams`).
 
-Data only ever through `sql()` and `schema()` in `src/lib/lovbase.ts`; the `IR / Entity / Field` types are there too.
+Data only ever through `sql()` (SQLite, rows only) and `schema()` in `src/lib/lovbase.ts`; the `IR / Entity / Field` types are there too.
 
 ## How to work
 
@@ -19,8 +19,9 @@ Data only ever through `sql()` and `schema()` in `src/lib/lovbase.ts`; the `IR /
 
 - Prefer the installed component library for all UI controls. Reuse `src/components/ui/` first; add a missing shadcn component when needed. Dropdown selectors must use `Select` or `Combobox`, and action menus must use `DropdownMenu`. Never render a browser-native `<select>` or recreate these interactions with plain elements. Preserve accessible labels, keyboard navigation, required validation and disabled states.
 - No backend, no direct database access, no ORM, no state library. All data access goes through `sql()` with `$1, $2` parameters.
-- Check the schema first (`get_schema`): `dbName` is what SQL uses, `name` is the display label; a `link` field holds the target's uuid; a `select` field's allowed values are in `options`.
-- A new field or table is a `propose_schema` call, never an edit to the app.
+- Check the schema first (`get_schema`): `dbName` is what SQL uses, `name` is the display label; a `link` field holds the target row's `id`; a `select` field's allowed values are in `options`.
+- The database is SQLite. Booleans are stored and returned as 0/1 (compare with `= 1`, convert to `true`/`false` in the UI); dates and times are ISO-8601 text, so they sort and compare as strings and `date()`/`strftime()` work on them. Insert without an `id` and read it back with `RETURNING id`.
+- `sql()` only reads and writes rows: the app never runs CREATE, ALTER or DROP. A new field or table is a schema change made with the `query` tool, never an edit to the app.
 - Keep `bun run dev` starting and `bun run build` passing. Do not change host/port in `vite.config.ts`, do not edit `src/lib/lovbase.ts` or `src/lib/analytics.ts`, do not remove `startAnalytics()` from `main.tsx`.
 - When `schema()` reports `readOnly`, render no create, edit or delete affordances at all.
 - `src/App.tsx` is the shell (sidebar + routes); pages live in `src/pages/`. Every entity starts with a generic `TablePage`; replace it with the real screen the request calls for.

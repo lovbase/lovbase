@@ -15,15 +15,9 @@ import { RunChunkStore } from './modules/projects/run-chunk.store'
 import { RunStreamService } from './modules/projects/run-stream.service'
 import { AppsService } from './modules/apps/apps.service'
 import { InterestService } from './modules/interest/interest.service'
-import { RolesService } from './modules/roles/roles.service'
-import { SqlService } from './modules/sql/sql.service'
 import { LimitsService } from './modules/limits/limits.service'
-import { DirectDatabaseService } from './modules/entitlements/direct-database.service'
 import { ExportsService } from './modules/entitlements/exports.service'
 import { LlmService } from './modules/llm/llm.service'
-import { ApplyService } from './modules/modeling/apply.service'
-import { ProposeService } from './modules/modeling/propose.service'
-import { GenerateService } from './modules/modeling/generate.service'
 import { RowsService } from './modules/data/rows.service'
 import { SandboxService } from './modules/sandbox/sandbox.service'
 import { SandboxLeaseService } from './modules/sandbox/sandbox-lease.service'
@@ -60,17 +54,19 @@ import { TemplatesService } from './modules/templates/templates.service'
 import { InventoryService } from './modules/templates/inventory.service'
 import { Product3dService } from './modules/templates/product-3d.service'
 import { WorkerRuntimeService } from './modules/jobs/worker-runtime.service'
+import { ProjectDbService } from './modules/projectdb/project-db.service'
+import { ProjectDataService } from './modules/projectdb/project-data.service'
 
 /**
  * Everything the web process builds at boot, in the order it is built. `PoolCloser` comes right
  * after config so that, shutting down in reverse, the pools close after every service using them.
  */
 export const WEB_PROVIDERS: Token[] = [
-  ConfigService, PoolCloser, SchemaService, EventsService, CryptoService,
+  ConfigService, PoolCloser, SchemaService, EventsService, CryptoService, ProjectDbService, ProjectDataService,
   AccessService, AccountsService, SettingsService, UserSettingsService,
   ProjectsService, FoldersService, ConversationService, RunChunkStore, RunStreamService,
-  AppsService, InterestService, RolesService, SqlService, LimitsService,
-  DirectDatabaseService, ExportsService, LlmService, ApplyService, ProposeService, GenerateService,
+  AppsService, InterestService, LimitsService,
+  ExportsService, LlmService,
   RowsService, SandboxService, SandboxLeaseService, CreditsService,
   StorageReconciler, StorageService, AttachmentsService, AvatarsService, CoversService,
   GenerationService, AgentService, NamingService, SkillsService, TurnService, ReferencesService,

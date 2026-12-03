@@ -33,14 +33,13 @@ at boot; these are the ones a deployment has to supply.
 | `NODE_ENV` | `production`. Turns on the check below. |
 | `PORT` | `3008`. Railway injects `8080` otherwise, and the service domain's target port has to agree — a mismatch is a 502 with a healthy container behind it. |
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
-| `DATABASE_PUBLIC_URL` | `${{Postgres.DATABASE_PUBLIC_URL}}` when the provider exposes a public connection URL. The app only returns its host, port, database and SSL mode to users. |
+| `PROJECT_DB` | `cloudflare`: each project's data lives in its own SQLite Durable Object (`ProjectDb`) behind the sandbox Worker, reached at `SANDBOX_URL/db/:projectId` with `SANDBOX_INTERNAL_TOKEN`. Required in production; `local` keeps one SQLite file per project under `PROJECT_DB_DIR` (self-hosting). |
 | `REDIS_URL` | `${{Redis.REDIS_URL}}`. Private connection shared by BullMQ, transient run streams and sandbox leases; Redis must use `maxmemory-policy noeviction`. |
 | `RUN_CHUNKS_TTL_SECONDS` | Default `7200`, minimum `60`. Renewed during a run and reset when its recording finishes. |
 | `RUN_CHUNKS_MAX_BYTES` | Default `33554432` (32 MiB) per run. Exceeding it disables that recording; the turn and transcript continue. |
 | `BETTER_AUTH_SECRET` | `openssl rand -base64 32` |
 | `BETTER_AUTH_URL` | The app's public URL — the custom domain once there is one, not the platform's |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | Any other hostname the app answers on, comma-separated. Better Auth trusts only `BETTER_AUTH_URL`'s origin, so a second domain fails every sign-in with `Invalid origin` and nothing else says why. |
-| `SQL_ROLE_PASSWORD` | `openssl rand -base64 32` |
 | `SANDBOX_INTERNAL_TOKEN` | `openssl rand -base64 32`. The **same value** has to reach the Worker, where it is called `INTERNAL_TOKEN` — two names for one shared secret (`sandbox/src/index.ts` reads `env.INTERNAL_TOKEN`): `cd sandbox && bunx wrangler secret put INTERNAL_TOKEN`. Setting `SANDBOX_INTERNAL_TOKEN` on the Worker instead creates a secret nothing reads, and every build then fails with `unauthorized`. |
 | `SANDBOX_URL` | `https://lovbase.app` — the Worker's apex route |
 | `APPS_DOMAIN` | `lovbase.app` |
@@ -57,7 +56,7 @@ at boot; these are the ones a deployment has to supply.
 | `MAX_ACTIVE_BUILDS` | Deprecated compatibility setting. New deployments use `SANDBOX_SLOT_COUNT`. |
 | `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | Set to `1200` on the Worker service so active BullMQ jobs can drain during deploys. |
 
-`BETTER_AUTH_SECRET`, `SQL_ROLE_PASSWORD` and `SANDBOX_INTERNAL_TOKEN` have development defaults
+`BETTER_AUTH_SECRET` and `SANDBOX_INTERNAL_TOKEN` have development defaults
 so `bun run dev` needs no setup. Those defaults are in a public repository, and
 `BETTER_AUTH_SECRET` derives the key that encrypts users' own provider API keys — so in
 production the app refuses to start if any of them is still the default, naming all of them at
@@ -137,7 +136,7 @@ holding them, and leaving it completely untouched for the idle window is the way
 ## Self-hosted
 
 ```bash
-export BETTER_AUTH_SECRET=... SQL_ROLE_PASSWORD=... S3_SECRET_KEY=... SANDBOX_INTERNAL_TOKEN=...
+export BETTER_AUTH_SECRET=... S3_SECRET_KEY=... SANDBOX_INTERNAL_TOKEN=...
 
 # The image generated apps run inside — this is SANDBOX_IMAGE, not the runner service, which
 # compose builds itself from runner/Dockerfile.runner.
