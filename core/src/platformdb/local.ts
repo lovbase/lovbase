@@ -15,7 +15,7 @@ export function serverBackend(server: PlatformServer, close?: () => void): Platf
 
 /**
  * The platform database as a file (development, tests, self-hosting): real transactions, and
- * SQLite's own file locking between processes (the web server and the worker share the file).
+ * SQLite's own file locking should a second process (a script) open the same file.
  * `:memory:` gives a throwaway database for a test.
  */
 export function localPool(file: string): Pool {

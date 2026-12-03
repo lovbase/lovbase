@@ -1,0 +1,57 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The web app and the API, one Worker (src/server.ts). Built by `vite build` with
+  // @cloudflare/vite-plugin, which writes the deployable config next to the bundle.
+  "name": "lovbase",
+  "main": "./src/server.ts",
+  "compatibility_date": "2025-09-02",
+  // `populate_process_env` turns vars and secrets into `process.env`, which is where the API's
+  // configuration (api/src/config/config.service.ts) reads them.
+  "compatibility_flags": ["nodejs_compat", "nodejs_compat_populate_process_env"],
+  // Runs the Worker near what it talks to most — the Durable Objects below, placed in western
+  // North America — rather than next to each visitor.
+  "placement": { "mode": "smart" },
+  // An agent turn is mostly waiting on the model, which costs wall time, not CPU; this only has
+  // to cover the CPU-heavy moments (zipping an export, rendering a large page).
+  "limits": { "cpu_ms": 300000 },
+  "observability": { "enabled": true },
+  "assets": {
+    // Also how the API reads packaged templates (/_templates/<id>.json).
+    "binding": "ASSETS",
+    // `/templates` is both a page and a directory of files: never redirect between the two.
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  // The objects live in the sandbox Worker (sandbox/wrangler.jsonc), which must be deployed first.
+  "durable_objects": {
+    "bindings": [
+      { "name": "PlatformDb", "class_name": "PlatformDb", "script_name": "lovbase-sandbox" },
+      { "name": "ProjectDb", "class_name": "ProjectDb", "script_name": "lovbase-sandbox" },
+      { "name": "RunStream", "class_name": "RunStream", "script_name": "lovbase-sandbox" },
+      { "name": "EventsHub", "class_name": "EventsHub", "script_name": "lovbase-sandbox" }
+    ]
+  },
+  // Jobs (agent turns, publishes, imports): a message only says "go and claim job X"; the job row
+  // in the platform database is the source of truth (api/src/modules/jobs/job-queue.service.ts).
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "lovbase-jobs" }],
+    "consumers": [
+      {
+        "queue": "lovbase-jobs",
+        // One job per invocation: each gets the consumer's full 15 minutes of wall time.
+        "max_batch_size": 1,
+        "max_batch_timeout": 0,
+        "max_concurrency": 20,
+        "max_retries": 3
+      }
+    ]
+  },
+  // Maintenance: reconcile jobs, reap leases, run due tasks, billing retries; storage every fifth.
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    "NODE_ENV": "production",
+    "DATA": "cloudflare"
+  }
+  // The public hostname. Added at DNS cutover (see DEPLOY.md), not before:
+  // "routes": [{ "pattern": "<app domain>", "custom_domain": true }]
+}

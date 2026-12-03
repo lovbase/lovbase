@@ -6,10 +6,6 @@
     ".": {
       "types": "./dist/types/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./worker": {
-      "types": "./dist/types/worker-entry.d.ts",
-      "default": "./dist/worker-entry.js"
     }
   },
   "scripts": {
@@ -17,7 +13,8 @@
     "dev": "node scripts/package-templates.mjs && concurrently -n templates,bundle,types -c green,blue,gray \"node scripts/package-templates.mjs --watch\" \"rspack build --watch\" \"tsc -p tsconfig.json --watch --preserveWatchOutput\"",
     "start": "node dist/main.js",
     "start:web": "node dist/main.js",
-    "typecheck": "tsc -p tsconfig.evals.json && tsc -p tsconfig.ops.json"
+    "typecheck": "tsc -p tsconfig.evals.json && tsc -p tsconfig.ops.json",
+    "types": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3",

@@ -2,9 +2,9 @@ import type { Request, Response } from 'express'
 import { Readable } from 'node:stream'
 
 // The API is a fetch handler (Hono). On Node it sits behind Express, which still serves static
-// assets and the MCP OAuth router; these helpers bridge the two in both directions.
+// assets; these helpers bridge the two in both directions.
 
-/** Absolute URL of the request, honouring the proxy headers Railway and Cloudflare set. */
+/** Absolute URL of the request, honouring the proxy headers Cloudflare or a reverse proxy sets. */
 export function requestUrl(req: Request): URL {
   const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0] ?? req.protocol ?? 'http'
   const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0] ?? req.headers.host ?? 'localhost'
@@ -51,7 +51,7 @@ export function sendFetchResponse(res: Response, out: globalThis.Response) {
   // acceptance immediately instead of waiting for the model or a 15-second heartbeat.
   if (out.headers.get('content-type')?.startsWith('text/event-stream')) res.flushHeaders()
   const source = Readable.fromWeb(out.body as any)
-  // Propagate a browser disconnect into the Web stream's cancel hook (Redis BLOCK reader).
+  // Propagate a browser disconnect into the Web stream's cancel hook (the run recording's polling reader).
   res.once('close', () => source.destroy())
   source.once('error', (err) => res.destroy(err))
   source.pipe(res)

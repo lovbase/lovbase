@@ -114,7 +114,7 @@ const faq = (t: T): { q: string; a: string }[] => [
     q: t('pricing.faq.selfhost.q', 'Can I self-host it?'),
     a: t(
       'pricing.faq.selfhost.a',
-      'Lovbase is open source and runs entirely on your own machines: docker compose for Postgres, the main app started locally, and the sandbox runner that executes generated code on your own Docker host. Self-hosting needs no paid plan; the "assisted private deployment" in Business means we help you deploy and maintain it.',
+      'Lovbase is open source and runs entirely on your own machines: one docker compose file for the main app (its databases are SQLite files on your own disk) and the sandbox runner that executes generated code on your own Docker host. Self-hosting needs no paid plan; the "assisted private deployment" in Business means we help you deploy and maintain it.',
     ),
   },
   {

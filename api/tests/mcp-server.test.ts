@@ -3,14 +3,16 @@ import 'reflect-metadata'
 import { beforeAll, afterAll, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
 import { createHash } from 'node:crypto'
-import express from 'express'
+import { Hono } from 'hono'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { ConfigService } from '../src/config/config.service'
 import { SchemaService } from '../src/database/schema.service'
 import { McpOAuthService, MCP_SCOPE } from '../src/modules/mcp-server/oauth.service'
 import { McpToolsService } from '../src/modules/mcp-server/tools.service'
-import { mountMcp } from '../src/modules/mcp-server/router'
+import { mcpServerRoutes } from '../src/modules/mcp-server/mcp.routes'
+import { Container } from '../src/di'
+import { onError, type HttpEnv } from '../src/http/kit'
 import { AccountsService } from '../src/modules/accounts/accounts.service'
 import { AccessService, type UserCtx } from '../src/modules/auth/access.service'
 import { AppsService } from '../src/modules/apps/apps.service'
@@ -26,7 +28,7 @@ const pool = localPool(':memory:')
 const query = (sql: string, params?: unknown[]) => pool.query(sql, params)
 const schema = new SchemaService(pool)
 let cfg: ConfigService, oauth: McpOAuthService, tools: McpToolsService
-let origin: string, server: ReturnType<express.Express['listen']>
+let origin: string, server: ReturnType<typeof Bun.serve>, app: Hono<HttpEnv>
 let clientInfo: any
 const verifier = 'v'.repeat(64)
 const challenge = createHash('sha256').update(verifier).digest('base64url')
@@ -54,9 +56,9 @@ beforeAll(async () => {
   await query(`INSERT INTO lb_apps(id,project_id,name) VALUES('app','owned','Main'),('foreign-app','foreign','Foreign')`)
   projectDb.query('CREATE TABLE items(id INTEGER PRIMARY KEY, label TEXT)',[],{ scope:'owner' })
   projectDb.query("INSERT INTO items VALUES(1,'original')",[],{ scope:'owner' })
-  const http = express()
-  await new Promise<void>(resolve => { server = http.listen(0,'127.0.0.1',resolve) })
-  origin = `http://127.0.0.1:${(server.address() as any).port}`
+  // The routes as createHttp mounts them, with the web app's consent page as the fallback.
+  server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (req, srv) => app.fetch(req, srv) })
+  origin = `http://127.0.0.1:${server.port}`
   cfg = ConfigService.of({ BETTER_AUTH_URL: origin, MCP_SERVER_ENABLED: 'true' })
   oauth = new McpOAuthService(pool,schema,cfg)
   const limits=new LimitsService(pool,cfg,schema)
@@ -68,14 +70,14 @@ beforeAll(async () => {
     { allowRequest: () => true, assertWithinQuota: async () => {} } as any,
     { assert: async () => { credits++ } } as any,{ configFor: async () => ({}) } as any,jobs,
     { enqueue: async () => { enqueued++; return true }, cancel: async () => {} } as any,new ConversationService(pool,schema),cfg)
-  const values = new Map<any,any>([[ConfigService,cfg],[McpOAuthService,oauth],[McpToolsService,tools]])
-  mountMcp(http,{ get: (key: any) => values.get(key) })
-  http.get('/mcp/authorize',(_req,res) => { res.send('consent UI') })
+  const c = new Container().provide(ConfigService,() => cfg).provide(McpOAuthService,() => oauth).provide(McpToolsService,() => tools)
+  app = new Hono<HttpEnv>().route('/',mcpServerRoutes(c)).onError(onError)
+  app.notFound(ctx => new URL(ctx.req.url).pathname === '/mcp/authorize' ? ctx.text('consent UI') : ctx.text('web app 404',404))
   const response = await fetch(origin+'/register',{ method: 'POST',headers: { 'content-type':'application/json' },body: JSON.stringify({ client_name:'Test client', redirect_uris:[redirectUri], token_endpoint_auth_method:'none' }) })
   expect(response.status).toBe(201)
   clientInfo = await response.json()
 },30_000)
-afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); await pool.end() })
+afterAll(async () => { await server.stop(true); await pool.end() })
 
 async function authorization(ctx: UserCtx = owner) {
   const params = new URLSearchParams({ client_id: clientInfo.client_id,redirect_uri: redirectUri,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',scope:MCP_SCOPE,state:'client-state',resource:origin+'/mcp' })
@@ -227,4 +229,117 @@ test('durable tasks are scoped, idempotent and do not overwrite conversations fo
 test('source paths refuse traversal and credential/internal files',() => {
   for (const path of ['../secret','/etc/passwd','src/../../x','src\\x','.env','.env.production','src/.env','.git/config','AGENTS.md','src/AGENTS.md','a\0b','.ssh/id_rsa','.pi/agent/models.json','dist/index.html']) expect(() => sourcePath(path)).toThrow()
   expect(sourcePath('src/components/App.tsx')).toBe('src/components/App.tsx')
+})
+
+// ── The HTTP surface itself (formerly the SDK's Express router) ──
+
+const form = (body: Record<string,string>) => ({ method:'POST',body:new URLSearchParams(body) })
+const rpc = (body: unknown, headers: Record<string,string> = {}) => fetch(origin+'/mcp',{ method:'POST',
+  headers:{ 'content-type':'application/json',accept:'application/json, text/event-stream',...headers },body:JSON.stringify(body) })
+
+test('metadata endpoints: shapes, open CORS and method checks',async () => {
+  const meta = await fetch(origin+'/.well-known/oauth-authorization-server',{ headers:{ origin:'https://anywhere.test' } })
+  expect(meta.status).toBe(200)
+  expect(meta.headers.get('access-control-allow-origin')).toBe('*')
+  expect(await meta.json()).toEqual({ issuer:origin+'/',authorization_endpoint:origin+'/authorize',response_types_supported:['code'],
+    code_challenge_methods_supported:['S256'],token_endpoint:origin+'/token',token_endpoint_auth_methods_supported:['client_secret_post','none'],
+    grant_types_supported:['authorization_code','refresh_token'],scopes_supported:[MCP_SCOPE],revocation_endpoint:origin+'/revoke',
+    revocation_endpoint_auth_methods_supported:['client_secret_post'],registration_endpoint:origin+'/register' })
+  expect(await (await fetch(origin+'/.well-known/oauth-protected-resource/mcp')).json())
+    .toEqual({ resource:origin+'/mcp',authorization_servers:[origin+'/'],scopes_supported:[MCP_SCOPE],resource_name:'Lovbase' })
+  const preflight = await fetch(origin+'/.well-known/oauth-authorization-server',{ method:'OPTIONS',headers:{ 'access-control-request-headers':'mcp-protocol-version' } })
+  expect(preflight.status).toBe(204)
+  expect(preflight.headers.get('access-control-allow-headers')).toBe('mcp-protocol-version')
+  const post = await fetch(origin+'/.well-known/oauth-authorization-server',{ method:'POST' })
+  expect(post.status).toBe(405); expect(post.headers.get('allow')).toBe('GET, OPTIONS')
+  expect(await post.json()).toMatchObject({ error:'method_not_allowed' })
+  expect((await fetch(origin+'/token')).status).toBe(405)
+  expect((await fetch(origin+'/token',{ method:'OPTIONS' })).status).toBe(204)
+})
+
+test('registration validates metadata and issues a public client',async () => {
+  const register = (body: unknown) => fetch(origin+'/register',{ method:'POST',headers:{ 'content-type':'application/json' },body:JSON.stringify(body) })
+  const ok = await register({ client_name:'Another',redirect_uris:['https://client.example/cb'],token_endpoint_auth_method:'none' })
+  expect(ok.status).toBe(201); expect(ok.headers.get('cache-control')).toBe('no-store')
+  const info = await ok.json() as any
+  expect(info).toMatchObject({ client_name:'Another',redirect_uris:['https://client.example/cb'],token_endpoint_auth_method:'none',scope:MCP_SCOPE })
+  expect(info.client_secret).toBeUndefined()
+  for (const body of [{ redirect_uris:['http://evil.example/cb'] },{ redirect_uris:'nope' },{ redirect_uris:['https://x.example/cb'],token_endpoint_auth_method:'client_secret_post' }]) {
+    const bad = await register(body)
+    expect(bad.status).toBe(400); expect(await bad.json()).toMatchObject({ error:'invalid_client_metadata' })
+  }
+  expect((await fetch(origin+'/register',{ method:'POST',headers:{ 'content-type':'application/json' },body:'{bad' })).status).toBe(400)
+})
+
+test('authorize and token over HTTP: PKCE, refresh, revocation and OAuth errors',async () => {
+  // Phase-two errors go back to the client's redirect URI (with its state once the request parsed).
+  const unsupported = await fetch(origin+'/authorize?'+new URLSearchParams({ client_id:clientInfo.client_id,redirect_uri:redirectUri,response_type:'code',code_challenge:challenge,code_challenge_method:'plain',state:'s1' }),{ redirect:'manual' })
+  expect(unsupported.status).toBe(302)
+  const back = new URL(unsupported.headers.get('location')!)
+  expect(back.origin+back.pathname).toBe(redirectUri); expect(back.searchParams.get('error')).toBe('invalid_request')
+  const badScope = await fetch(origin+'/authorize?'+new URLSearchParams({ client_id:clientInfo.client_id,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',scope:'other',state:'s1' }),{ redirect:'manual' })
+  expect(Object.fromEntries(new URL(badScope.headers.get('location')!).searchParams)).toMatchObject({ error:'invalid_scope',state:'s1' })
+  const unknown = await fetch(origin+'/authorize?client_id=nobody',{ redirect:'manual' })
+  expect(unknown.status).toBe(400); expect(await unknown.json()).toMatchObject({ error:'invalid_client' })
+  // Loopback redirect URIs may use any port (RFC 8252).
+  const otherPort = await fetch(origin+'/authorize?'+new URLSearchParams({ client_id:clientInfo.client_id,redirect_uri:'http://127.0.0.1:1/callback',response_type:'code',code_challenge:challenge,code_challenge_method:'S256' }),{ redirect:'manual' })
+  expect(new URL(otherPort.headers.get('location')!).pathname).toBe('/mcp/authorize')
+
+  const g = await grant()
+  expect(g).toMatchObject({ token_type:'Bearer',expires_in:3600,scope:MCP_SCOPE })
+  const wrongGrant = await fetch(origin+'/token',form({ grant_type:'password',client_id:clientInfo.client_id }))
+  expect(wrongGrant.status).toBe(400); expect(await wrongGrant.json()).toMatchObject({ error:'unsupported_grant_type' })
+  const noClient = await fetch(origin+'/token',form({ grant_type:'refresh_token',client_id:'nobody',refresh_token:'x' }))
+  expect(await noClient.json()).toMatchObject({ error:'invalid_client' })
+  const json = await fetch(origin+'/token',{ method:'POST',headers:{ 'content-type':'application/json' },body:JSON.stringify({ grant_type:'refresh_token' }) })
+  expect(json.status).toBe(400); expect(await json.json()).toMatchObject({ error:'invalid_request' })
+  const refreshed = await fetch(origin+'/token',form({ grant_type:'refresh_token',client_id:clientInfo.client_id,refresh_token:g.refresh_token }))
+  expect(refreshed.status).toBe(200); expect(refreshed.headers.get('cache-control')).toBe('no-store')
+  const next = await refreshed.json() as any
+  expect((await rpc({ jsonrpc:'2.0',id:1,method:'tools/list' },{ authorization:`Bearer ${next.access_token}` })).status).toBe(200)
+  const revoked = await fetch(origin+'/revoke',form({ client_id:clientInfo.client_id,token:next.refresh_token }))
+  expect(revoked.status).toBe(200); expect(await revoked.json()).toEqual({})
+  expect((await rpc({ jsonrpc:'2.0',id:1,method:'tools/list' },{ authorization:`Bearer ${next.access_token}` })).status).toBe(401)
+})
+
+test('/mcp: bearer challenges, CORS, origin check, methods and the consent page fallthrough',async () => {
+  const missing = await rpc({ jsonrpc:'2.0',id:1,method:'tools/list' })
+  expect(missing.status).toBe(401); expect(missing.headers.get('cache-control')).toBe('no-store')
+  expect(missing.headers.get('www-authenticate')).toBe(`Bearer error="invalid_token", error_description="Missing Authorization header", scope="${MCP_SCOPE}", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`)
+  expect(await missing.json()).toEqual({ error:'invalid_token',error_description:'Missing Authorization header' })
+  const invalid = await rpc({ jsonrpc:'2.0',id:1,method:'tools/list' },{ authorization:'Bearer nope' })
+  expect(invalid.status).toBe(401); expect(invalid.headers.get('www-authenticate')).toContain('error_description="Invalid or expired token"')
+  expect((await rpc({},{ authorization:'Basic abc' })).status).toBe(401)
+
+  const g = await grant(), auth = { authorization:`Bearer ${g.access_token}` }
+  const list = await rpc({ jsonrpc:'2.0',id:7,method:'tools/list' },{ ...auth,origin })
+  expect(list.status).toBe(200)
+  expect(list.headers.get('access-control-allow-origin')).toBe(origin)
+  expect(list.headers.get('content-type')).toContain('application/json')
+  const body = await list.json() as any
+  expect(body.id).toBe(7); expect(body.result.tools).toHaveLength(18)
+
+  const preflight = await fetch(origin+'/mcp',{ method:'OPTIONS',headers:{ origin } })
+  expect(preflight.status).toBe(204)
+  expect(preflight.headers.get('access-control-allow-methods')).toBe('POST, GET, DELETE, OPTIONS')
+  expect(preflight.headers.get('access-control-expose-headers')).toBe('WWW-Authenticate')
+  const untrusted = await rpc({ jsonrpc:'2.0',id:1,method:'tools/list' },{ ...auth,origin:'https://evil.example' })
+  expect(untrusted.status).toBe(403); expect(await untrusted.json()).toEqual({ error:'Untrusted Origin' })
+
+  const get = await fetch(origin+'/mcp',{ headers:auth })
+  expect(get.status).toBe(405); expect(get.headers.get('allow')).toBe('POST, OPTIONS')
+  expect((await fetch(origin+'/mcp',{ method:'DELETE',headers:auth })).status).toBe(405)
+  expect(await (await fetch(origin+'/mcp/authorize?request=x')).text()).toBe('consent UI')
+  expect((await fetch(origin+'/mcp/other')).status).toBe(404)
+})
+
+test('registration is rate limited per peer',async () => {
+  let status = 0, res: Response | undefined
+  for (let i = 0; i < 40 && status !== 429; i++) {
+    res = await fetch(origin+'/register',{ method:'POST',headers:{ 'content-type':'application/json' },body:'{}' })
+    status = res.status
+  }
+  expect(status).toBe(429)
+  expect(res!.headers.get('ratelimit-limit')).toBe('30'); expect(res!.headers.get('retry-after')).toBeTruthy()
+  expect(await res!.json()).toMatchObject({ error:'too_many_requests' })
 })

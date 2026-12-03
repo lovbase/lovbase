@@ -194,7 +194,7 @@ export class JobRepository {
     return result.rowCount === 1
   }
 
-  /** User-facing reason for a run that ended before its Redis stream was created. */
+  /** User-facing reason for a run that ended before its run recording was created. */
   async terminalErrorForRun(runId: string): Promise<string | null> {
     const result = await this.pool.query(
       `SELECT status, error FROM lb_jobs WHERE run_id = $1`, [runId])
@@ -229,7 +229,7 @@ export class JobRepository {
     return row
   }
 
-  /** BullMQ only redelivers an active job after its lock was lost. Never rerun its side effects. */
+  /** A job delivered again after it was claimed (duplicate nudge, Queue retry). Never rerun its side effects. */
   async interruptRedelivery(id: string, workerId: string): Promise<boolean> {
     const result = await this.pool.query(
       `UPDATE lb_jobs SET status = 'interrupted', error = 'Worker lock was lost',

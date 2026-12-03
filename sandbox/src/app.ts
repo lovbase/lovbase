@@ -48,8 +48,8 @@ const SKIP = /(^|\/)(node_modules|dist|\.git|\.pi)(\/|$)/
  * someone opening the code pane to look at the app they asked for should not have to scroll past
  * it, or wonder whether editing it is expected of them.
  *
- * Only the listing filters on this. `/export` must keep returning it, or the snapshot in Postgres
- * would restore a project with the agent's briefing missing.
+ * Only the listing filters on this. `/export` must keep returning it, or the snapshot in the platform
+ * database would restore a project with the agent's briefing missing.
  */
 const INTERNAL = /^AGENTS\.md$/
 /** Reject symlink components before a file API follows them outside the source tree. */
@@ -194,7 +194,7 @@ export const sandboxApi = new Hono<Env>()
     return c.json(JSON.parse(result.stdout) as SourceSearchResult)
   })
   // A sandbox loses its filesystem when the container is evicted, so the app keeps a snapshot
-  // in Postgres. These three endpoints are how it takes one and puts it back.
+  // in the platform database. These three endpoints are how it takes one and puts it back.
   .get('/apps/:id/state', async (c) => c.json({ fresh: !(await c.var.sb.exists(OWNED)) }))
   .get('/apps/:id/export', async (c) => {
     await ensureProject(c.var.sb)

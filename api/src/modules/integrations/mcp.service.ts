@@ -234,7 +234,7 @@ export class McpService {
 
   /**
    * Runs `work` while holding the server's lease, so one connection per server runs at a time
-   * across web and worker processes (refresh-token rotation must not race). The remote session is
+   * across processes and Worker isolates (refresh-token rotation must not race). The remote session is
    * network I/O, so no database transaction stays open around it: `work`'s statements commit as
    * they go, and the lease expires on its own if this process dies.
    */

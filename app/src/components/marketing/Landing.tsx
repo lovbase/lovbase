@@ -60,7 +60,7 @@ const features = (t: T) => [
   {
     icon: Server,
     title: t('landing.features.selfhost.title', 'Fully self-hostable'),
-    body: t('landing.features.selfhost.body', 'The database, the main app and the sandbox that runs the code can all live on your own machines. docker compose brings up Postgres; the sandbox runner gives each app its own container on any Docker host.'),
+    body: t('landing.features.selfhost.body', 'The database, the main app and the sandbox that runs the code can all live on your own machines. The databases are SQLite files on your own disk; the sandbox runner gives each app its own container on any Docker host.'),
     points: [
       t('landing.features.selfhost.p1', 'docker compose for local'),
       t('landing.features.selfhost.p2', 'Self-hosted sandbox runner'),
@@ -81,14 +81,13 @@ const features = (t: T) => [
 
 const openFacts = (t: T) => [
   { k: t('landing.open.code.k', 'The whole codebase is readable'), v: t('landing.open.code.v', 'The engine, the SQL gateway and the sandbox runner are all in the repo. It is not just an open SDK.') },
-  { k: t('landing.open.local.k', 'It runs on your machine'), v: t('landing.open.local.v', 'docker compose for Postgres, bun run dev, and that is the full product.') },
+  { k: t('landing.open.local.k', 'It runs on your machine'), v: t('landing.open.local.v', 'bun install, bun run dev, and that is the full product. The databases are SQLite files on your disk.') },
   { k: t('landing.open.data.k', 'The data lives in your database'), v: t('landing.open.data.v', 'When you self-host, the project databases live on your own infrastructure and we cannot reach them.') },
   { k: t('landing.open.model.k', 'The model is swappable'), v: t('landing.open.model.v', 'Self-hosted, you configure the model endpoint yourself; on the hosted version, BYOK from Pro up.') },
 ]
 
 const selfHostLines = (t: T) => [
   'git clone <repo> && cd lovbase',
-  'docker compose up -d          # Postgres',
   t('landing.selfhost.line.env', 'cp .env.example app/.dev.vars # LLM key, or use BYOK'),
   'bun install && bun run dev    # localhost:3008',
 ]

@@ -4,7 +4,7 @@ import { z } from 'zod'
 // ── Every environment variable the backend reads, in one place ──
 // Before this module they were scattered across ten files, each with its own inline default, so
 // nothing failed until the code path that needed a missing value ran. Now the shape is declared
-// once and parsed at boot: a typo in a Railway variable is a startup error, not a 500 at 3am.
+// once and parsed at boot: a typo in a Worker secret is a startup error, not a 500 at 3am.
 
 const Env = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -94,7 +94,7 @@ const Env = z.object({
 
   // Object storage for chat attachments. Any S3 API will do: R2 in the hosted product, MinIO in
   // the self-hosted compose file. Unset means attachments stay inline, which still works — it is
-  // just the thing that puts base64 in Postgres, so production should always set these.
+  // just the thing that puts base64 in the platform database, so production should always set these.
   S3_ENDPOINT: z.string().optional(),
   S3_BUCKET: z.string().default('lovbase-uploads'),
   /**
@@ -127,7 +127,7 @@ const Env = z.object({
 
   // How many builds may run at once. The hard ceiling is `max_instances` in
   // sandbox/wrangler.jsonc, which is Cloudflare's and needs a Worker deploy to change; this is the
-  // one the application enforces, so it can be turned down from the Railway dashboard in a moment
+  // one the application enforces, so it can be turned down with `wrangler secret put` (or the dashboard) in a moment
   // — during an incident, or while watching the bill — without deploying anything. Keep it at or
   // below the hard ceiling: above it, the extra turns queue inside Cloudflare instead, where the
   // user sees a stall rather than a sentence explaining it.

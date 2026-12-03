@@ -1,7 +1,6 @@
 import { Injectable } from '../../di'
 import { createHash, randomBytes } from 'node:crypto'
-import type { Response } from 'express'
-import type { OAuthServerProvider, AuthorizationParams } from '@modelcontextprotocol/sdk/server/auth/provider.js'
+import type { AuthorizationParams, OAuthTokenVerifier } from '@modelcontextprotocol/sdk/server/auth/provider.js'
 import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js'
 import type { OAuthClientInformationFull, OAuthTokenRevocationRequest } from '@modelcontextprotocol/sdk/shared/auth.js'
 import { InvalidClientMetadataError, InvalidGrantError, InvalidScopeError, InvalidTargetError, InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js'
@@ -17,8 +16,13 @@ export const digest = (value: string) => createHash('sha256').update(value).dige
 const secret = () => randomBytes(32).toString('base64url')
 type Params = Omit<AuthorizationParams, 'resource'> & { resource: string }
 
+/**
+ * The OAuth 2.1 authorization server behind the MCP endpoint (served by mcp.routes.ts). It follows
+ * the SDK's `OAuthServerProvider` contract, except that `authorize` returns the consent page's URL
+ * instead of redirecting an Express response, so the routes stay fetch-native.
+ */
 @Injectable()
-export class McpOAuthService implements OAuthServerProvider {
+export class McpOAuthService implements OAuthTokenVerifier {
   constructor(@InjectPool() private readonly pool: Pool, private readonly schema: SchemaService, private readonly cfg: ConfigService) {}
   get url() { return new URL('/mcp', this.cfg.env.BETTER_AUTH_URL).href }
   get enabled() { return this.cfg.mcpServerEnabled }
@@ -56,12 +60,13 @@ export class McpOAuthService implements OAuthServerProvider {
       },
     }
   }
-  async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response) {
+  /** Records the request and returns where to send the user: the consent page. */
+  async authorize(client: OAuthClientInformationFull, params: AuthorizationParams): Promise<string> {
     this.assertEnabled(); this.resource(params.resource); this.scopes(params.scopes)
     const id = secret()
     await this.pool.query(`INSERT INTO lb_mcp_authorizations(id,client_id,params,expires_at)
       VALUES($1,$2,$3,${nowPlus('+10 minutes')})`, [id, client.client_id, JSON.stringify({ ...params, resource: this.url })])
-    res.redirect(new URL(`/mcp/authorize?request=${id}`, this.cfg.env.BETTER_AUTH_URL).href)
+    return new URL(`/mcp/authorize?request=${id}`, this.cfg.env.BETTER_AUTH_URL).href
   }
   async consentRequest(ctx: UserCtx, id: string) {
     this.assertEnabled(); await this.schema.ready()
@@ -99,7 +104,7 @@ export class McpOAuthService implements OAuthServerProvider {
       const r = await db.query(`SELECT * FROM lb_mcp_authorizations WHERE code_hash=$1 AND client_id=$2 AND code_expires_at>${NOW}`, [digest(code),client.client_id])
       if (!r.rowCount) throw new InvalidGrantError('Invalid authorization code')
       const row = r.rows[0], p = json<Params>(row.params)
-      // The SDK verifies PKCE before invoking this method (and omits verifier afterwards).
+      // The token route verifies PKCE before invoking this method (and omits verifier afterwards).
       if ((verifier && createHash('sha256').update(verifier).digest('base64url') !== p.codeChallenge) || redirectUri !== p.redirectUri)
         throw new InvalidGrantError('Invalid verifier or redirect URI')
       await db.query('UPDATE lb_mcp_authorizations SET code_hash=NULL WHERE id=$1', [row.id])

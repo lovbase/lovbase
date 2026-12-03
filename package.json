@@ -15,7 +15,7 @@
     "runner": "bun run --cwd sandbox/runner dev",
     "test": "node api/scripts/package-templates.mjs && bun test core/tests api/tests app/tests sandbox/tests",
     "lint": "oxlint",
-    "typecheck": "bun run --cwd api typecheck && bun run --cwd app typecheck",
+    "typecheck": "bun run --cwd api typecheck && bun run --cwd api types && bun run --cwd app typecheck",
     "build": "bun run --cwd api build && bun run --cwd app build",
     "start": "bun run --cwd app start",
     "deploy:sandbox": "bun run --cwd sandbox deploy",

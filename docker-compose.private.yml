@@ -50,6 +50,8 @@ services:
       BETTER_AUTH_URL: ${PUBLIC_URL:-http://localhost:3008}
       SANDBOX_URL: http://sandbox-runner:8788
       SANDBOX_INTERNAL_TOKEN: ${SANDBOX_INTERNAL_TOKEN:-change-me}
+      # The image runs in production mode, which requires an explicit choice here.
+      STRIPE_MODE: ${STRIPE_MODE:-disabled}
       # Without these, attachments fall back to base64 inside the transcript — it works, but every
       # screenshot then lives in the database and is re-sent to the model on every later turn.
       S3_ENDPOINT: http://minio:9000

@@ -38,7 +38,7 @@ export function DatabasePane({ projectId, apiToken, refreshKey }: { projectId: s
       <aside className="shrink-0 border-r border-edge overflow-y-auto py-2 text-[12.5px]" style={{ width: side.width }}>
         <div className="px-3 pb-2 flex items-center gap-2">
           <span className="size-2 rounded-full bg-ok" />
-          <span className="font-mono text-[12px] text-db font-medium">postgres</span>
+          <span className="font-mono text-[12px] text-db font-medium">sqlite</span>
           <span className="font-mono text-[10.5px] text-fg-dim truncate">{schema}</span>
         </div>
         <p className="font-mono text-[10px] uppercase tracking-widest text-fg-dim px-3 pt-1 pb-1">{t('db.tables', 'Tables')} {tables?.length ?? ''}</p>
@@ -240,7 +240,7 @@ function Cell({ value, column, changed, editable, placeholder, onChange }: {
   )
 }
 
-/** Turn the typed string into something Postgres accepts for the column type. */
+/** Turn the typed string into something the database accepts for the column type. */
 function coerce(v: string, c: Column): unknown {
   if (v === '' || v.toLowerCase() === 'null') return null
   if (c.type === 'bool') return v === 'true' || v === 't' || v === '1' || v === 'yes'

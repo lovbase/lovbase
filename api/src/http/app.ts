@@ -20,6 +20,8 @@ import { billingRoutes } from '../modules/billing/billing.routes'
 import { analyticsEventsRoutes } from '../modules/analytics/events.routes'
 import { inventoryRoutes, product3dRoutes } from '../modules/templates/templates.routes'
 import { dataRoutes } from '../modules/data/data.routes'
+import { mcpServerRoutes } from '../modules/mcp-server/mcp.routes'
+import { ConfigService } from '../config/config.service'
 
 export type Fallback = (req: Request) => Response | Promise<Response>
 
@@ -29,6 +31,10 @@ export type Fallback = (req: Request) => Response | Promise<Response>
  */
 export function createHttp(c: Container, fallback?: Fallback) {
   const app = new Hono<HttpEnv>()
+  // The MCP server first, as it was when Express mounted its router ahead of everything: its OAuth
+  // endpoints sit at the root (/authorize, /token, /register, /revoke, /.well-known/oauth-*) and
+  // the protocol at /mcp exactly, so /mcp/authorize still reaches the web app's consent page.
+  if (c.get(ConfigService).mcpServerEnabled) app.route('/', mcpServerRoutes(c))
   // Data API: the generated apps' own endpoints first, then the general workspace routes, whose
   // `OPTIONS /*` preflight would otherwise answer for them. `/w/:id` is the pre-rename path.
   const events = analyticsEventsRoutes(c), inventory = inventoryRoutes(c), product3d = product3dRoutes(c), data = dataRoutes(c)

@@ -1,4 +1,4 @@
-/** Context-tagged console logging: `[context] message`. Workers Logs and Railway both read stdout. */
+/** Context-tagged console logging: `[context] message`. Workers Logs and `docker logs` both read stdout. */
 export class Logger {
   constructor(private readonly context = 'app') {}
   private line(message: unknown, extra: unknown[]) {

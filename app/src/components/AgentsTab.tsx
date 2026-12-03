@@ -109,7 +109,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
     id: projectId,
     messages: state.chat as UIMessage[],
     transport,
-    // Rejoin the active turn; missing Redis recordings fall back to transcript polling below.
+    // Rejoin the active turn; missing run recordings fall back to transcript polling below.
     resume: !!(state as any).running,
     /**
      * Render at most every 40ms, not on every chunk.

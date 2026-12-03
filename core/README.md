@@ -9,7 +9,7 @@ Every Lovbase project has its own SQLite database: a Durable Object in productio
 in development, tests and self-hosting. `projectdb/` is everything that runs next to that database,
 the same code in both places:
 
-- **`projectdb/sql.ts`**: `prepare()` takes one statement with Postgres-style `$1` parameters,
+- **`projectdb/sql.ts`**: `prepare()` takes one statement with `$1`-style parameters,
   rewrites them for SQLite, rejects more than one statement and anything that reaches outside the
   database (PRAGMA, ATTACH, transactions), and classifies it as `read`, `write` or `ddl`.
 - **`projectdb/database.ts`**: `ProjectDatabase` runs statements in one of two scopes. `owner`

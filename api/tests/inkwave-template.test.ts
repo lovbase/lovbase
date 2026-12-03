@@ -4,8 +4,8 @@ import { templateDefinition } from '../src/modules/templates/registry'
 import { ProjectDatabase, dispatch } from '@lovbase/core/projectdb'
 import { LocalEngine } from '@lovbase/core/projectdb/local'
 
-test('INKWAVE copies preserve binary assets and omit source-project configuration', () => {
-  const template = templateDefinition('inkwave')
+test('INKWAVE copies preserve binary assets and omit source-project configuration', async () => {
+  const template = { files: await templateDefinition('inkwave').files() }
   const db = new ProjectDatabase(new LocalEngine(':memory:'))
   dispatch(db, { op: 'template', template: 'inkwave', action: 'install', locale: 'zh' })
   expect(db.describe().entities).toEqual([])

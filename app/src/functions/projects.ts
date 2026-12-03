@@ -43,7 +43,7 @@ export const getProjects = createServerFn().handler(async () => {
       cover: p.cover_app_id && p.cover_at
         ? `${FILES_PREFIX}public/thumb/${p.id}/${p.cover_app_id}.png?v=${new Date(p.cover_at).getTime()}`
         : null,
-      updated_at: p.updated_at,
+      updated_at: new Date(p.updated_at).toISOString(),
     })),
   }
 })

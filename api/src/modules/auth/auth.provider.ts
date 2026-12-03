@@ -33,7 +33,7 @@ export function createAuth(cfg: ConfigService, pool: Pool) {
       // verification mail. The provider is the one vouching for the address, and only trusted
       // ones may link, so the local flag adds nothing but the refusal.
       account: { accountLinking: { enabled: true, trustedProviders: ['github', 'google'], requireLocalEmailVerified: false } },
-      // Behind Cloudflare in front of Railway, the socket address is the proxy's. Without this,
+      // Behind Cloudflare (or any reverse proxy), the socket address is the proxy's. Without this,
       // Better Auth cannot tell callers apart and rate limiting degrades to one shared bucket.
       advanced: { ipAddress: { ipAddressHeaders: ['cf-connecting-ip', 'x-forwarded-for'] } },
       // Each provider appears only when both halves of its credentials are set; the sign-in page

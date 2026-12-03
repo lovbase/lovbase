@@ -2,11 +2,11 @@
 
 `/templates` and the signed-in home page expose the bilingual catalog. A card opens a large,
 read-only preview. **Use template** opens a named Remix dialog (returning here after login if
-necessary). Confirmation creates an independent PostgreSQL schema and editable source snapshot,
+necessary). Confirmation creates an independent SQLite project database and editable source snapshot,
 then opens the existing project editor. Creating a copy does not require an LLM call.
 
 用户点击模板卡片后可浏览只读应用；点击「使用模板」、填写项目名称并确认后，进入现有编辑器。
-每个副本有独立数据、数据库角色和源码，不会改动演示数据或其他用户的副本。
+每个副本有独立的 SQLite 数据库和源码，不会改动演示数据或其他用户的副本。
 
 ## Inventory v1
 
@@ -42,11 +42,12 @@ need `node api/scripts/package-templates.mjs` first. Production bundles contain 
 runtime does not depend on this checkout. Copies use the existing sandbox environment variables
 and `/api/data/:workspaceId/inventory`, authenticated by the workspace token or owner session.
 
-Remix holds the same user lock as blank-project creation, checks the account's project limit and
-uses a request UUID for safe retries. Project, schema, role, seed rows, source and provenance commit
-in one PostgreSQL transaction. The public preview has no API token and its database role grants
-SELECT only. An inventory write locks its project and records its request UUID atomically with the
-stock changes; repeating an identical request returns its previous result.
+Remix checks the account's project limit in a platform-database transaction (they run one at a
+time, so it cannot race a blank-project creation) and uses a request UUID for safe retries. Project,
+app, source and provenance rows commit in that transaction; the template's tables and seed rows are
+then installed into the project's own database, and a failed install takes the rows back out. The
+public preview is a read-only demo project with no API token. An inventory write records its request
+UUID atomically with the stock changes; repeating an identical request returns its previous result.
 
 ## Development and verification
 
@@ -57,15 +58,10 @@ bun run typecheck
 bun run lint
 bun run test
 
-# Use a disposable PostgreSQL database with permission to create schemas and roles.
-# Never point the integration suite at a production database.
-TEMPLATE_TEST_DATABASE_URL=postgres://user:password@localhost:5432/testdb \
-  bun test api/tests/templates.test.ts core/tests/inventory.test.ts sandbox/tests/write-file.test.ts
+bun test api/tests/templates.test.ts core/tests/inventory.test.ts sandbox/tests/write-file.test.ts
 ```
 
-The PostgreSQL suite exercises quota races, rollback of schemas/roles/source, isolation, read-only
-demo access, ledger consistency, overselling, replay, transfers, receipts and import rollback.
-The ordinary suite skips PostgreSQL integration tests unless the dedicated variable is set.
+The template suites run against in-memory SQLite, with no database to provide.
 
 For a browser check: preview in both languages → Use template → login return → change the project
 name → create → editor preview → log a receipt → reload → confirm the new quantity. Test a partial
@@ -98,7 +94,7 @@ fonts, lightmaps, vendored engine and optional LAN download are included. Enviro
 credentials and original-site canonical URLs are excluded; new copies receive their own
 workspace configuration through the existing sandbox lifecycle.
 
-This template has no business tables. Each remix still gets its own schema, role and editable
+This template has no business tables. Each remix still gets its own project database and editable
 source. Preferences and game progress live in browser storage. Multiplayer retains the source
 project's external signaling requirements; an HTTP LAN relay is not deployed by this template.
 
@@ -143,12 +139,11 @@ per-template dependency overrides into the sandbox base and copies shared domain
 Restoring a manifest installs its dependencies before marking a fresh sandbox ready; failed installs
 can be retried. Template source updates affect new copies only.
 
-Run the additional integration tests against disposable PostgreSQL:
+Run the additional tests (in-memory SQLite, no external database):
 
 ```sh
 node api/scripts/package-templates.mjs
-TEMPLATE_TEST_DATABASE_URL=postgres://user:password@localhost:5432/testdb \
-  bun test api/tests/product-3d.test.ts api/tests/templates.test.ts core/tests/product-3d.test.ts \
+bun test api/tests/product-3d.test.ts api/tests/templates.test.ts core/tests/product-3d.test.ts \
   sandbox/tests/template-dependencies.test.ts
 ```
 

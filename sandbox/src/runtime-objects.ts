@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { RunLog, type RunChunk } from '@lovbase/core/runtime'
 import { DurableEngine } from './durable-engine'
 
-// ── What Redis used to hold ──
+// ── Run recordings and events ──
 // RunStream: one object per agent run, recording its streamed chunks so a reconnecting browser can
 // replay and follow it; an alarm drops the recording when it expires.
 // EventsHub: one object that fans "something changed, reload" hints out to every open event

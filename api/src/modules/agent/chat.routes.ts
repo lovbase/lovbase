@@ -109,8 +109,8 @@ export function chatRoutes(c: Container) {
       const lastMessage = stored[stored.length - 1]
       const requestId = ctx.req.header('idempotency-key') || explicitRequestId ||
         `${proj.id}:${trigger ?? 'submit-message'}:${messageId ?? lastMessage?.id ?? crypto.randomUUID()}`
-      // Chat, run marker and immutable execution input commit together. Redis delivery happens only
-      // after commit and is repaired by the worker reconciler when Redis is temporarily unavailable.
+      // Chat, run marker and immutable execution input commit together. Queue delivery happens only
+      // after commit, and the job reconciler re-sends it if that nudge is lost.
       let submitted
       try {
         submitted = await jobs.createTurn({

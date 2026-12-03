@@ -84,11 +84,11 @@ describe('trustedOrigins', () => {
   test('adds the extras, which is what a second hostname needs', () => {
     const cfg = prod({
       BETTER_AUTH_URL: 'https://lovbase.dev',
-      BETTER_AUTH_TRUSTED_ORIGINS: 'https://x.up.railway.app, https://staging.lovbase.dev',
+      BETTER_AUTH_TRUSTED_ORIGINS: 'https://x.workers.dev, https://staging.lovbase.dev',
     })
     expect(cfg.trustedOrigins).toEqual([
       'https://lovbase.dev',
-      'https://x.up.railway.app',
+      'https://x.workers.dev',
       'https://staging.lovbase.dev',
     ])
   })

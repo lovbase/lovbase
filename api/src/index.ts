@@ -31,6 +31,9 @@ export async function svc<T>(token: Token<T>): Promise<T> {
 }
 
 export { createApi, API_PATHS } from './bootstrap'
+// The Worker form (app/src/server.ts): the same bundle, so services are the same classes.
+export { workerApi } from './worker-entry'
+export type { WorkerApi, WorkerEnv } from './worker-entry'
 export type { Api, ApiOptions } from './bootstrap'
 export { ConfigService } from './config/config.service'
 export { EventsService } from './common/events.service'

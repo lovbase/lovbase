@@ -56,7 +56,7 @@ const fake = {
 beforeAll(async () => {
   schema = new SchemaService(pool)
   await schema.ready()
-  const queues = { refreshPriorities: async () => { if (queueFails-- > 0) throw new Error('redis unavailable') } }
+  const queues = { refreshPriorities: async () => { if (queueFails-- > 0) throw new Error('queue unavailable') } }
   refunds = new RefundsService(pool, cfg, schema, queues as any)
   billing = new BillingService(pool, cfg, schema, queues as any, refunds)
   credits = new CreditsService(pool, schema)

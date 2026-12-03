@@ -27,8 +27,8 @@
 **agent 直接写 SQL,包括 DDL,** 通过 `query` 工具执行。模型本来就擅长 SQL,中间再加一层翻译
 只会多一个出错的地方。护栏放在语句周围:
 
-- **每个项目一个独立的 SQLite 数据库**——`PROJECT_DB=cloudflare` 时是每个项目一个 Durable Object,
-  `PROJECT_DB=local` 时是 `PROJECT_DB_DIR` 下的一个文件。Postgres 只存 Lovbase 自己的平台表,
+- **每个项目一个独立的 SQLite 数据库**——`DATA=cloudflare` 时是每个项目一个 Durable Object,
+  `DATA=local` 时是 `DATA_DIR/projects/` 下的一个文件。Lovbase 自己的平台表在另一个库里,项目 SQL 碰不到,
   任何东西出问题,影响范围就是一个项目。
 - **一次请求一条语句,由扫描器把关**(`core/src/projectdb/sql.ts`):它认得字符串字面量、带引号的
   标识符和注释。`PRAGMA`、`ATTACH`、`BEGIN`、`VACUUM` 等一律拒绝。
@@ -53,7 +53,7 @@ Lovbase 展示给你的结构(`lb_projects.ir` / `ddl`)只是缓存,由 `core/sr
 
 侧栏的「通知」显示应用生成完成和任务失败的未读消息，可点击打开对应应用或标为已读。浏览器通知需要在通知窗口或账号设置中主动开启，并保持一个已登录的 Lovbase 页面打开；后台轮询不属于关闭页面后仍可送达的 Web Push。普通对话与取消任务不产生完成提醒。
 
-侧栏底部的「意见反馈」支持建议、问题报告和最多 3 张截图（PNG/JPEG/WebP，每张 2 MB）。反馈及截图保存在 Postgres，无需配置对象存储；截图仅提交者和管理员可读。管理员在 `/admin` 的「客户反馈」中按状态筛选，并标记为待处理、处理中或已处理。每个账号每小时最多提交 10 条。
+侧栏底部的「意见反馈」支持建议、问题报告和最多 3 张截图（PNG/JPEG/WebP，每张 2 MB）。反馈及截图保存在平台数据库，无需配置对象存储；截图仅提交者和管理员可读。管理员在 `/admin` 的「客户反馈」中按状态筛选，并标记为待处理、处理中或已处理。每个账号每小时最多提交 10 条。
 
 ## 数据 API(给自己写的前端、或沙箱里的编码 agent 用)
 
@@ -73,16 +73,18 @@ POST /api/data/:id/schema   { sql }          → { applied, bookmark, ir, ddl };
 
 ```bash
 bun install
-docker compose up -d                 # Postgres :5433、Redis :6379、MinIO :9000,并建好附件桶
-cp .env.example app/.env             # 填 LLM_* 或 ANTHROPIC_API_KEY,并放开 S3_* 那一段
-docker build -f sandbox/Dockerfile -t lovbase-sandbox:local sandbox   # 生成应用跑在里面的镜像,一次
+cp .env.example app/.env             # 填 LLM_* 或 ANTHROPIC_API_KEY
+bun run dev                          # rspack 监听 api/ + vite dev,http://localhost:3008
 ```
 
-然后两个常驻进程,各开一个终端:
+这就是完整的应用:数据库是 `.data/` 下的 SQLite 文件(`platform.sqlite`,外加每个项目一个
+`projects/<id>.sqlite`),任务在同一个进程里执行。不需要另起数据库或队列。
+
+生成应用需要沙箱。本地最省事的是 Docker runner:
 
 ```bash
+docker build -f sandbox/Dockerfile -t lovbase-sandbox:local sandbox   # 生成应用跑在里面的镜像,一次
 bun run runner                       # 沙箱 runner :8788(每个生成的应用一个容器)
-bun run dev                          # rspack 监听 api/ + vite dev,http://localhost:3008
 ```
 
 检查类命令:
@@ -93,18 +95,19 @@ bun run typecheck                    # api + app 的类型检查
 bun run test                         # core 引擎 + 后端单测
 ```
 
-`docker compose up -d` 会顺带把附件桶建好——应用自己从不建桶,生产环境那是面板上的一次性动作,
-凭证也不该有这个权限。如果 9000 端口被占,用 `MINIO_PORT=9200 docker compose up -d`,
-并把 `S3_ENDPOINT` 改成同一个端口。
+附件需要对象存储。`docker compose up -d`(可选)在 :9000 起一个 MinIO 并建好附件桶——应用自己从不建桶,
+生产环境那是面板上的一次性动作,凭证也不该有这个权限。然后放开 `app/.env` 里 `S3_*` 那一段。
+如果 9000 端口被占,用 `MINIO_PORT=9200 docker compose up -d`,并把 `S3_ENDPOINT` 改成同一个端口。
 
-`S3_*` 不配也能跑:附件会退回以 base64 内联,也就是把截图直接塞进 Postgres 里的对话记录,
+`S3_*` 不配也能跑:附件会退回以 base64 内联,也就是把截图直接塞进数据库里的对话记录,
 之后每一轮都重新发给模型。临时看看没问题,要存数据就别这样。
 
 `bun run dev` 会先把 `api/` 打一次包,再并行跑 rspack watch 和 vite——后端是编译产物,前端从 `@lovbase/api`
 引它。改后端代码时 rspack 重新打包,vite 会跟着重载。
 
-启动时自动建平台自己的表。每个项目的数据在它自己的 SQLite 数据库里:本地是 `PROJECT_DB_DIR` 下的文件,
-`PROJECT_DB=cloudflare` 时是每个项目一个 Durable Object。
+启动时自动建平台自己的表。数据放在哪里只由一个变量 `DATA` 决定:`local`(非生产环境的默认值)
+把 SQLite 文件放在 `DATA_DIR`(`.data`)下;`cloudflare` 用沙箱 Worker 里的 `PlatformDb` 和 `ProjectDb`
+Durable Object。
 环境变量在 `api/src/config/config.service.ts` 里集中声明并在启动时校验一次,填错的变量在启动就报错,
 不会等到某条代码路径跑到才 500。
 
@@ -121,7 +124,7 @@ bun run test                         # core 引擎 + 后端单测
 | | Cloudflare(`sandbox/src/index.ts`) | Docker runner(`sandbox/runner/`) |
 |---|---|---|
 | 运行 | Cloudflare Sandbox(Containers + DO) | 任意 Docker 主机,一个 app 一个容器 |
-| 文件持久化 | R2 快照 + Postgres 快照 | Docker 卷,容器重启不丢 |
+| 文件持久化 | R2 快照 + 平台数据库里的源码快照 | Docker 卷,容器重启不丢 |
 | 预览地址 | `5173-<id>-<token>.<域名>` | 宿主机随机端口(生产前面放 Caddy 做通配子域) |
 | 发布静态站 | R2 | 不支持(返回 501) |
 | 隔离 | Cloudflare 托管 | 容器;多租户请给 Docker 装 gVisor(runsc) |
@@ -135,72 +138,55 @@ HTTP 接口只有一份,是 `sandbox/src/app.ts` 里的 Hono 路由;两边各实
 
 ```bash
 docker build -f sandbox/Dockerfile -t lovbase-sandbox:local sandbox   # 生成应用用的沙箱镜像
-docker compose -f docker-compose.private.yml up -d                     # app + postgres + redis + minio + sandbox-runner
+docker compose -f docker-compose.private.yml up -d                     # app + minio + sandbox-runner
 ```
 
-主应用镜像就是根目录的 `Dockerfile`。Postgres、统计事件、pi、模型 key 全在内网;模型走 BYOK 或内网网关。
+主应用镜像就是根目录的 `Dockerfile`:一个 Node 进程同时提供界面和 API、自己执行任务,数据库是数据卷上的
+SQLite 文件(`DATA=local`,`DATA_DIR=/data`)。数据、统计事件、pi、模型 key 全在内网;模型走 BYOK 或内网网关。
+详见 [DEPLOY.md](DEPLOY.md#self-hosted)。
 
-## 部署:Railway 跑主应用,Cloudflare 跑沙箱
+## 部署:Cloudflare 上的两个 Worker
 
-主应用是一个普通的 Node 进程:`app/server.mjs` 先挂 Hono API(`/api/*`、`/ingest/*`),再托管静态资源,
-其余交给 TanStack Start。一个进程一个端口,后端和界面共用一个 DI 容器、一套连接池。
-它和 Postgres 部署在同一个地方,所有数据库访问都是内网。沙箱留在 Cloudflare:一个 app 一个容器、
-预览域名路由、闲置休眠、R2 静态托管都是平台给的。两边通过 HTTP 互调。
+托管版是两个 Cloudflare Worker,按这个顺序部署:
 
-后端也能单独跑(`bun run --cwd api start`,即 `api/src/main.ts`)。要拆成两个服务时,
-改的是部署方式,不是代码——`app/src/functions/_ctx.ts` 是唯一需要换成 HTTP 调用的地方。
-
-### 1. Railway:主应用 + Postgres + Redis
-
-新建项目,添加 Postgres 和 Redis 服务,再从这个仓库建一个服务(根目录 `Dockerfile`,`railway.toml` 已配好)。
-Railway 的区域选离 Cloudflare 容器近的,沙箱回调主应用的那条链路会短一些。环境变量:
-
-```
-DATABASE_URL            Postgres 的私网连接串
-REDIS_URL               Redis 的私网连接串(运行增量记录,默认保留 2 小时)
-PROJECT_DB              cloudflare(项目数据库作为 sandbox Worker 里的 Durable Object)
-BETTER_AUTH_SECRET
-BETTER_AUTH_URL         https://你的域名
-SANDBOX_URL             第 2 步部署出来的地址(https://lovbase.app)
-SANDBOX_INTERNAL_TOKEN  和沙箱 Worker 的 INTERNAL_TOKEN 一致
-ADMIN_EMAILS
-LLM_BASE_URL LLM_API_KEY LLM_MODEL   平台默认模型;Pro 用户可以 BYOK
-VITE_POSTHOG_KEY        构建期变量;不填则完全不启用分析(私有化部署请保持不填)
-```
-
-首次启动应用会自己建表,不需要跑迁移。域名接到 Railway 后,在 Cloudflare 上把 `lovbase.dev` 开橙云代理:
-静态资源按 hash 缓存在边缘,`/api/*`、`/ingest/*` 和 server function 请求要加规则绕过缓存。
-
-### 2. 沙箱 Worker(先发,主应用要指向它)
+1. **`lovbase-sandbox`**(`sandbox/wrangler.jsonc`):跑生成应用的 Sandbox 容器;存放全部数据的
+   Durable Object——`PlatformDb`(Lovbase 自己的表)和 `ProjectDb`(每个项目一个)——以及 `RunStream`
+   (运行中的增量记录)和 `EventsHub`(变更通知);用户内容域名上的已发布应用。
+2. **`lovbase`**(`app/wrangler.jsonc`):界面(TanStack Start SSR 和静态资源)和 API 在同一个 Worker 里,
+   由 `vite build` 配合 `@cloudflare/vite-plugin` 构建。它按 `script_name: "lovbase-sandbox"` 绑定上面的
+   Durable Object,既生产也消费投递任务的 Queue `lovbase-jobs`,用 Cron Trigger 跑周期维护,
+   并开启 Smart Placement 贴近数据运行。
 
 ```bash
-cd sandbox
-wrangler secret put INTERNAL_TOKEN        # 主应用用同一个值访问
-wrangler deploy                            # 本机要开着 Docker,会构建并推送容器镜像
+bun run --cwd sandbox deploy      # 先发:主应用要绑定它的 Durable Object
+bun run --cwd app deploy          # 先构建 api/ 和 Worker(vite build),再 wrangler deploy
 ```
 
-发之前改 `sandbox/wrangler.jsonc`:`LOVBASE_API_URL` 和 `LOVBASE_PUBLIC_API_URL` 换成主应用的域名,
-`SANDBOX_HTTP_PROXY` 留空(本地代理配在 `sandbox/.dev.vars`),`max_instances` 按需要调大。
-沙箱用到 Containers,必须是 Workers 付费计划。
+配置还是同一套环境变量,以 Worker secret 的形式设置(`wrangler secret put`);
+`nodejs_compat_populate_process_env` 让它们出现在 `process.env` 里。附件存储是任意 S3 API(生产用 R2)。
+前置条件、建队列、完整的 secret 清单、切 DNS 和回滚见 [DEPLOY.md](DEPLOY.md)。
+
+自托管时同一份代码以一个 Node 进程运行:`app/server.mjs` 先挂 Hono API(`/api/*`、`/ingest/*`),
+再托管静态资源,其余交给 TanStack Start。一个进程一个端口,后端和界面共用一个 DI 容器。
 
 **域名划分**:产品在 `lovbase.dev`,用户产物(预览、发布的应用)全在 `lovbase.app`。
 把不可信的生成代码放在另一个注册域名下,它就拿不到产品域名的 origin。
 
 预览地址是从沙箱 Worker 被访问的主机名推导的,所以它绑在 `lovbase.app` 根域上,
 预览就是 `5173-<sandbox>-<token>.lovbase.app`,只有一层,免费的 Universal SSL 正好覆盖。
-换成 `*.sandbox.lovbase.app` 会变成两层,需要额外买证书,没必要。
+换成 `*.sandbox.lovbase.app` 会变成两层,需要额外买证书,没必要。沙箱用到 Containers,必须是 Workers 付费计划。
 
-### 3. 控制花费
+### 控制花费
 
-Railway 是固定的小机器。Cloudflare 没有硬性的消费上限,超了就是按量计费,只能设用量告警,
+Cloudflare 没有硬性的消费上限,超了就是按量计费,只能设用量告警,
 所以沙箱的成本要靠结构去卡,这个项目里有三道:
 
 - **额度系统**:对话按实际输入/输出 token 和模型档位计量,最低消耗 1 额度。生成任务按真实模型输入、输出、缓存用量与实际容器时间分别计费，
   已移除固定 20 额度保底。模型缺失用量时记录异常，只扣可核实费用。免费用户每月 30 额度。
-- **`SANDBOX_SLOT_COUNT` + `max_instances`**:Redis 原子调度前者(默认 5),`sandbox/wrangler.jsonc`
-  中的后者是平台硬上限。槽位数必须小于等于硬上限。
+- **`SANDBOX_SLOT_COUNT` + `max_instances`**:应用的租约队列在平台数据库事务里分配前者(默认 5),
+  `sandbox/wrangler.jsonc` 中的后者是平台硬上限。槽位数必须小于等于硬上限。
 - **保温期 + `SANDBOX_SLEEP_AFTER`**:任务结束后,从最后一次真实编辑起保温 120 秒,随后静态快照接管,
-  BullMQ 停止容器。平台的 5 分钟 idle timer 只作为最后兜底。
+  到期的释放任务停止容器。平台的 5 分钟 idle timer 只作为最后兜底。详见 [QUEUE-SCHEDULING.md](QUEUE-SCHEDULING.md)。
 
 容器规格也能降,`instance_type` 从 `standard-1` 往下还有 `basic`、`dev`、`lite`,
 但 Boris 要跑 bun install 和 vite,降之前先在测试项目上验证。
@@ -209,7 +195,7 @@ Railway 是固定的小机器。Cloudflare 没有硬性的消费上限,超了就
 跑在一台固定价格的服务器上(`docker-compose.runner.yml`),主应用的 `SANDBOX_URL` 指过去即可。
 代价是没有发布静态站的能力,预览要自己配通配子域。
 
-### 4. 收款(可选)
+### 收款(可选)
 
 Pro 订阅和额度包通过 Stripe Checkout 收款，Business 保留联系入口。配置与本地沙盒测试步骤见下方「额度与套餐」。
 
@@ -224,22 +210,24 @@ core/src/plans.ts     套餐、价格、额度成本(前后端共用的唯一定
 core/src/templates.ts 带版本号的中英文模板目录（见 templates/README.md）
 templates/inventory/ 原创库存应用，供只读预览和可编辑副本共用
 
-api/                  后端(Hono 路由 + src/di.ts 组装的服务)。可以内嵌进 app 进程,也可以 `node dist/main.js` 单独跑
+api/                  后端(Hono 路由 + src/di.ts 组装的服务)。跑在 app Worker 里(src/worker-entry.ts),也可以内嵌进 Node app 进程,或 `node dist/main.js` 单独跑
   src/config/         所有环境变量在这里声明 + 启动时校验一次
-  src/database/       两个进程级连接池 + 建表
+  src/database/       平台数据库连接池(SQLite 文件或 PlatformDb)+ 建表
+  src/modules/jobs/   任务队列(lb_jobs)和执行任务、周期维护的运行时
   src/common/         领域错误、Express⇄fetch 桥、全局鉴权守卫(@Public 才放行)
   src/modules/        auth · projects · apps · data · projectdb · credits
                       billing · llm · sandbox · agent · analytics · templates · ingest · limits
-  rspack.config.ts    SWC 打包(Nest 的 DI 需要 decorator metadata,esbuild 给不了)
+  rspack.config.ts    SWC 打包(DI 容器需要 decorator metadata,esbuild 给不了)
 
 app/                  TanStack Start:界面 + SSR
-  src/functions/      server functions,按域分文件,全部经 _ctx.ts 鉴权后调 Nest 服务
+  src/functions/      server functions,按域分文件,全部经 _ctx.ts 鉴权后调后端服务
   src/functions/_ctx.ts  唯一的鉴权入口,也是唯一知道 TanStack 请求机制的文件
-  server.mjs          生产入口:Nest → 静态资源 → TanStack Start,一个进程一个端口
+  src/server.ts       Worker 入口(Cloudflare):API,然后 TanStack Start
+  server.mjs          Node 入口(自托管):API → 静态资源 → TanStack Start,一个进程一个端口
 
 sandbox/src/app.ts    沙箱 HTTP API(Hono,两种后端共用)
 sandbox/src/backend.ts SandboxBackend 接口
-sandbox/src/index.ts  Cloudflare 后端(Containers + R2)
+sandbox/src/index.ts  Cloudflare 后端(Containers + R2),以及存放数据的 Durable Object
 sandbox/runner/       Docker 后端(本地开发 / 私有化)
 ```
 
@@ -321,7 +309,7 @@ Customer Portal 支持付款方式、发票和到期取消，关闭套餐切换�
 
 ## Google Sheets 导入（Composio，可选）
 
-在 web 和 worker 进程配置同一个 `COMPOSIO_API_KEY`（Composio **Platform** 项目 key）。
+配置 `COMPOSIO_API_KEY`（Composio **Platform** 项目 key）。
 未配置时，连接器目录显示配置提示，连接功能不可用。Node.js 要求至少 22.22.3。
 首次连接会通过 Composio 托管 OAuth 创建仅含
 `https://www.googleapis.com/auth/spreadsheets.readonly` 的 auth config，并将 config ID 保存到数据库。
@@ -344,7 +332,7 @@ Customer Portal 支持付款方式、发票和到期取消，关闭套餐切换�
 Google 凭证由 Composio 管理，浏览器和生成应用不持有平台 key。表格内容仅作为数据，模型只接收预览样本。
 
 验证：`bun test api/tests/sheets.test.ts api/tests/sheet-imports.test.ts api/tests/composio.test.ts`。
-数据库测试使用 PGlite 内嵌 PostgreSQL，默认运行，不需要 Docker。上线前还需用测试 Google 账户完成一次真实授权、
+数据库测试使用内存中的 SQLite，默认运行，不需要 Docker。上线前还需用测试 Google 账户完成一次真实授权、
 多工作表读取和导入验收，并测试撤销 Google 授权后的错误提示。
 
 ## 聊天技能
@@ -419,8 +407,8 @@ VS Code 将 `mcpServers` 改为 `servers`，并为服务器增加 `"type": "http
 `start_agent_run`、`preview_app`、`build_app`、`publish_app` 返回 `taskId`，使用 `get_task`
 查询状态及结果。提交时提供唯一 `requestId`，只有完全相同的重试才能复用。Agent 使用项目已有对话
 及积分；构建和发布不调用模型。`cancel_task` 可取消排队操作和运行中的 Agent；应用操作开始执行后
-不能取消。这些功能需要现有 PostgreSQL、Redis、Worker 和沙箱配置。任务可跨 Web 重启恢复，
-Worker 中断的执行会明确标记，而不会自动重复发布。
+不能取消。这些功能需要配置好沙箱。任务持久化在数据库里，可跨重启和部署恢复；
+中断的执行会明确标记，而不会自动重复发布。
 
 `read_file` 和 `list_files` 返回源码版本，`write_file` 必须传入 `expectedVersion`。
 并发修改产生版本冲突时需重新读取。文件访问拒绝路径穿越、符号链接、内部指令及凭据文件。
@@ -431,4 +419,4 @@ Worker 中断的执行会明确标记，而不会自动重复发布。
 审计仅记录身份、操作、目标和结果，不记录令牌、SQL 正文或源码。数据库通过现有启动迁移自动建表。
 该功能不会自动修改本机客户端配置。
 
-升级时先暂时关闭入站 MCP，更新 Web 和所有 Worker 进程后再开启。应用操作使用独立的 `app-operations` 队列，原有 Agent 继续使用 `turns` 队列。OAuth 按连接对端限制请求：注册每分钟 30 次，授权、令牌交换及撤销每分钟各 300 次；反向代理后这些额度共享，工具另有账户级限流。
+升级时先暂时关闭入站 MCP，部署完成后再开启。应用操作和 Agent 轮次都是 `lb_jobs` 里的任务，以同样的方式投递和执行（见 [QUEUE-SCHEDULING.md](QUEUE-SCHEDULING.md)）。OAuth 按连接对端限制请求：注册每分钟 30 次，授权、令牌交换及撤销每分钟各 300 次；反向代理后这些额度共享，工具另有账户级限流。

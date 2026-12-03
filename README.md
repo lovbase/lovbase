@@ -12,7 +12,7 @@ then change your mind, and keep every row you already had.
 Generation results appear in the sidebar notification inbox. Browser notifications are opt-in in
 the inbox or account settings and require a signed-in Lovbase tab to remain open. The sidebar's
 Feedback entry accepts suggestions, problems and up to three 2 MB PNG/JPEG/WebP screenshots.
-Reports and private screenshots are stored in Postgres; admins triage them on `/admin`.
+Reports and private screenshots are stored in the platform database; admins triage them on `/admin`.
 
 ## The problem this is actually about
 
@@ -36,9 +36,9 @@ natural language → agent writes SQL → statement scanner + scope → bookmark
 translation layer in between only adds a second place to get things wrong. The guardrails sit around the
 statement instead:
 
-- **Every project gets its own SQLite database** — a Durable Object per project with `PROJECT_DB=cloudflare`,
-  a file under `PROJECT_DB_DIR` with `PROJECT_DB=local`. Postgres only holds Lovbase's own tables, so the
-  blast radius of anything going wrong is one project.
+- **Every project gets its own SQLite database** — a Durable Object per project with `DATA=cloudflare`,
+  a file under `DATA_DIR/projects/` with `DATA=local`. Lovbase's own tables live in a separate database
+  that project SQL never reaches, so the blast radius of anything going wrong is one project.
 - **One statement per request, read by a scanner** (`core/src/projectdb/sql.ts`) that knows where literals,
   quoted identifiers and comments are. `PRAGMA`, `ATTACH`, `BEGIN`, `VACUUM` and friends are rejected.
 - **Scopes decide what a caller may do.** `app` scope (generated apps, the data API, share links) can read
@@ -79,16 +79,18 @@ change can be undone from the project chat. The older `/w/:id/*` paths still wor
 
 ```bash
 bun install
-docker compose up -d                 # Postgres :5433, Redis :6379, MinIO :9000, and its bucket
-cp .env.example app/.env             # fill in LLM_* or ANTHROPIC_API_KEY, and uncomment the S3_* block
-docker build -f sandbox/Dockerfile -t lovbase-sandbox:local sandbox   # the image generated apps run in, once
+cp .env.example app/.env             # fill in LLM_* or ANTHROPIC_API_KEY
+bun run dev                          # rspack watching api/ + vite dev, on http://localhost:3008
 ```
 
-Then two long-running processes, one per terminal:
+That is the whole app: its databases are SQLite files under `.data/` (`platform.sqlite`, plus
+`projects/<id>.sqlite` per project), and jobs run in the same process. No database or queue to start.
+
+Building generated apps needs a sandbox. The Docker runner is the simple one locally:
 
 ```bash
+docker build -f sandbox/Dockerfile -t lovbase-sandbox:local sandbox   # the image generated apps run in, once
 bun run runner                       # sandbox runner on :8788 (starts a container per generated app)
-bun run dev                          # rspack watching api/ + vite dev, on http://localhost:3008
 ```
 
 And the checks:
@@ -99,21 +101,23 @@ bun run typecheck                    # api and app
 bun run test                         # the core engine + backend unit tests
 ```
 
-`docker compose up -d` also creates the attachment bucket, because the app never creates buckets
-itself — in production that is a dashboard action and its credentials are not allowed to. If
-something already holds port 9000, `MINIO_PORT=9200 docker compose up -d` and point `S3_ENDPOINT`
-at the same port.
+Attachments want object storage. `docker compose up -d` (optional) brings up MinIO on :9000 and creates
+the bucket, because the app never creates buckets itself — in production that is a dashboard action and
+its credentials are not allowed to. Uncomment the `S3_*` block in `app/.env` to use it. If something
+already holds port 9000, `MINIO_PORT=9200 docker compose up -d` and point `S3_ENDPOINT` at the same port.
 
 Leaving `S3_*` unset still works: attachments then stay inline as base64, which is what puts
-screenshots inside the transcript in Postgres and re-sends them to the model on every later turn.
+screenshots inside the transcript in the database and re-sends them to the model on every later turn.
 Fine for a quick look, not for anything that keeps data.
 
 `bun run dev` bundles `api/` once, then runs rspack in watch mode alongside Vite — the backend is a build
 artifact and the frontend imports it as `@lovbase/api`. Editing backend code triggers a rebuild, and the dev
 server restarts so the change is live.
 
-Lovbase's own tables are created at startup, so there is no migration step. Each project's data lives in its own
-SQLite database: a file under `PROJECT_DB_DIR` locally, a Durable Object per project with `PROJECT_DB=cloudflare`. Every environment variable is declared and validated once in
+Lovbase's own tables are created at startup, so there is no migration step. Where the data lives is one
+setting, `DATA`: `local` (the default outside production) keeps SQLite files under `DATA_DIR` (`.data`);
+`cloudflare` uses the `PlatformDb` and `ProjectDb` Durable Objects in the sandbox Worker. Every environment
+variable is declared and validated once in
 `api/src/config/config.service.ts`, so a typo fails at boot instead of surfacing as a 500 whenever that code path
 first runs.
 
@@ -132,7 +136,7 @@ behind it can be either of:
 | | Cloudflare (`sandbox/src/index.ts`) | Docker runner (`sandbox/runner/`) |
 |---|---|---|
 | Runtime | Cloudflare Sandbox (Containers + DO) | Any Docker host, one container per app |
-| File persistence | R2 snapshot + Postgres snapshot | Docker volume, survives a restart |
+| File persistence | R2 snapshot + source snapshot in the platform database | Docker volume, survives a restart |
 | Preview URL | `5173-<id>-<token>.<domain>` | A host port (put Caddy in front for wildcard subdomains) |
 | Publish a static site | R2 | Not supported (returns 501) |
 | Isolation | Managed by Cloudflare | Containers; for multi-tenant use, run Docker under gVisor (runsc) |
@@ -148,59 +152,40 @@ compile error on the calling side.
 
 ```bash
 docker build -f sandbox/Dockerfile -t lovbase-sandbox:local sandbox   # the image generated apps run in
-docker compose -f docker-compose.private.yml up -d                     # app + postgres + redis + minio + sandbox-runner
+docker compose -f docker-compose.private.yml up -d                     # app + minio + sandbox-runner
 ```
 
-The main app image is the `Dockerfile` at the repository root. Postgres, analytics events, pi and the model keys
-all stay on your own network; models go through BYOK or an internal gateway.
+The main app image is the `Dockerfile` at the repository root: one Node process serving the web app and the
+API and running jobs itself, with its databases as SQLite files on a volume (`DATA=local`, `DATA_DIR=/data`).
+The data, analytics events, pi and the model keys all stay on your own network; models go through BYOK or
+an internal gateway. See [DEPLOY.md](DEPLOY.md#self-hosted).
 
-## Deployment: the app on Railway, the sandbox on Cloudflare
+## Deployment: two Workers on Cloudflare
 
-The main app is an ordinary Node process. `app/server.mjs` mounts the Hono API first (`/api/*`, `/ingest/*`), then the
-static assets, and hands everything else to TanStack Start — one process, one port, with the backend and the UI
-sharing a single DI container and a single set of connection pools. It sits next to Postgres, so all database
-traffic stays on the private network. The sandbox stays on Cloudflare, where one container per app, preview
-domain routing, idle hibernation and R2 static hosting all come from the platform. The two talk over HTTP.
+The hosted product is two Cloudflare Workers, deployed in this order:
 
-The backend also runs on its own (`bun run --cwd api start`, i.e. `api/src/main.ts`). Splitting them into two
-services is a deployment change rather than a code change — `app/src/functions/_ctx.ts` is the only place that
-would become an HTTP call.
-
-### 1. Railway: the app + Postgres + Redis
-
-Create a project, add Postgres and Redis services, then add a service from this repository (root `Dockerfile`;
-`railway.toml` is already set up). Pick a Railway region close to your Cloudflare containers so the sandbox's
-callbacks to the app take a shorter path. Environment variables:
-
-```
-DATABASE_URL            Postgres private connection string
-REDIS_URL               Redis private connection string (transient run recordings, 2-hour TTL)
-PROJECT_DB              cloudflare (project databases as Durable Objects in the sandbox Worker)
-BETTER_AUTH_SECRET
-BETTER_AUTH_URL         https://your-domain
-SANDBOX_URL             whatever step 2 deploys to (https://lovbase.app)
-SANDBOX_INTERNAL_TOKEN  must match the sandbox Worker's INTERNAL_TOKEN
-ADMIN_EMAILS
-VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY VAPID_SUBJECT   optional Web Push credentials (omit to keep in-app notifications only)
-LLM_BASE_URL LLM_API_KEY LLM_MODEL   the platform default model; Pro users can BYOK
-VITE_POSTHOG_KEY        build-time; analytics is off entirely without it (leave unset when self-hosting)
-```
-
-The app creates its own tables on first boot, so there are no migrations to run. Once the domain points at
-Railway, turn on Cloudflare's orange-cloud proxy for `lovbase.dev`: hashed static assets cache at the edge, and
-`/api/*`, `/ingest/*` and server-function requests need a rule that bypasses the cache.
-
-### 2. The sandbox Worker (deploy this first — the app points at it)
+1. **`lovbase-sandbox`** (`sandbox/wrangler.jsonc`): the Sandbox containers that run generated apps, the
+   Durable Objects that hold all the data — `PlatformDb` (Lovbase's own tables) and `ProjectDb` (one per
+   project) — plus `RunStream` (live run recordings) and `EventsHub` (change notifications), and published
+   apps on the user-content domain.
+2. **`lovbase`** (`app/wrangler.jsonc`): the web app (TanStack Start SSR and static assets) and the API in one
+   Worker, built by `vite build` with `@cloudflare/vite-plugin`. It binds the objects above by
+   `script_name: "lovbase-sandbox"`, produces and consumes the Queue `lovbase-jobs` that delivers jobs, runs
+   maintenance on Cron Triggers, and uses Smart Placement to sit next to its data.
 
 ```bash
-cd sandbox
-wrangler secret put INTERNAL_TOKEN        # the app authenticates with the same value
-wrangler deploy                            # needs Docker running locally; it builds and pushes the image
+bun run --cwd sandbox deploy      # first: the app binds its Durable Objects
+bun run --cwd app deploy          # builds api/ and the Worker (vite build), then wrangler deploy
 ```
 
-Before deploying, edit `sandbox/wrangler.jsonc`: point `LOVBASE_API_URL` and `LOVBASE_PUBLIC_API_URL` at the
-app's domain, leave `SANDBOX_HTTP_PROXY` empty (the local proxy belongs in `sandbox/.dev.vars`), and raise
-`max_instances` as needed. The sandbox uses Containers, which requires a paid Workers plan.
+Configuration is the same environment variables as everywhere else, set as Worker secrets
+(`wrangler secret put`); `nodejs_compat_populate_process_env` makes them `process.env`. Object storage for
+attachments is any S3 API (R2 in production). [DEPLOY.md](DEPLOY.md) has the prerequisites, the queue, the
+full secrets list, DNS cutover and rollback.
+
+For self-hosting, the same code runs as one Node process (`app/server.mjs`): `app/server.mjs` mounts the Hono
+API first (`/api/*`, `/ingest/*`), then the static assets, and hands everything else to TanStack Start — one
+process, one port, with the backend and the UI sharing a single DI container.
 
 **Two domains on purpose.** The product lives on `lovbase.dev`; everything users produce — previews and
 published apps — lives on `lovbase.app`. Putting untrusted generated code under a different registered domain
@@ -209,21 +194,23 @@ means it can never reach the product domain's origin.
 The preview URL is derived from the hostname the sandbox Worker is reached on, so it is bound to the apex of
 `lovbase.app` and previews look like `5173-<sandbox>-<token>.lovbase.app` — a single label, which the free
 Universal SSL certificate covers. Using `*.sandbox.lovbase.app` would be two labels and would need a paid
-certificate for no benefit.
+certificate for no benefit. The sandbox uses Containers, which requires a paid Workers plan.
 
-### 3. Keeping the bill down
+### Keeping the bill down
 
-Railway is a fixed-size machine. Cloudflare has no hard spending cap — go over and it is metered, with usage
-alerts as the only warning — so the sandbox's cost has to be bounded structurally. There are three controls:
+Cloudflare has no hard spending cap — go over and it is metered, with usage alerts as the only warning — so the
+sandbox's cost has to be bounded structurally. There are three controls:
 
 - **Credits.** Conversations are metered from actual input/output tokens and the model tier, with a minimum
   charge of 1 credit. Coding requests use measured input/output/cache tokens and separately measured container time,
   without the former 20-credit generation floor. Free users get 30 credits per month. Missing provider
   usage is recorded for review and never estimated.
-- **`SANDBOX_SLOT_COUNT` + `max_instances`**: Redis atomically schedules the former (default 5), while
-  `sandbox/wrangler.jsonc` enforces the latter as the hard platform ceiling. Keep the slot count at or below it.
+- **`SANDBOX_SLOT_COUNT` + `max_instances`**: the app's lease queue hands out the former (default 5) in
+  platform-database transactions, while `sandbox/wrangler.jsonc` enforces the latter as the hard platform
+  ceiling. Keep the slot count at or below it.
 - **Warm grace + `SANDBOX_SLEEP_AFTER`**: a finished task stays warm for 120 seconds after the last real composer
-  edit, then a static snapshot takes over and BullMQ stops it. The platform idle timer remains 5 minutes as a backstop.
+  edit, then a static snapshot takes over and a scheduled release stops it. The platform idle timer remains
+  5 minutes as a backstop. See [QUEUE-SCHEDULING.md](QUEUE-SCHEDULING.md).
 
 Container size can come down too — `instance_type` goes `standard-1` → `basic` → `dev` → `lite` — but Boris runs
 `bun install` and Vite, so verify on a test project before dropping it.
@@ -232,7 +219,7 @@ Container size can come down too — `instance_type` goes `standard-1` → `basi
 fixed-price server (`docker-compose.runner.yml`), then point the app's `SANDBOX_URL` at it. The cost is losing
 static-site publishing, and having to set up wildcard subdomains yourself.
 
-### 4. Payments (optional)
+### Payments (optional)
 
 Pro subscriptions and credit packs use Stripe Checkout; Business keeps its contact flow. See “Credits and plans” below for configuration and local sandbox testing.
 
@@ -248,9 +235,10 @@ core/src/plans.ts     Plans, prices and credit costs (defined once, shared by bo
 core/src/templates.ts Versioned bilingual template catalog (see templates/README.md)
 templates/inventory/ Original inventory UI, shared by the read-only preview and editable copies
 
-api/                  The backend (Hono routes, services wired by src/di.ts). Runs embedded in the app process, or on its own via `node dist/main.js`
+api/                  The backend (Hono routes, services wired by src/di.ts). Runs inside the app Worker (src/worker-entry.ts), embedded in the Node app process, or on its own via `node dist/main.js`
   src/config/         Every environment variable, declared here and validated at boot
-  src/database/       Two process-wide pools + table creation
+  src/database/       The platform database pool (SQLite file or PlatformDb) + table creation
+  src/modules/jobs/   The job queue (lb_jobs) and the runtime that executes jobs and maintenance
   src/common/         Domain errors, the Express⇄fetch bridge, the global auth guard (@Public opts out)
   src/modules/        auth · projects · apps · data · projectdb · credits
                       billing · llm · sandbox · agent · analytics · templates · ingest · limits
@@ -259,11 +247,12 @@ api/                  The backend (Hono routes, services wired by src/di.ts). Ru
 app/                  TanStack Start: the interface and SSR
   src/functions/      Server functions, one file per domain, all authorized through _ctx.ts before calling a service
   src/functions/_ctx.ts  The only authorization entry point, and the only file that knows about TanStack's request plumbing
-  server.mjs          Production entry: Nest → static assets → TanStack Start, one process on one port
+  src/server.ts       Worker entry (Cloudflare): the API, then TanStack Start
+  server.mjs          Node entry (self-hosting): API → static assets → TanStack Start, one process on one port
 
 sandbox/src/app.ts    The sandbox HTTP API (Hono, shared by both backends)
 sandbox/src/backend.ts The SandboxBackend interface
-sandbox/src/index.ts  The Cloudflare backend (Containers + R2)
+sandbox/src/index.ts  The Cloudflare backend (Containers + R2) and the Durable Objects that hold the data
 sandbox/runner/       The Docker backend (local development / self-hosting)
 ```
 
@@ -349,7 +338,7 @@ Refunds, disputes and automatic tax are outside the current implementation.
 
 ## Google Sheets imports (optional)
 
-Set `COMPOSIO_API_KEY` from a Composio **Platform** project on both the web and worker processes.
+Set `COMPOSIO_API_KEY` from a Composio **Platform** project.
 Requires Node.js 22.22.3+. With no key, the connector catalog shows a configuration notice and connections are disabled. On first connection,
 Lovbase creates a managed OAuth auth config with `spreadsheets.readonly` scope. Optionally provide
 `COMPOSIO_SHEETS_AUTH_CONFIG_ID` for an existing read-only config. Set `BETTER_AUTH_URL` to the public
@@ -357,14 +346,14 @@ application origin; the authorization callback is `/api/integrations/google/call
 
 Composio usage is metered locally. Hobby defaults to Composio's published caps of 100,000 tool calls
 and 50,000 trigger events per month; free usage is tracked but does not consume Lovbase credits.
-Set `COMPOSIO_PLAN=pro` when the Platform project moves to Pro. The worker then reconciles the
+Set `COMPOSIO_PLAN=pro` when the Platform project moves to Pro. Periodic maintenance then reconciles the
 Composio Usage API, applies the configured `$29` monthly usage credit, and records only chargeable
 tool, trigger and connection usage in the Lovbase credit ledger.
 
 Open **Connectors → Google Sheets → New connection** from the sidebar or the chat's **+** menu.
 Connect Google, explicitly enable the connection for the project, then paste
 a Sheets edit URL. Choose one worksheet, header row and optional bounded range (e.g. `A1:F500`).
-Preview and validate field mappings before confirming. The worker atomically creates a new table and
+Preview and validate field mappings before confirming. A background job atomically creates a new table and
 imports the frozen snapshot, then generates the interface through the existing build queue.
 
 Imports are one-time copies: no sync or Google writes. Limits are 10,000 data rows, 10 MiB and 1,000
@@ -373,7 +362,7 @@ results are imported; ambiguous date strings remain text. Retrying a failed inte
 imported data and never inserts it again. Disconnecting a connection disables it across projects.
 
 Run `bun test api/tests/sheets.test.ts api/tests/sheet-imports.test.ts api/tests/composio.test.ts` for
-conversion, authorization, session restrictions and embedded PostgreSQL rollback tests. Before release,
+conversion, authorization, session restrictions and SQLite rollback tests. Before release,
 verify real OAuth and import with a test Google account, including revoked authorization.
 
 ## Chat skills
@@ -448,9 +437,9 @@ change returns a bookmark the owner can undo from the project chat.
 for progress/results. Supply a unique `requestId` and reuse it only for identical retries.
 Agent turns share the project's conversation and credit billing. Builds and publishing do not
 invoke a model. `cancel_task` cancels queued operations or running Agent turns; application
-operations cannot be cancelled after execution starts. Existing PostgreSQL/Redis/worker and
-sandbox configuration is required for these operations. Persisted jobs survive web restarts;
-interrupted worker executions are reported rather than silently repeated.
+operations cannot be cancelled after execution starts. A configured sandbox is required for these
+operations. Jobs are persisted, so they survive restarts and deploys; interrupted executions are
+reported rather than silently repeated.
 
 `read_file`/`list_files` return a source version; pass it as `expectedVersion` to `write_file`.
 Concurrent edits fail with a conflict instead of overwriting newer source. Source access rejects
@@ -464,4 +453,4 @@ refresh token revokes its grant. Audit records contain identity, operation, targ
 not credentials, SQL bodies or file contents. Tables are created by the existing idempotent
 startup migrations. The feature does not configure local client installations automatically.
 
-When upgrading, disable incoming MCP temporarily, update both web and all worker processes, then enable it. Application operations use a separate `app-operations` queue; existing Agent jobs retain the `turns` queue. OAuth endpoints use peer-based shared limits (30 registrations and 300 authorization/token/revocation requests per minute per peer); tools also enforce per-account limits.
+When upgrading, disable incoming MCP temporarily, deploy, then enable it. Application operations and Agent turns are both jobs in `lb_jobs`, delivered and executed the same way (see [QUEUE-SCHEDULING.md](QUEUE-SCHEDULING.md)). OAuth endpoints use peer-based shared limits (30 registrations and 300 authorization/token/revocation requests per minute per peer); tools also enforce per-account limits.

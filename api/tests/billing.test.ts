@@ -98,7 +98,7 @@ test('post-commit sync failure stays durable and duplicate delivery can recover 
   f.paidSubscription()
   let failures = 1, queue = 0
   Object.assign(f.service, {
-    queues: { refreshPriorities: async () => { queue++; if (failures-- > 0) throw new Error('redis unavailable') } },
+    queues: { refreshPriorities: async () => { queue++; if (failures-- > 0) throw new Error('queue unavailable') } },
   })
   const event = f.event('invoice.paid', { customer: f.customer })
   expect(await f.service.apply(event)).toBe(true)
@@ -112,7 +112,7 @@ test('worker retry recovers a queue priority failure', async () => {
   const f = await fixture()
   f.paidSubscription()
   let failures = 1
-  Object.assign(f.service, { queues: { refreshPriorities: async () => { if (failures-- > 0) throw new Error('redis unavailable') } } })
+  Object.assign(f.service, { queues: { refreshPriorities: async () => { if (failures-- > 0) throw new Error('queue unavailable') } } })
   await f.service.apply(f.event('invoice.paid', { customer: f.customer }))
   expect((await query('SELECT * FROM lb_billing_sync WHERE user_id=$1', [f.id])).rowCount).toBe(1)
   await f.service.retrySync()

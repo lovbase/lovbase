@@ -34,4 +34,19 @@ export class PlatformDb extends DurableObject {
   }
   commit(session: string) { return this.attempt(() => this.server.commit(session)) }
   rollback(session: string) { return this.attempt(() => this.server.rollback(session)) }
+
+  // ── Recovery (operators only, through the sandbox Worker's /platform) ──
+  // Durable Object storage keeps 30 days of point-in-time history: that is the backup.
+
+  /** The bookmark for a moment in the last 30 days (now, by default). */
+  bookmark(at?: number) {
+    return this.attempt(() => at === undefined ? this.ctx.storage.getCurrentBookmark() : this.ctx.storage.getBookmarkForTime(at))
+  }
+
+  /** Back to a bookmark. Takes effect when the object restarts, so it restarts itself. */
+  async restore(bookmark: string) {
+    const r = await this.attempt(() => this.ctx.storage.onNextSessionRestoreBookmark(bookmark))
+    if (r && typeof r === 'object' && 'error' in r) return r
+    this.ctx.abort('restoring bookmark')
+  }
 }

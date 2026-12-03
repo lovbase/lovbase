@@ -37,6 +37,8 @@ export type CloudflareBindings = {
   ProjectDb?: Namespace<ProjectDbStub>
   RunStream?: Namespace<RunStreamStub>
   EventsHub?: Namespace<EventsHubStub>
+  /** The web app's static files (packaged templates live there too). */
+  ASSETS?: { fetch(request: Request): Promise<Response> }
   /** Kicks the job consumer: `{ jobId }`, or `{ task }` for maintenance. */
   JOBS?: JobQueue
 }

@@ -20,7 +20,7 @@ Plans are evaluated server-side on every protected action. Expiry preserves exis
 - 数据库：每个项目独立 SQLite 数据库的文件大小。每次写入或结构变更后由项目库上报，记为 `lb_storage_files` 中 `database:<projectId>` 一项。写入前检查账号容量；纯 DELETE 在超额时仍允许执行，但 SQLite 释放的页可能不会立即缩小文件；删除表/项目可直接清理。
 - 文件清单：持久化源码按解码后的实际字节计量，附件（含 data URL 内联）、头像、封面、构建快照与发布文件均计入。构建和发布为独立副本，分别计量。Sheets 持久化导入快照也计入。
 - 依赖、容器运行缓存、临时导出和平台日志不计入。
-- 平台侧的上传与清单写入使用账号级 PostgreSQL advisory transaction lock；普通写入前检查、提交前复核。并发上传先预留增长差额，同一对象不能同时预留。上传/覆盖结算失败回滚原对象后释放预留；回滚失败保留预留等待校准。删除成功才释放清单容量。
+- 平台侧的上传与清单写入在平台数据库事务中进行；平台数据库一次只运行一个事务，因此不再需要账号级锁。普通写入前检查、提交前复核。并发上传先预留增长差额，同一对象不能同时预留。上传/覆盖结算失败回滚原对象后释放预留；回滚失败保留预留等待校准。删除成功才释放清单容量。
 - `lb_storage_files` 为清单，`lb_storage_reservations` 为有一小时期限的预留。`lb_publish_reservations` 预占账号发布名额；失败释放。过期预留在后续预留时清理。
 
 Account storage combines each project's SQLite database size and durable content bytes across every project. Dependency trees, runtime caches, temporary exports and platform logs are excluded. Replacement uploads reserve their positive delta, restore old bytes on failure, and release capacity after successful deletion. Cleanup remains available above quota.
@@ -37,9 +37,9 @@ Migrations are additive and idempotent. Start the updated worker and complete th
 
 ## 数据库直连已移除 / No direct database connections
 
-项目数据不再存放在平台 PostgreSQL 中：每个项目有自己的 SQLite 数据库（`PROJECT_DB=cloudflare` 时为每个项目一个 Durable Object，`PROJECT_DB=local` 时为 `PROJECT_DB_DIR` 下的文件）。因此原 Pro「数据库只读直连」及 `ro_<projectId>` 登录、`DATABASE_PUBLIC_*` 地址变量均已移除。需要在外部工具中使用数据时，使用数据 API 或下方的完整 SQL 导出。
+项目数据不再存放在平台数据库中：每个项目有自己的 SQLite 数据库（`DATA=cloudflare` 时为每个项目一个 Durable Object，`DATA=local` 时为 `DATA_DIR/projects/` 下的文件）。因此原 Pro「数据库只读直连」及 `ro_<projectId>` 登录、`DATABASE_PUBLIC_*` 地址变量均已移除。需要在外部工具中使用数据时，使用数据 API 或下方的完整 SQL 导出。
 
-Project data no longer lives in the platform PostgreSQL; each project has its own SQLite database. The read-only connection feature, per-project login roles and `DATABASE_PUBLIC_*` variables are gone. Use the data API or the SQL export below instead.
+Project data no longer lives in the platform database; each project has its own SQLite database. The read-only connection feature, per-project login roles and `DATABASE_PUBLIC_*` variables are gone. Use the data API or the SQL export below instead.
 
 ## 完整导出 / Complete exports
 
@@ -54,7 +54,7 @@ Authenticated owner-only downloads provide a SQLite schema/data dump (`sqlite3 n
 
 ## 生成排队与计费 / Scheduling and billing
 
-BullMQ 与 Redis 容器名额分配使用相同的 Pro/Free 优先级。同级按原始入队时间排序，不抢占执行中的任务。Free 等待 10 分钟提升至 Pro 同级，保留原始时间。每分钟重算等待任务；订阅事件立即更新等待队列，执行与申请容量前复核套餐。取消、相同 requestId 重试及恢复沿用已有作业流程。
+容器名额分配（平台数据库中的沙箱租约队列）使用 Pro/Free 优先级。同级按原始入队时间排序，不抢占执行中的任务。Free 等待 10 分钟提升至 Pro 同级，保留原始时间。等待中的任务每次申请容量（约每秒一次）都会按当前套餐重算优先级，因此升级后立即生效。取消、相同 requestId 重试及恢复沿用已有作业流程。
 
 所有生产模型入口（聊天、命名、结构生成重试与 coding sandbox）经过用量观察器。每次 provider 请求生成独立 ID，记录 `lb_model_requests` 的输入、输出、缓存用量，按当前模型费率定价。平台账本以 `model:<requestId>` 或 `container:<runId>` 为幂等键，数据库唯一索引避免重复扣款。
 
@@ -79,6 +79,6 @@ bun run lint
 bun run build
 ```
 
-真实集成测试使用独立、可丢弃的 PostgreSQL 17 数据库和 MinIO 测试 bucket，禁止指向生产或日常开发库。`ENTITLEMENTS_TEST_DATABASE_URL` 启用权益集成测试，`TEMPLATE_TEST_DATABASE_URL` 启用模板测试；同一测试进程可共用独立数据库。`S3_TEST_ENDPOINT`、`S3_TEST_BUCKET`、`S3_TEST_KEY`、`S3_TEST_SECRET` 启用对象存储测试。Redis 测试在安装了 `redis-server` 时自行启动隔离临时实例，无需现有 Redis 数据。
+数据库测试使用内存中的 SQLite（`localPool(':memory:')`），始终运行，不需要外部数据库。`S3_TEST_ENDPOINT`、`S3_TEST_BUCKET`、`S3_TEST_KEY`、`S3_TEST_SECRET` 启用对象存储测试，须使用可丢弃的 MinIO 测试 bucket，禁止指向生产或日常开发环境。
 
-Use disposable PostgreSQL 17 and MinIO test resources for integration tests; never point test URLs at a production or everyday development database. Redis suites launch an isolated temporary server. Validate Stripe with test keys/cards only. Deployment and live billing remain separate operations.
+Database tests run against in-memory SQLite and always run. Object-storage tests need a disposable MinIO bucket; never point test URLs at production or everyday development storage. Validate Stripe with test keys/cards only. Deployment and live billing remain separate operations.

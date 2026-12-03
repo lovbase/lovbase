@@ -124,8 +124,8 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     }
   }
 
-  /** A Cron Trigger tick (Cloudflare): everything the local timers do. */
-  async tick(cron: string) {
+  /** The per-minute Cron Trigger (Cloudflare): everything the local timers do. */
+  async tick(scheduledTime = Date.now()) {
     const each = async (name: string, fn: () => Promise<unknown>) => {
       try { await fn() } catch (error) { this.log.error(`${name}: ${error instanceof Error ? error.message : String(error)}`) }
     }
@@ -133,7 +133,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     await each('container.reap', () => this.reapLeases())
     await each('scheduled', () => this.runDue())
     await each('entitlements.reconcile', () => this.entitlements())
-    if (cron === '*/5 * * * *') await each('storage.reconcile', () => this.storageReconciler.reconcile())
+    if (new Date(scheduledTime).getUTCMinutes() % 5 === 0) await each('storage.reconcile', () => this.storageReconciler.reconcile())
   }
 
   private async entitlements() {

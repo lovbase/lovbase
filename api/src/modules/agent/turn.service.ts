@@ -244,7 +244,7 @@ export class TurnService implements OnApplicationShutdown {
 
   /**
    * The turn from its beginning, then the rest as it arrives. Null when this process is not
-   * running it — the recording in Redis is the fallback for that.
+   * running it — the run recording (RunStream, or memory locally) is the fallback for that.
    */
   attach(runId: string): ReadableStream<Uint8Array> | null {
     const live = this.live.get(runId)

@@ -131,7 +131,7 @@ export class AppsService {
   /**
    * Whether anything was ever generated for this app. The question the project page asks on
    * every open, for every app — and `loadSnapshot` answered it by shipping the whole source tree
-   * out of Postgres to count it.
+   * out of the database to count it.
    */
   async hasSnapshot(appId: string): Promise<boolean> {
     await this.schema.ready()

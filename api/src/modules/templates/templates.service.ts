@@ -48,6 +48,8 @@ export class TemplatesService {
   async create(userId: string, raw: RemixInput) {
     const input = remixInput.parse(raw)
     const template = templateDefinition(input.templateId, input.version)
+    // Loaded before the transaction (later calls hit the cache): no file I/O while it holds the database.
+    await template.files()
     await this.schema.ready()
     const id = 'a' + randomId(11)
     const c = await this.pool.connect()
@@ -149,7 +151,7 @@ export class TemplatesService {
       `INSERT INTO lb_apps(id,project_id,name,source_version,runtime_state) VALUES($1,$1,$2,1,'cold')`,
       [id, name],
     )
-    const files: AppFile[] = template.files.map((f) =>
+    const files: AppFile[] = (await template.files()).map((f) =>
       f.path === 'src/template-config.ts' ? { ...f, content: `export const defaultLocale = '${locale}' as const\n` } : f,
     )
     await c.query('INSERT INTO lb_app_files(app_id,files) VALUES($1,$2)', [id, JSON.stringify(files)])

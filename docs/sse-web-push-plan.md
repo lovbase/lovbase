@@ -2,6 +2,9 @@
 
 更新日期：2026-10-27。本文功能已经上线。
 
+> 2026-12 起平台已迁出 Postgres 和 Redis：跨进程事件改由 `EventsHub` Durable Object 分发（本地在进程内存中），
+> 运行增量记录改由 `RunStream` Durable Object 保存。下文提到的 LISTEN/NOTIFY 和 Redis 是当时的方案。
+
 ## 修改范围
 
 仅将下列三处前端轮询改为 SSE：

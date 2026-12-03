@@ -12,10 +12,10 @@ import { createApi, sendFetchResponse, toFetchRequest, useApi } from '@lovbase/a
 import start from './dist/server/server.js'
 
 const app = express()
-// Railway (and Cloudflare in front of it) terminate TLS; without this the app sees the proxy's
+// A reverse proxy (Cloudflare, Caddy, nginx) terminates TLS; without this the app sees the proxy's
 // address and scheme, which breaks absolute URLs and auth rate limiting.
 app.set('trust proxy', true)
-const api = await createApi({ express: app })
+const api = await createApi()
 useApi(api)
 app.use(api.express())
 

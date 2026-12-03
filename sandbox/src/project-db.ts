@@ -7,7 +7,7 @@ import { DurableEngine } from './durable-engine'
 // that touches the data runs here, next to it, as one synchronous transaction.
 
 export class ProjectDb extends DurableObject {
-  private readonly db: ProjectDatabase
+  private db: ProjectDatabase
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never)
@@ -37,8 +37,13 @@ export class ProjectDb extends DurableObject {
     this.ctx.abort('restoring bookmark')
   }
 
-  /** The project is gone: drop everything, including the object's own storage. */
+  /**
+   * The project is gone: drop everything, including the object's own storage. The object may be
+   * asked again under the same id (a template install that failed and is retried), so it starts
+   * over with an empty database rather than one missing its own tables.
+   */
   async destroy(): Promise<void> {
     await this.ctx.storage.deleteAll()
+    this.db = new ProjectDatabase(new DurableEngine(this.ctx.storage))
   }
 }

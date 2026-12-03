@@ -39,9 +39,11 @@ export class JobQueueService {
 
   async enqueue(jobId: string): Promise<boolean> {
     try {
-      await this.jobs.markEnqueued(jobId)
+      // Nudge first, then record it: if the send fails the job stays unenqueued and `reconcile`
+      // sends it again. A nudge recorded twice is harmless — claiming the job is atomic.
       if (this.cf?.JOBS) await this.cf.JOBS.send({ jobId })
       else this.kick?.(jobId)
+      await this.jobs.markEnqueued(jobId)
       return true
     } catch (error) {
       this.log.warn(`enqueue ${jobId} deferred: ${error instanceof Error ? error.message : String(error)}`)

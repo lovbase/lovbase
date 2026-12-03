@@ -118,7 +118,12 @@ const app = new Hono<{ Bindings: Env; Variables: { sandbox: SandboxCtx } }>()
   .post('/platform', async (c) => {
     if (c.req.header('authorization') !== `Bearer ${c.env.INTERNAL_TOKEN}`) return c.json({ error: 'unauthorized' }, 401)
     const stub = nearTheApp(c.env.PlatformDb).get(c.env.PlatformDb.idFromName('platform'))
-    const m = JSON.parse(await c.req.text(), unblobs) as { op: 'begin' | 'exec' | 'commit' | 'rollback'; session: string | null; sql?: string; params?: unknown[] }
+    const m = JSON.parse(await c.req.text(), unblobs) as
+      | { op: 'begin' | 'exec' | 'commit' | 'rollback'; session: string | null; sql?: string; params?: unknown[] }
+      | { op: 'bookmark'; at?: number } | { op: 'restore'; bookmark: string }
+    // Point-in-time recovery (DEPLOY.md, "Backups"). The object aborts itself to apply a restore.
+    if (m.op === 'bookmark') return c.json(await stub.bookmark(m.at))
+    if (m.op === 'restore') { await stub.restore(m.bookmark).catch(() => {}); return c.json({ result: null }) }
     const reply = m.op === 'exec' ? await stub.exec(m.session, m.sql ?? '', m.params ?? [])
       : m.op === 'begin' ? await stub.begin(m.session!)
       : m.op === 'commit' ? await stub.commit(m.session!)
