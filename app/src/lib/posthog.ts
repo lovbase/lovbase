@@ -89,6 +89,8 @@ export type LovbaseEvent =
   | 'ui_generated'
   | 'app_published'
   | 'app_unpublished'
+  | 'app_access_changed'
+  | 'app_member_added'
   | 'template_published'
   | 'landing_prompt_submitted'
   | 'preview_opened'

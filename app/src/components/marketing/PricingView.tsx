@@ -69,6 +69,10 @@ const compareRows = (t: T): Row[] => [
     values: { free: false, pro: true, business: true },
   },
   {
+    label: t('pricing.compare.members', 'Sign-in members per app'),
+    values: rec((p) => PLANS[p].appMembers === null ? t('pricing.compare.members.unlimited', 'Unlimited') : String(PLANS[p].appMembers)),
+  },
+  {
     label: t('pricing.compare.queue', 'Priority generation queue'),
     values: { free: false, pro: true, business: true },
   },

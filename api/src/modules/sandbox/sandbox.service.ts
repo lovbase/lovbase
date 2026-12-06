@@ -128,7 +128,9 @@ export class SandboxService {
   preview(appId: string, body: { workspaceId: string; apiToken: string }) {
     return this.ok(this.api(appId).preview.$post({ param: { id: appId }, json: body }))
   }
-  publish(appId: string, slug: string) { return this.ok(this.api(appId).publish.$post({ param: { id: appId }, json: { slug } })) }
+  publish(appId: string, slug: string, build: { access: 'public' | 'members'; token?: string } = { access: 'public' }) {
+    return this.ok(this.api(appId).publish.$post({ param: { id: appId }, json: { slug, ...build } }))
+  }
   /** Build the app and keep the result, so reopening it later needs no container. */
   snapshotBuild(appId: string, budgetMs?: number) {
     return this.ok(this.api(appId).snapshot.$post({ param: { id: appId }, json: { budgetMs } }))

@@ -11,6 +11,7 @@ import { JobRepository, ActiveProjectJob } from '../jobs/job.repository'
 import { SandboxService } from '../sandbox/sandbox.service'
 import { SandboxLeaseService } from '../sandbox/sandbox-lease.service'
 import { CoversService } from '../storage/covers.service'
+import { AppMembersService } from '../members/members.service'
 import { isSourcePath, sourcePath } from './files'
 import { publishState } from '../jobs/publish-state'
 
@@ -19,7 +20,8 @@ export class AppOperationsService {
   constructor(private readonly cfg: ConfigService, private readonly apps: AppsService,
     private readonly projects: ProjectsService, private readonly sandbox: SandboxService,
     private readonly leases: SandboxLeaseService, private readonly queues: JobQueueService,
-    private readonly jobs: JobRepository, private readonly covers: CoversService, private readonly limits: LimitsService) {}
+    private readonly jobs: JobRepository, private readonly covers: CoversService, private readonly limits: LimitsService,
+    private readonly members: AppMembersService) {}
 
   /** Persist first; the job reconciler re-sends submissions whose queue nudge was lost. */
   async submitPublish(ctx: AppCtx, requestId: string) {
@@ -134,7 +136,10 @@ export class AppOperationsService {
     await this.limits.reservePublish(ctx.user.id,app.id)
     try {
     const slug = await this.apps.claimSlug(app.id)
-    const r = await this.sandbox.publish(app.id,slug)
+    // A public build carries a token that can only touch rows; a members-only build carries none.
+    const access = await this.members.access(ctx.project.id)
+    const r = await this.sandbox.publish(app.id, slug, access === 'members'
+      ? { access } : { access, token: await this.members.appToken(ctx.project.id) })
     if (!r.ok) throw new DomainError(r.error || r.stderr || 'Publish failed')
     await this.apps.markPublished(app.id)
     const url = this.cfg.appUrl(slug)

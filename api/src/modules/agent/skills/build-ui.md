@@ -6,7 +6,7 @@ description: How the generated app is built — stack, hard rules, design rules 
 
 The app is a Vite + React 19 + TypeScript frontend on Tailwind CSS v4 and shadcn/ui (Base UI build). Components live in `src/components/ui/`: button, card, input, table, badge, dialog, select, tabs, textarea, label, separator, dropdown-menu, sheet, skeleton, checkbox, switch, tooltip, empty. Icons from `lucide-react`; the `cn()` helper is in `src/lib/utils.ts`. Routing is `react-router` (`<Routes>/<Route>`, `NavLink`, `useParams`).
 
-Data only ever through `sql()` (SQLite, rows only) and `schema()` in `src/lib/lovbase.ts`; the `IR / Entity / Field` types are there too.
+Data only ever through `sql()` (SQLite, rows only) and `schema()` in `src/lib/lovbase.ts`; the `IR / Entity / Field` types are there too. Who is signed in: `useMember()` in `src/lib/member-gate.tsx`.
 
 ## How to work
 
@@ -22,9 +22,10 @@ Data only ever through `sql()` (SQLite, rows only) and `schema()` in `src/lib/lo
 - Check the schema first (`get_schema`): `dbName` is what SQL uses, `name` is the display label; a `link` field holds the target row's `id`; a `select` field's allowed values are in `options`.
 - The database is SQLite. Booleans are stored and returned as 0/1 (compare with `= 1`, convert to `true`/`false` in the UI); dates and times are ISO-8601 text, so they sort and compare as strings and `date()`/`strftime()` work on them. Insert without an `id` and read it back with `RETURNING id`.
 - `sql()` only reads and writes rows: the app never runs CREATE, ALTER or DROP. A new field or table is a schema change made with the `query` tool, never an edit to the app.
-- Keep `bun run dev` starting and `bun run build` passing. Do not change host/port in `vite.config.ts`, do not edit `src/lib/lovbase.ts` or `src/lib/analytics.ts`, do not remove `startAnalytics()` from `main.tsx`.
+- Keep `bun run dev` starting and `bun run build` passing. Do not change host/port in `vite.config.ts`, do not edit `src/lib/lovbase.ts`, `src/lib/member-gate.tsx` or `src/lib/analytics.ts`, do not remove `startAnalytics()` from `main.tsx`.
 - When `schema()` reports `readOnly`, render no create, edit or delete affordances at all.
 - `src/App.tsx` is the shell (sidebar + routes); pages live in `src/pages/`. Every entity starts with a generic `TablePage`; replace it with the real screen the request calls for.
+- Signed-in members: a published app can be for members only. Lovbase then shows its own sign-in screen before the app (build none), and the data API enforces roles whatever the interface shows. `useMember()` returns the signed-in member (`{ name, username, role }`, role `admin`, `editor` or `viewer`) or null in the preview and in public apps, so everything must work when it is null. When there is a member, show their name in the shell with a `DropdownMenu` holding sign out (`signOut()` from `src/lib/lovbase.ts`), and hide create, edit and delete affordances for a `viewer`. Only when asked, add a members page for `admin` members with `members.list/add/update/remove()`.
 
 ## Design rules
 

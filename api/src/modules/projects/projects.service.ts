@@ -62,6 +62,8 @@ export class ProjectsService {
         `INSERT INTO lb_projects (id, owner_id, ir, api_token) VALUES ($1, $2, $3, $4) RETURNING *`,
         [id, ownerId, JSON.stringify(emptyIR()), 'lb_' + randomId(32)])
       await client.query(`INSERT INTO lb_apps (id, project_id, name) VALUES ($1, $1, $2)`, [id, DEFAULT_APP_NAME])
+      // New apps are for signed-in members until the owner makes them public (AppMembersService).
+      await client.query(`INSERT INTO lb_app_access (project_id, mode) VALUES ($1, 'members')`, [id])
       await client.query('COMMIT')
       project = toProject(r.rows[0])
     } catch (e) {
