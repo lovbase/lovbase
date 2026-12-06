@@ -10,6 +10,7 @@ import { ConfigService } from '../src/config/config.service'
 import { LimitsService } from '../src/modules/limits/limits.service'
 import { ProjectDbService } from '../src/modules/projectdb/project-db.service'
 import { ProjectDataService } from '../src/modules/projectdb/project-data.service'
+import { DataUsageService } from '../src/modules/limits/data-usage.service'
 import { ProjectsService } from '../src/modules/projects/projects.service'
 import { TemplatesService } from '../src/modules/templates/templates.service'
 import { defaultSla } from '../../core/src/projectdb/templates/helpdesk'
@@ -41,7 +42,7 @@ describe('Helpdesk template on per-project SQLite', () => {
   const schema = new SchemaService(pool)
   const limits = new LimitsService(pool, cfg, schema)
   const db = new ProjectDbService(cfg)
-  const projectData = new ProjectDataService(pool, schema, db, limits)
+  const projectData = new ProjectDataService(pool, schema, db, limits, new DataUsageService(pool, cfg, schema))
   const projects = new ProjectsService(pool, schema, projectData, limits)
   const templates = new TemplatesService(pool, schema, limits, projectData, db)
   const users: string[] = []

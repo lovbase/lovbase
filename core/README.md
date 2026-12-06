@@ -6,7 +6,7 @@ share.
 ## Each project's database
 
 Every Lovbase project has its own SQLite database: a Durable Object in production, a file on disk
-in development, tests and self-hosting. `projectdb/` is everything that runs next to that database,
+in development and tests. `projectdb/` is everything that runs next to that database,
 the same code in both places:
 
 - **`projectdb/sql.ts`**: `prepare()` takes one statement with `$1`-style parameters,

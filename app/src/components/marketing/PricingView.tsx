@@ -3,9 +3,10 @@ import { useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect } from 'react'
 import { Check, ChevronDown, Minus } from 'lucide-react'
 import { installPricingBackGuard, pageMemory } from '../../lib/page-navigation'
-import { CREDIT_PACKS, PLANS, PLAN_IDS, type Plan } from '@lovbase/core/plans'
+import { CREDIT_PACKS, FREE_WELCOME_CREDITS, PLANS, PLAN_IDS, type Plan } from '@lovbase/core/plans'
+import { TIERS, type Tier } from '@lovbase/core/billing'
 import { useT } from '../../lib/i18n'
-import { BillingToggle, PlanCards, fmtStorage, yearlySavingPct, type Billing, type Viewer } from './PricingCards'
+import { BillingToggle, PlanCards, fmtCount, fmtStorage, yearlySavingPct, type Billing, type Viewer } from './PricingCards'
 import {
   Container,
   GITHUB_URL,
@@ -32,9 +33,29 @@ const compareRows = (t: T): Row[] => [
     values: rec((p) => t('pricing.compare.projects.value', '{n}').replace('{n}', String(PLANS[p].projects))),
   },
   { label: t('pricing.compare.storage', 'Data storage'), values: rec((p) => fmtStorage(PLANS[p].storageMb)) },
+  {
+    label: t('pricing.compare.dataApi', 'Data API calls from your apps, per month'),
+    note: t(
+      'pricing.compare.dataApi.note',
+      'Also counted: rows written and rows read. Building with the agent never counts. Past the allowance, app calls pause until next month.',
+    ),
+    values: rec((p) =>
+      t('pricing.compare.dataApi.value', '{requests} calls · {writes} row writes')
+        .replace('{requests}', fmtCount(PLANS[p].dataApi.requests))
+        .replace('{writes}', fmtCount(PLANS[p].dataApi.rowsWritten)),
+    ),
+  },
   { label: t('pricing.compare.tables', 'Real database tables'), values: { free: true, pro: true, business: true } },
   { label: t('pricing.compare.api', 'Data API (REST)'), values: { free: true, pro: true, business: true } },
   { label: t('pricing.compare.share', 'Public share links'), values: { free: true, pro: true, business: true } },
+  {
+    label: t('pricing.compare.welcome', 'One-time credits for your first app'),
+    values: { free: t('pricing.compare.welcome.value', '{n} credits').replace('{n}', String(FREE_WELCOME_CREDITS)), pro: false, business: false },
+  },
+  {
+    label: t('pricing.compare.tiers', 'Model tiers'),
+    values: rec((p) => tierNames(t, PLANS[p].maxTier)),
+  },
   {
     label: t('pricing.compare.byok', 'BYOK: your own model and key'),
     values: { free: false, pro: PLANS.pro.byok, business: PLANS.business.byok },
@@ -52,19 +73,6 @@ const compareRows = (t: T): Row[] => [
     values: { free: false, pro: true, business: true },
   },
   {
-    label: t('pricing.compare.instance', 'Dedicated database instance'),
-    values: { free: false, pro: false, business: true },
-  },
-  {
-    label: t('pricing.compare.deploy', 'Assisted private deployment'),
-    note: t(
-      'pricing.compare.deploy.note',
-      'Self-hosting it yourself is open to everyone; this is us helping you deploy',
-    ),
-    values: { free: false, pro: false, business: true },
-  },
-  { label: t('pricing.compare.sso', 'SSO and audit logs'), values: { free: false, pro: false, business: true } },
-  {
     label: t('pricing.compare.support', 'Support'),
     values: {
       free: t('pricing.compare.support.free', 'Community'),
@@ -73,6 +81,14 @@ const compareRows = (t: T): Row[] => [
     },
   },
 ]
+
+/** "Fast, Standard" for a plan that stops at standard; every tier up to its ceiling. */
+function tierNames(t: T, maxTier: Tier) {
+  const label: Record<Tier, string> = {
+    fast: t('pricing.tier.fast', 'Fast'), standard: t('pricing.tier.standard', 'Standard'), advanced: t('pricing.tier.advanced', 'Advanced'),
+  }
+  return TIERS.slice(0, TIERS.indexOf(maxTier) + 1).map((x) => label[x]).join(t('pricing.tier.sep', ', '))
+}
 
 function rec(f: (p: Plan) => string): Record<Plan, Cell> {
   return { free: f('free'), pro: f('pro'), business: f('business') }
@@ -90,7 +106,7 @@ const faq = (t: T): { q: string; a: string }[] => [
     q: t('pricing.faq.outOfCredits.q', 'What happens when I run out of credits?'),
     a: t(
       'pricing.faq.outOfCredits.a',
-      'The databases, tables and data you have already built are untouched, apps keep serving, and the data API keeps reading and writing. Credits only gate putting the agent back to work. They reset at the start of each billing period: {free} a month on Free, {pro} on Pro and {business} on Business. Upgrade to keep going, or wait for the next period.',
+      'The databases, tables and data you have already built are untouched, apps keep serving, and the data API keeps reading and writing. Credits only gate putting the agent back to work; what your apps ask of their databases has its own monthly allowance, listed above. Credits reset at the start of each billing period: {free} a month on Free, {pro} on Pro and {business} on Business. Upgrade to keep going, or wait for the next period.',
     )
       .replace('{free}', String(PLANS.free.credits))
       .replace('{pro}', String(PLANS.pro.credits))
@@ -108,13 +124,6 @@ const faq = (t: T): { q: string; a: string }[] => [
     a: t(
       'pricing.faq.safety.a',
       'It can get a change wrong, and every schema change can be taken back. The agent writes SQL one statement at a time, through a scanner that rejects PRAGMA, ATTACH and the like; generated apps can only touch rows, never the schema. Before every schema change Lovbase takes a bookmark, so you can undo it from the chat and the database returns to exactly how it was, including any rows written since.',
-    ),
-  },
-  {
-    q: t('pricing.faq.selfhost.q', 'Can I self-host it?'),
-    a: t(
-      'pricing.faq.selfhost.a',
-      'Lovbase is open source and runs entirely on your own machines: one docker compose file for the main app (its databases are SQLite files on your own disk) and the sandbox runner that executes generated code on your own Docker host. Self-hosting needs no paid plan; the "assisted private deployment" in Business means we help you deploy and maintain it.',
     ),
   },
   {
@@ -194,7 +203,6 @@ export function PricingView({
                   .replace('{price}', String(PLANS.pro.yearlyPrice))
                   .replace('{pct}', String(pct))
               : ''}
-            {t('pricing.note.selfhost', 'Self-hosting is always free.')}
           </p>
         </Container>
       </section>

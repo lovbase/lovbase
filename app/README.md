@@ -19,7 +19,7 @@ at `/home`, with the existing login flow for signed-out users.
   online, and hourly while visible. The user can defer the update or explicitly
   refresh after saving work. Accepting an update refreshes only that window.
 - Keep `/sw.js`, `/manifest.webmanifest`, and `/offline.html` revalidated through
-  any CDN. `server.mjs` sets `Cache-Control: no-cache` for these URLs. Deploy the
+  any CDN. `public/_headers` sets `Cache-Control: no-cache` for these URLs. Deploy the
   client and server outputs together using the existing build process.
 
 The icons reuse `public/favicon.svg`; the maskable icon has an opaque background

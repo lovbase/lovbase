@@ -2,22 +2,22 @@
 
 For Stripe production payments see [Stripe Live cutover](docs/stripe-live.md). Set `STRIPE_MODE=disabled` explicitly until account, migration and deployment verification pass.
 
-Two deployments are supported. Both run the same code; they differ in where it runs and where the
-data lives.
+Lovbase runs in one place: two Workers on Cloudflare. There is no self-hosted deployment; local
+development runs the same code against SQLite files (see the end of this page).
 
-| | Hosted | Self-hosted |
+| | Production | Local development |
 |---|---|---|
-| Web app + API + jobs | `lovbase` Worker (`app/wrangler.jsonc`) | One Node container (`docker-compose.private.yml`) |
-| Lovbase's database, project databases | SQLite Durable Objects in the sandbox Worker (`DATA=cloudflare`) | SQLite files on a volume (`DATA=local`) |
+| Web app + API + jobs | `lovbase` Worker (`app/wrangler.jsonc`) | `bun run dev` (Vite dev server) |
+| Lovbase's database, project databases | SQLite Durable Objects in the sandbox Worker (`DATA=cloudflare`) | SQLite files under `.data/` (`DATA=local`) |
 | Job delivery, maintenance | Cloudflare Queue `lovbase-jobs`, Cron Triggers | In-process calls and timers |
 | Run recordings, browser events | `RunStream` / `EventsHub` Durable Objects | Memory |
-| Attachments | Cloudflare R2 | MinIO (in the same compose file) |
-| Sandbox | `lovbase-sandbox` Worker + Containers | Docker runner on the same machine |
-| Published apps | R2, via the sandbox Worker | not available without the Worker |
+| Attachments | Cloudflare R2 | MinIO (`docker-compose.yml`), optional |
+| Sandbox | `lovbase-sandbox` Worker + Containers | `bun run runner` (Docker) or `wrangler dev` |
+| Published apps | R2, via the sandbox Worker | only with the sandbox Worker |
 
 Object storage is reached over the S3 API either way, so R2 and MinIO are interchangeable to the
 application — the only difference is `S3_ENDPOINT`. There is no Postgres, no Redis and no separate
-worker process in either.
+worker process. Production refuses to start with `DATA=local`.
 
 ## Hosted: two Workers on Cloudflare
 
@@ -110,8 +110,9 @@ Secrets persist across deploys.
 | `SANDBOX_LEASE_TTL_SECONDS` / `SANDBOX_LEASE_RENEW_SECONDS` | Lease TTL and renewal cadence, defaults `45` / `10`. |
 | `RUN_CHUNKS_TTL_SECONDS` / `RUN_CHUNKS_MAX_BYTES` | Run recordings: default two hours after the run ends, 32 MiB per run (over it, that recording stops; the turn and transcript continue). |
 | `WS_RATE_PER_MIN`, `FREE_QUOTA_MB`, `PRO_QUOTA_MB` | Guardrails; defaults `300`, `200`, `5000`. |
+| `FREE_MONTHLY_BUDGET_USD` | Provider and container spend allowed across all free accounts per UTC month; default `50`. Past it free work pauses until next month. |
 
-`TURN_WORKER_CONCURRENCY` only applies to the single-process (local and self-hosted) form; on
+`TURN_WORKER_CONCURRENCY` only applies to local development, where jobs run in the dev server; on
 Cloudflare, concurrency is the queue consumer's `max_concurrency` in `app/wrangler.jsonc`.
 `MAX_ACTIVE_BUILDS` is read but no longer enforced; `SANDBOX_SLOT_COUNT` replaced it.
 
@@ -231,28 +232,12 @@ holding them, and leaving it completely untouched for the idle window is the way
 `SANDBOX_SLOT_COUNT` keeps the app below that cap, so a waiting user sees "waiting for build
 capacity" rather than a stall inside Cloudflare.
 
-## Self-hosted
+## Containers on a fixed-price machine
 
-```bash
-export BETTER_AUTH_SECRET=... S3_SECRET_KEY=... SANDBOX_INTERNAL_TOKEN=...
-
-# The image generated apps run inside — this is SANDBOX_IMAGE, not the runner service, which
-# compose builds itself from runner/Dockerfile.runner.
-docker build -f sandbox/Dockerfile -t lovbase-sandbox:local sandbox
-
-docker compose -f docker-compose.private.yml up -d
-```
-
-Three services (plus a one-shot bucket creator): the app, MinIO, and the sandbox runner. No
-Cloudflare account is involved. The app is one Node process (`app/server.mjs`, the root
-`Dockerfile`) that serves the web app and the API and also runs the jobs and maintenance itself, on
-in-process timers; `TURN_WORKER_CONCURRENCY` (default 20) caps the jobs it runs at once. Its data
-is SQLite files on the `lovbase_data` volume (`DATA=local`, `DATA_DIR=/data`):
-`/data/platform.sqlite` for Lovbase's own tables and `/data/projects/<id>.sqlite` per project.
-Back that volume up; with the app stopped, copying it is a complete backup.
-
-The image runs with `NODE_ENV=production`, so `STRIPE_MODE` must be set (`disabled` without
-Stripe), and `BETTER_AUTH_SECRET` and `SANDBOX_INTERNAL_TOKEN` must not be the development defaults.
+To keep the app on Cloudflare but run the sandbox containers on a fixed-price server instead of
+Cloudflare Containers, `docker-compose.runner.yml` runs the Docker runner alone; point `SANDBOX_URL`
+at it. The data stays in the Durable Objects, which the app Worker binds directly. Publishing and
+cover screenshots need the sandbox Worker, so they are unavailable on the runner.
 
 Sizing is set by the sandbox: each generated app gets its own container, capped at 2 GiB, and an
 active one really does use over a gigabyte. The runner sleeps a container after
@@ -264,9 +249,6 @@ floor, 4 GiB is tight.
 
 Put gVisor (`runsc`) under Docker before letting anyone else use it. Container isolation alone is
 not a boundary you want between tenants.
-
-To keep the app hosted but run containers on a fixed-price machine instead of Cloudflare
-Containers, `docker-compose.runner.yml` runs the runner alone; point `SANDBOX_URL` at it.
 
 ## Local development
 

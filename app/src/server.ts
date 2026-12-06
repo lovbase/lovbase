@@ -7,10 +7,10 @@ import { createStartHandler, defaultStreamHandler } from '@tanstack/react-start/
 //     asset bindings in `env`. The API answers first and hands everything it does not own to
 //     Start (SSR and server functions); jobs arrive through `queue`, maintenance through
 //     `scheduled`. Static files never reach here — Workers Static Assets serves them.
-//   Node (server.mjs, the Docker image)       `fetch(req)` alone: server.mjs mounts the API and
-//     static files itself and calls this only for SSR.
+//   Node (`vite dev`)                        `fetch(req)` alone: the dev server mounts the API
+//     itself (vite.config.ts) and calls this only for SSR.
 //
-// The API is imported lazily so the Node build, where `@lovbase/api` is external and already
+// The API is imported lazily so the dev server, where `@lovbase/api` is external and already
 // running, never instantiates a second copy.
 
 const start = createStartHandler(defaultStreamHandler)

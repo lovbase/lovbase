@@ -2,7 +2,7 @@ import { codeOnly, ident, prepare, SqlError, type SqlValue, type StatementKind }
 
 // ── One project's database ──
 // Every project has its own SQLite database: a Durable Object in production, a file on disk for
-// development and self-hosting. This class is everything that sits on top of the engine, and it
+// development and tests. This class is everything that sits on top of the engine, and it
 // runs unchanged in both places — the code goes to the data, so a multi-step operation is one
 // synchronous transaction rather than a conversation over the network.
 
@@ -15,7 +15,14 @@ export interface SqlEngine {
   transaction<T>(fn: () => T): T
   /** Bytes the database occupies on disk. */
   size(): number
+  /**
+   * Rows read and written since the engine opened, as the database counts them (a full scan reads
+   * every row; an index entry is a row written). Diffed around each operation to meter it.
+   */
+  usage?(): RowUsage
 }
+
+export type RowUsage = { rowsRead: number; rowsWritten: number }
 
 /**
  * Who is asking. `app` is a generated app or a share link holding the workspace token: rows only.

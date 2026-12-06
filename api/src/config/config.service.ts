@@ -35,7 +35,7 @@ const Env = z.object({
   /**
    * Cloudflare Turnstile, in front of email sign-up / sign-in. Both keys or neither: the site
    * key goes to the browser to draw the widget, the secret verifies its token here. Unset means
-   * no challenge, which is right for a private deployment and wrong for a public one.
+   * no challenge, which is fine in development and wrong in production.
    */
   TURNSTILE_SITE_KEY: z.string().optional(),
   TURNSTILE_SECRET_KEY: z.string().optional(),
@@ -44,8 +44,8 @@ const Env = z.object({
   SANDBOX_URL: z.string().optional(),
   // Where the data lives — Lovbase's own database and each project's: `cloudflare` (SQLite
   // Durable Objects in the sandbox Worker, bound directly or reached at SANDBOX_URL) or `local`
-  // (SQLite files under DATA_DIR — development, tests, self-hosting). No default in production:
-  // guessing `local` on a host with an ephemeral disk would lose everything at the next deploy.
+  // (SQLite files under DATA_DIR — development and tests only). Production must say `cloudflare`:
+  // the hosted product is the only deployment, and `local` on a Worker's disk would lose everything.
   DATA: z.enum(['local', 'cloudflare']).optional(),
   DATA_DIR: z.string().default('.data'),
   SANDBOX_INTERNAL_TOKEN: z.string().default('dev-internal-token'),
@@ -92,8 +92,8 @@ const Env = z.object({
   POSTHOG_API_HOST: z.string().default('us.i.posthog.com'),
   POSTHOG_ASSET_HOST: z.string().default('us-assets.i.posthog.com'),
 
-  // Object storage for chat attachments. Any S3 API will do: R2 in the hosted product, MinIO in
-  // the self-hosted compose file. Unset means attachments stay inline, which still works — it is
+  // Object storage for chat attachments. Any S3 API will do: R2 in production, MinIO in local
+  // development (docker-compose.yml). Unset means attachments stay inline, which still works — it is
   // just the thing that puts base64 in the platform database, so production should always set these.
   S3_ENDPOINT: z.string().optional(),
   S3_BUCKET: z.string().default('lovbase-uploads'),
@@ -133,6 +133,12 @@ const Env = z.object({
   // user sees a stall rather than a sentence explaining it.
   MAX_ACTIVE_BUILDS: z.coerce.number().int().min(1).default(2),
 
+  // The most every free account together may cost in a calendar month (UTC), in US dollars of
+  // provider and container spend. Per-account ceilings bound one free user; this bounds how many
+  // there are, which signups cannot. Past it, free accounts' work pauses until next month; paid
+  // accounts, and free accounts spending credits they bought, are unaffected. 0 turns free work off.
+  FREE_MONTHLY_BUDGET_USD: z.coerce.number().min(0).default(50),
+
   // Optional Web Push delivery. Leaving VAPID unset keeps the durable in-app inbox working.
   VAPID_PUBLIC_KEY: z.string().optional(),
   VAPID_PRIVATE_KEY: z.string().optional(),
@@ -165,8 +171,8 @@ function parse(source: Record<string, string | undefined>): Env {
   const env = parsed.data
   if (env.NODE_ENV === 'production' && !source.STRIPE_MODE)
     throw new Error('Production requires explicit STRIPE_MODE=disabled|test|live')
-  if (env.NODE_ENV === 'production' && !env.DATA)
-    throw new Error('Production requires explicit DATA=cloudflare|local (where the databases live)')
+  if (env.NODE_ENV === 'production' && env.DATA !== 'cloudflare')
+    throw new Error('Production requires DATA=cloudflare (local SQLite files are for development and tests)')
   if (env.STRIPE_MODE !== 'disabled') {
     const required = ['STRIPE_ACCOUNT_ID', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PRICE_PRO_MONTHLY',
       'STRIPE_PRICE_PRO_YEARLY', 'STRIPE_PRICE_CREDITS_SMALL', 'STRIPE_PRICE_CREDITS_MEDIUM',

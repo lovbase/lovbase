@@ -7,8 +7,8 @@ import { createApi, type Api } from './bootstrap'
 // directly instead of making an HTTP call to themselves. `useApi` hands over the instance the HTTP
 // server already created, so there is exactly one container — one set of pools, one Better Auth.
 //
-// Nothing here is required for the API to run on its own (see main.ts); this is only the in-process
-// door, and it is the single line to delete if the two ever become separate services.
+// This is only the in-process door, and it is the single line to delete if the two ever become
+// separate services.
 
 let instance: Api | null = null
 let booting: Promise<Api> | null = null
@@ -78,6 +78,7 @@ export type { Balance, Grant, PlatformStats, TopUser, UsageRow } from './modules
 export { CryptoService } from './modules/crypto/crypto.service'
 export { RowsService } from './modules/data/rows.service'
 export { LimitsService } from './modules/limits/limits.service'
+export { DataUsageService } from './modules/limits/data-usage.service'
 export { LlmService } from './modules/llm/llm.service'
 export type { LlmConfig, PlatformLlm, TierLlm, TierOption, LlmCatalogEntry, LlmPing } from './modules/llm/llm.service'
 export { ConversationService } from './modules/projects/conversation.service'

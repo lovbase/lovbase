@@ -68,8 +68,8 @@ export class AttachmentsService {
   /**
    * Replace inline bytes with stored ones, so what gets persisted is a URL.
    *
-   * Returns the messages unchanged when storage is not configured — self-hosters without a bucket
-   * keep the old behaviour rather than losing the ability to attach anything at all.
+   * Returns the messages unchanged when storage is not configured — a local setup without a bucket
+   * keeps the old behaviour rather than losing the ability to attach anything at all.
    */
   async offload(projectId: string, messages: UIMessage[]): Promise<UIMessage[]> {
     const uploads=new Map<string,Promise<string|null>>()

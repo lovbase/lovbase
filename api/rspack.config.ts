@@ -21,8 +21,6 @@ export default defineConfig({
   entry: {
     // Imported in-process by the web app (server functions reach services through it).
     index: './src/index.ts',
-    // Standalone HTTP server, for running the API as its own service.
-    main: './src/main.ts',
   },
   target: 'node20.0',
   mode: process.env.NODE_ENV === 'production' ? 'production' : 'development',

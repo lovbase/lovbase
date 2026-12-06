@@ -4,14 +4,22 @@ import { NOW } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { Forbidden, SqlError } from '../../common/errors'
 import { LimitsService } from '../limits/limits.service'
+import { DataUsageService } from '../limits/data-usage.service'
 import { ProjectDbService } from './project-db.service'
 import {
   codeOnly, prepare, SqlError as CoreSqlError,
-  type Description, type Scope, type SqlResult, type StatementKind,
+  type DbOp, type DbReply, type Description, type Scope, type SqlResult, type StatementKind,
 } from '@lovbase/core/projectdb'
 import type { Project } from '../projects/project.types'
 
 type ProjectRef = Pick<Project, 'id' | 'owner_id' | 'read_only'>
+
+/**
+ * `metered`: the call came in through the public data API (a generated app, a share link, an
+ * outside agent), so it counts toward the owner's monthly allowance and is refused past it. The
+ * owner's own screens and the agent are not metered: building is paid for in credits.
+ */
+export type CallOptions = { metered?: boolean }
 
 /** A statement's kind, decided before it is sent anywhere — quota and undo depend on it. */
 function kindOf(sql: string, params: readonly unknown[] = []): StatementKind {
@@ -33,6 +41,7 @@ export class ProjectDataService {
     private readonly schema: SchemaService,
     private readonly db: ProjectDbService,
     private readonly limits: LimitsService,
+    private readonly usage: DataUsageService,
   ) {}
 
   /** What a statement would do (`read`, `write` or `ddl`), without running it. */
@@ -41,26 +50,26 @@ export class ProjectDataService {
   }
 
   /** One statement. Owners (and the agent) may change the schema; apps may only touch rows. */
-  async query(project: ProjectRef, sql: string, params: readonly unknown[], scope: Scope): Promise<SqlResult & { bookmark?: string }> {
+  async query(project: ProjectRef, sql: string, params: readonly unknown[], scope: Scope, opts: CallOptions = {}): Promise<SqlResult & { bookmark?: string }> {
     const kind = kindOf(sql, params)
     await this.beforeWrite(project, [kind], isDelete(sql))
     const bookmark = kind === 'ddl' ? await this.db.bookmark(project.id) : undefined
-    const r = await this.db.call<SqlResult>(project.id, {
+    const r = await this.call<SqlResult>(project, {
       op: 'query', sql, params: [...params], scope, readOnly: !!project.read_only,
-    })
+    }, opts)
     await this.afterWrite(project, [kind], r.size, kind === 'ddl' || (kind === 'write' && touchesMeta(sql)))
     return bookmark ? { ...r.result, bookmark } : r.result
   }
 
   /** Several statements, all or nothing. */
-  async batch(project: ProjectRef, statements: { sql: string; params?: unknown[] }[], scope: Scope) {
+  async batch(project: ProjectRef, statements: { sql: string; params?: unknown[] }[], scope: Scope, opts: CallOptions = {}) {
     const kinds = statements.map((s) => kindOf(s.sql, s.params))
     await this.beforeWrite(project, kinds, statements.every((s) => isDelete(s.sql)))
     const ddl = kinds.includes('ddl')
     const bookmark = ddl ? await this.db.bookmark(project.id) : undefined
-    const r = await this.db.call<{ affected: number }>(project.id, {
+    const r = await this.call<{ affected: number }>(project, {
       op: 'batch', statements, scope, readOnly: !!project.read_only,
-    })
+    }, opts)
     await this.afterWrite(project, kinds, r.size, ddl || statements.some((s) => touchesMeta(s.sql)))
     return { affected: r.result.affected, ...(bookmark ? { bookmark } : {}) }
   }
@@ -96,15 +105,15 @@ export class ProjectDataService {
   }
 
   /** A template's own operations (install, read its dataset, run a command). */
-  async template<T = unknown>(project: ProjectRef, template: string, action: 'read'): Promise<T>
-  async template<T = unknown>(project: ProjectRef, template: string, action: 'command', input: unknown): Promise<T>
+  async template<T = unknown>(project: ProjectRef, template: string, action: 'read', opts?: CallOptions): Promise<T>
+  async template<T = unknown>(project: ProjectRef, template: string, action: 'command', input: unknown, opts?: CallOptions): Promise<T>
   async template<T = unknown>(project: ProjectRef, template: string, action: 'install', locale: 'zh' | 'en'): Promise<T>
-  async template<T = unknown>(project: ProjectRef, template: string, action: 'read' | 'command' | 'install', arg?: unknown): Promise<T> {
+  async template<T = unknown>(project: ProjectRef, template: string, action: 'read' | 'command' | 'install', arg?: unknown, more?: CallOptions): Promise<T> {
     const readOnly = !!project.read_only
-    if (action === 'read') return (await this.db.call<T>(project.id, { op: 'template', template, action, readOnly })).result
+    if (action === 'read') return (await this.call<T>(project, { op: 'template', template, action, readOnly }, (arg as CallOptions | undefined) ?? {})).result
     if (action === 'command') {
       await this.beforeWrite(project, ['write'], false)
-      const r = await this.db.call<T>(project.id, { op: 'template', template, action, input: arg, readOnly })
+      const r = await this.call<T>(project, { op: 'template', template, action, input: arg, readOnly }, more ?? {})
       await this.afterWrite(project, ['write'], r.size, false)
       return r.result
     }
@@ -124,6 +133,19 @@ export class ProjectDataService {
   async destroy(projectId: string) {
     await this.db.destroy(projectId)
     await this.limits.forget(sizeKey(projectId))
+  }
+
+  /** A call to the project's database, counted against the owner's allowance when metered. */
+  private async call<T>(project: ProjectRef, op: DbOp, opts: CallOptions): Promise<DbReply<T>> {
+    if (!opts.metered) return this.db.call<T>(project.id, op)
+    await this.usage.assertWithin(project.owner_id)
+    let reply: DbReply<T> | undefined
+    try {
+      reply = await this.db.call<T>(project.id, op)
+      return reply
+    } finally {
+      await this.usage.record(project.owner_id, reply?.usage)
+    }
   }
 
   private async beforeWrite(project: ProjectRef, kinds: StatementKind[], deletesOnly: boolean) {

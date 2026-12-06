@@ -10,6 +10,7 @@ import { ConfigService } from '../../config/config.service'
 import { CreditsService, isOutOfCredits } from '../credits/credits.service'
 import { JobRepository } from '../jobs/job.repository'
 import { RatesService } from '../billing/rates.service'
+import { measureRequest } from '../billing/run-rounding'
 import { LlmService } from '../llm/llm.service'
 import { SandboxService } from '../sandbox/sandbox.service'
 import type { Tier } from '@lovbase/core/billing'
@@ -142,11 +143,7 @@ export class GenerationService {
     }
     const pricer = await this.rates.pricerFor(run.model, run.tier)
     const price = pricer.charge(usage, run.byok)
-    await this.pool.query(
-      `UPDATE lb_model_requests SET usage=$2,credits=$3,cost_usd=$4,pricing=$5,status='measured'
-      WHERE id=$1 AND status='pending'`,
-      [id, JSON.stringify(usage), price.credits, price.costUsd, JSON.stringify(pricer.pricing)],
-    )
+    await measureRequest(this.pool, { id, runId: run.id, usage, charge: price, pricing: pricer.pricing })
     await this.settleRequest(id)
   }
   private async settleRequest(id: string) {

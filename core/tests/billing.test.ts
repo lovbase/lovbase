@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { CREDIT_PACKS, PLANS, packOf, type Plan } from '../src/plans'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { CREDIT_PACKS, FREE_WELCOME_CREDITS, PLANS, packOf, type Plan } from '../src/plans'
 import {
-  CREDIT_USD, DEFAULT_MODEL_RATES, FALLBACK_RATE, TIER_MARGIN, creditPeriod, effectivePlan,
+  CONTAINER_USD_PER_MIN, CREDIT_USD, FREE_WELCOME_CEILING_USD, rawCreditsForTokens, runCredits, tierFor, welcomeBudgetError, DEFAULT_MODEL_RATES, dataApiCostUsd, dataApiExceeded, dataApiPeriod, planStandingUsd, FALLBACK_RATE, TIER_MARGIN, creditPeriod, effectivePlan,
   budgetReport, containerCostUsd, creditsForContainer, creditsForTokens,
   maxCreditsFor, maxPackCreditsFor, packBudgetError, packMargin, packReport,
   planBudgetError, planMargin, rateFor, tokenCostUsd, walletSpend,
@@ -168,12 +170,147 @@ describe('GPT Standard API pricing', () => {
       [48080,68,46720], [48276,71,48000], [48372,80,48256], [48530,624,48256],
     ].map(([inTokens, outTokens, cachedTokens]) => ({ inTokens, outTokens, cachedTokens }))
     const rate = rateFor('gpt-6-astra')
-    const container = creditsForContainer(400.866)
+    // What the container was charged at the time, at the standard-1 rate; see the test below.
+    const container = 2
     const previous = requests.reduce((n, u) => n + creditsForTokens(u, FALLBACK_RATE), container)
     const corrected = requests.reduce((n, u) => n + creditsForTokens(u, rate), container)
     expect(previous).toBe(2070)
     expect(corrected).toBe(403)
     expect(requests.reduce((n, u) => n + tokenCostUsd(u, rate), 0)).toBeCloseTo(2.178454, 8)
+  })
+})
+
+describe('containers are priced as the instance the sandbox runs', () => {
+  test('sandbox/wrangler.jsonc runs standard-2, which CONTAINER_USD_PER_MIN prices', () => {
+    // Change the instance type and this fails: re-price CONTAINER_USD_PER_MIN, then update here.
+    const wrangler = readFileSync(join(import.meta.dir, '../../sandbox/wrangler.jsonc'), 'utf8')
+    expect(wrangler.match(/"instance_type":\s*"([^"]+)"/)?.[1]).toBe('standard-2')
+    // 6 GiB and 12 GB provisioned, 1 vCPU busy: per-second Containers rates, by the minute.
+    expect(CONTAINER_USD_PER_MIN).toBeCloseTo((6 * 0.0000025 + 12 * 0.00000007 + 0.00002) * 60, 4)
+  })
+
+  test('the 2026-10-30 turn would now pay 3 credits for its container, not 2', () => {
+    expect(creditsForContainer(400.866)).toBe(3)
+  })
+})
+
+describe('the data API allowance is a standing cost every plan pays for', () => {
+  test('a full month of every allowance is in its plan standing cost', () => {
+    for (const id of planIds) {
+      const p = PLANS[id]
+      expect(planStandingUsd(p)).toBeGreaterThanOrEqual(dataApiCostUsd(p.dataApi))
+      expect(dataApiCostUsd(p.dataApi)).toBeGreaterThan(0)
+    }
+  })
+
+  test('rows written are what the cost is made of, at a dollar a million', () => {
+    expect(dataApiCostUsd({ requests: 0, rowsRead: 0, rowsWritten: 1_000_000 })).toBe(1)
+    expect(dataApiCostUsd({ requests: 1_000_000, rowsRead: 1_000_000, rowsWritten: 0 })).toBeCloseTo(0.751, 6)
+  })
+
+  test('paid plans allow more than free, in every unit', () => {
+    for (const k of ['requests', 'rowsRead', 'rowsWritten'] as const) {
+      expect(PLANS.pro.dataApi[k]).toBeGreaterThan(PLANS.free.dataApi[k])
+      expect(PLANS.business.dataApi[k]).toBeGreaterThan(PLANS.pro.dataApi[k])
+    }
+  })
+
+  test('names the first unit used up, and nothing while there is room', () => {
+    const allowed = { requests: 10, rowsRead: 100, rowsWritten: 5 }
+    expect(dataApiExceeded({ requests: 9, rowsRead: 99, rowsWritten: 4 }, allowed)).toBeNull()
+    expect(dataApiExceeded({ requests: 1, rowsRead: 1, rowsWritten: 5 }, allowed)).toBe('rowsWritten')
+    expect(dataApiExceeded({ requests: 10, rowsRead: 100, rowsWritten: 0 }, allowed)).toBe('requests')
+  })
+
+  test('counts by calendar month in UTC', () => {
+    expect(dataApiPeriod(new Date('2026-12-31T23:59:59Z'))).toBe('2026-12')
+    expect(dataApiPeriod(new Date('2027-01-01T00:00:00Z'))).toBe('2027-01')
+  })
+})
+
+describe('a free account can build something and cannot cost much', () => {
+  test('the welcome credits fit their one-time ceiling', () => {
+    expect(welcomeBudgetError()).toBeNull()
+    expect(FREE_WELCOME_CREDITS * CREDIT_USD).toBeLessThanOrEqual(FREE_WELCOME_CEILING_USD)
+    expect(welcomeBudgetError(FREE_WELCOME_CEILING_USD / CREDIT_USD + 1)).not.toBeNull()
+  })
+
+  test('free stops below the advanced tier; paid plans reach it', () => {
+    expect(PLANS.free.maxTier).not.toBe('advanced')
+    expect(PLANS.pro.maxTier).toBe('advanced')
+    expect(PLANS.business.maxTier).toBe('advanced')
+  })
+
+  test('with its first month, a free account can afford a whole first build on the standard tier', () => {
+    // The 2026-10-30 turn (20 requests, heavy caching) priced on the standard model, rounded per run.
+    const requests = [
+      [44801,115,0], [51411,870,44800], [3647,68,0], [3811,78,3584],
+      [4303,116,3712], [9492,182,4224], [24888,331,9472], [31846,111,24704],
+      [34261,3145,31744], [37408,1074,34176], [41470,1762,37248], [43422,246,41344],
+      [43844,1011,43264], [45737,173,43648], [46656,184,45568], [46811,780,46464],
+      [48080,68,46720], [48276,71,48000], [48372,80,48256], [48530,624,48256],
+    ].map(([inTokens, outTokens, cachedTokens]) => ({ inTokens, outTokens, cachedTokens }))
+    const raw = requests.reduce((n, u) => n + rawCreditsForTokens(u, rateFor('gpt-6.1-sol')), 0)
+    // About 57 credits; the first month has 100.
+    expect(Math.ceil(raw)).toBeLessThan(PLANS.free.credits + FREE_WELCOME_CREDITS)
+    expect(Math.ceil(raw)).toBeGreaterThan(PLANS.free.credits)
+  })
+})
+
+describe('model tiers by plan', () => {
+  const all = ['fast', 'standard', 'advanced'] as const
+
+  test('a request above the plan runs on the best tier below it', () => {
+    expect(tierFor('advanced', 'standard', all, 'standard')).toBe('standard')
+    expect(tierFor('fast', 'standard', all, 'standard')).toBe('fast')
+    expect(tierFor('advanced', 'advanced', all, 'standard')).toBe('advanced')
+  })
+
+  test('an advanced platform default becomes standard for free, and stays for paid', () => {
+    expect(tierFor(undefined, 'standard', all, 'advanced')).toBe('standard')
+    expect(tierFor(undefined, 'advanced', all, 'advanced')).toBe('advanced')
+  })
+
+  test('a tier that is not configured is never chosen', () => {
+    expect(tierFor('standard', 'standard', ['fast', 'advanced'], 'advanced')).toBe('fast')
+  })
+
+  test('when only tiers above the plan exist, the cheapest of them, so free still works', () => {
+    expect(tierFor(undefined, 'standard', ['advanced'], 'advanced')).toBe('advanced')
+    expect(tierFor(undefined, 'standard', [], 'standard')).toBeNull()
+  })
+})
+
+describe('a run is rounded up once', () => {
+  test('the charges of a run add up to its total rounded up, never less', () => {
+    const raws = [0.4, 0.05, 1.3, 0.25, 0.0001, 2.9]
+    let raw = 0, charged = 0
+    for (const r of raws) {
+      const step = runCredits(raw, charged, r)
+      expect(step).toBeGreaterThanOrEqual(0)
+      raw += r
+      charged += step
+      expect(charged).toBe(Math.ceil(raw - 1e-9))
+      expect(charged).toBeGreaterThanOrEqual(raw - 1e-9)
+    }
+  })
+
+  test('a run that costs anything costs at least one credit', () => {
+    expect(runCredits(0, 0, 0.0001)).toBe(1)
+  })
+
+  test('floating point does not add a credit', () => {
+    expect(runCredits(0.1 + 0.2, 1, 0.7)).toBe(0)
+  })
+
+  test('a cheap model is charged for its tokens, not for rounding', () => {
+    // Twenty requests on the fast tier, each a fraction of a credit.
+    const u = { inTokens: 40_000, outTokens: 500, cachedTokens: 36_000 }
+    const rate = rateFor('gpt-6-luna')
+    const perRequest = 20 * creditsForTokens(u, rate)
+    const perRun = Math.ceil(20 * rawCreditsForTokens(u, rate))
+    expect(perRequest).toBe(20)
+    expect(perRun).toBe(3)
   })
 })
 

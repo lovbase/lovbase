@@ -36,7 +36,7 @@ export function dataRoutes(c: Container) {
       if (typeof body.sql !== 'string') return json({ error: '"sql" must be a string' }, 400)
       const params = Array.isArray(body.params) ? body.params : []
       try {
-        return json(await data.query(p, body.sql, params, 'app'))
+        return json(await data.query(p, body.sql, params, 'app', { metered: true }))
       } catch (err) {
         return failed(err)
       }

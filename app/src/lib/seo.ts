@@ -28,11 +28,11 @@ const COPY: Record<SeoPage, Record<Locale, SeoCopy>> = {
     en: {
       title: 'Pricing · Lovbase',
       description:
-        'Priced per usage, not per seat. The free plan already builds a real database; self-hosting is always free.',
+        'Priced per usage, not per seat. The free plan already builds a real database, with its own data API.',
     },
     zh: {
       title: '价格 · Lovbase',
-      description: '按实际用量计费，不按座位收费。免费版即可构建真实的数据库，自托管始终免费。',
+      description: '按实际用量计费，不按座位收费。免费版即可构建真实的数据库，并附带数据 API。',
     },
   },
   templates: {

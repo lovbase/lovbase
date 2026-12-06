@@ -18,6 +18,7 @@ import { LimitsService } from '../src/modules/limits/limits.service'
 import { ProjectsService } from '../src/modules/projects/projects.service'
 import { ProjectDbService } from '../src/modules/projectdb/project-db.service'
 import { ProjectDataService } from '../src/modules/projectdb/project-data.service'
+import { DataUsageService } from '../src/modules/limits/data-usage.service'
 import { AppsService } from '../src/modules/apps/apps.service'
 import { ExportsService } from '../src/modules/entitlements/exports.service'
 import { CreditsService } from '../src/modules/credits/credits.service'
@@ -33,7 +34,7 @@ describe('account entitlements on the platform database', () => {
   const schema = new SchemaService(pool),
     limits = new LimitsService(pool, cfg, schema),
     db = new ProjectDbService(cfg),
-    data = new ProjectDataService(pool, schema, db, limits)
+    data = new ProjectDataService(pool, schema, db, limits, new DataUsageService(pool, cfg, schema))
   const projects = new ProjectsService(pool, schema, data, limits),
     apps = new AppsService(pool, schema, limits)
   const exports = new ExportsService(pool, data, limits),

@@ -20,6 +20,7 @@ import { McpDialog } from './McpDialog'
 import { UpgradeButton } from './UpgradeButton'
 import { ByokSettings } from './ByokSettings'
 import { Group, Item } from './settings-rows'
+import { fmtCount } from './marketing/PricingCards'
 
 export const SETTINGS_TABS = ['account', 'preferences', 'billing', 'model', 'integrations'] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
@@ -156,6 +157,12 @@ function PreferencesPanel() {
 
 const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1)
 
+const DATA_API_ROWS = [
+  { key: 'requests', label: 'dataApi.requests', fallback: 'Calls' },
+  { key: 'rowsWritten', label: 'dataApi.rowsWritten', fallback: 'Rows written' },
+  { key: 'rowsRead', label: 'dataApi.rowsRead', fallback: 'Rows read' },
+] as const
+
 function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => void; close: () => void }) {
   const t = useT()
   const dialogs = useDialogs()
@@ -252,6 +259,24 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => v
           <p className="text-[14px] tabular-nums">{mb(data.storage.used)} MB <span className="text-fg-dim">/ {(data.storage.limit / 1024 / 1024).toFixed(0)} MB</span></p>
           <div className="h-1.5 rounded-full bg-panel-2 overflow-hidden"><div className="h-full bg-fg" style={{ width: `${Math.min(100, (data.storage.used / Math.max(1, data.storage.limit)) * 100)}%` }} /></div>
         </div>
+      </Group>
+
+      <Group title={t('dataApi.title', 'App data API this month')}>
+        {DATA_API_ROWS.map(({ key, label, fallback }) => {
+          const { used, allowed } = data.storage.dataApi
+          return (
+            <div key={key} className="py-3 space-y-2">
+              <p className="text-[13px] flex justify-between gap-3">
+                <span>{t(label, fallback)}</span>
+                <span className="tabular-nums text-fg-dim">{fmtCount(used[key])} / {fmtCount(allowed[key])}</span>
+              </p>
+              <div className="h-1.5 rounded-full bg-panel-2 overflow-hidden"><div className="h-full bg-fg" style={{ width: `${Math.min(100, (used[key] / Math.max(1, allowed[key])) * 100)}%` }} /></div>
+            </div>
+          )
+        })}
+        <p className="py-3 text-[13px] text-fg-dim">
+          {t('dataApi.note', 'Calls your apps, share links and outside agents make to their databases. Building with the agent does not count. Past the allowance, app calls pause until next month.')}
+        </p>
       </Group>
     </>
   )

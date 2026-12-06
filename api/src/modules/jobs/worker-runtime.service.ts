@@ -36,7 +36,7 @@ export type JobMessage = { jobId: string } | { task: 'due' }
 /**
  * Executes jobs (agent turns and app operations) and the platform's periodic maintenance.
  *
- * Locally (development, self-hosting) it is part of the one server process: deliveries arrive as
+ * Locally (development, tests) it is part of the one server process: deliveries arrive as
  * calls from JobQueueService and maintenance runs on timers. On Cloudflare there are no timers:
  * the Worker hands it Queue messages (`handle`) and Cron Trigger ticks (`tick`).
  */

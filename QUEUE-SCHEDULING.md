@@ -14,7 +14,7 @@
 
 ## 1. 两种运行形式,同一份代码
 
-| | 本地 / 自托管(`DATA=local`) | Cloudflare(`lovbase` Worker) |
+| | 本地开发(`DATA=local`) | Cloudflare(`lovbase` Worker) |
 |---|---|---|
 | 投递 | `JobQueueService` 直接调用本进程的 `WorkerRuntimeService` | 发一条 Queue 消息到 `lovbase-jobs`(绑定 `JOBS`) |
 | 执行 | 本进程内,最多 `TURN_WORKER_CONCURRENCY`(默认 20)个并发 | Queue consumer,每次调用一条消息;并发由 `app/wrangler.jsonc` 的 `max_concurrency` 决定 |
@@ -160,7 +160,7 @@ run 是一个 `RunStream` Durable Object,本地录制在内存里。录制在运
 ## 8. 配置
 
 ```text
-TURN_WORKER_CONCURRENCY=20         仅本地 / 自托管:进程内同时执行的任务数
+TURN_WORKER_CONCURRENCY=20         仅本地开发:进程内同时执行的任务数
 SANDBOX_SLOT_COUNT=5               容器槽位,<= max_instances
 SANDBOX_LEASE_TTL_SECONDS=45
 SANDBOX_LEASE_RENEW_SECONDS=10

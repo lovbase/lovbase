@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ProjectDbService } from '../src/modules/projectdb/project-db.service'
 import { ProjectDataService } from '../src/modules/projectdb/project-data.service'
+import { DataUsageService } from '../src/modules/limits/data-usage.service'
 import { ConversationService } from '../src/modules/projects/conversation.service'
 import { JobRepository } from '../src/modules/jobs/job.repository'
 import { ConnectionsService } from '../src/modules/integrations/connections.service'
@@ -26,7 +27,7 @@ const schema = new SchemaService(pool)
 const limits = new LimitsService(pool,cfg,schema)
 const jobs = new JobRepository(pool, schema,limits)
 const conversation = new ConversationService(pool, schema)
-const data = new ProjectDataService(pool, schema, new ProjectDbService(cfg), limits)
+const data = new ProjectDataService(pool, schema, new ProjectDbService(cfg), limits, new DataUsageService(pool, cfg, schema))
 let remoteActive = true
 const provider = { enabled: true, account: async () => ({ active: remoteActive, status: remoteActive ? 'ACTIVE' : 'REVOKED', identity: null }), profile: async () => ({ identity: null, identityId: null }), disconnect: async () => {}, read: async () => ({ snapshot: snapshotOf([['客户', '数量'], ['张三', 2], ['李四', 0]], 1), title: '客户' }) }
 const connections = new ConnectionsService(pool, schema, cfg, provider as any)

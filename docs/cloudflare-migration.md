@@ -17,7 +17,7 @@
 
 | 原来 | 现在 |
 |---|---|
-| Express + Nest + TanStack Start(Node,Railway Web) | `lovbase` Worker:Hono API + TanStack Start;自托管时仍是一个 Node 进程(`app/server.mjs`) |
+| Express + Nest + TanStack Start(Node,Railway Web) | `lovbase` Worker:Hono API + TanStack Start |
 | Postgres `public.lb_*` 和 Better Auth 表 | `PlatformDb` Durable Object(一个 SQLite),`pg` 形状的外观层;本地为 `DATA_DIR/platform.sqlite` |
 | Postgres `p_<id>` schema + role | `ProjectDb` Durable Object,每个项目一个 SQLite;本地为 `DATA_DIR/projects/<id>.sqlite` |
 | `FOR UPDATE` / advisory lock | 平台数据库一次只运行一个事务;需要跨网络调用保持串行的地方用租约行 |
@@ -39,8 +39,9 @@
 - **没有 `SandboxSlots` DO,** 槽位和租约是平台数据库里的表。
 - **仍是两个 Worker,`SANDBOX_URL` 这一跳保留,** 用于驱动容器;数据库和运行时对象则由 `lovbase` Worker
   按 `script_name` 直接绑定。
-- **自托管保留,不需要 `workerd`:** 同一份代码以 Node 进程运行,`DATA=local` 把所有数据放在 SQLite 文件里,
-  任务和维护在进程内执行(`docker-compose.private.yml`)。所以根目录的 `Dockerfile` 保留,`railway*.toml` 已删除。
+- **不再提供自托管:** 迁移后自托管已经缺了发布应用和数据 API 计量,维护第二套运行时不划算,所以
+  `docker-compose.private.yml`、根目录的 `Dockerfile`、`app/server.mjs` 和 `api/src/main.ts` 都已删除。
+  `DATA=local`(SQLite 文件)只用于本地开发和测试,生产环境必须是 `DATA=cloudflare`。`railway*.toml` 已删除。
 - 存量数据没有迁移,与原计划一致。
 
 ---
@@ -115,7 +116,7 @@
 
 ### 阶段 4：切换
 
-切 DNS 到 Worker，删 Railway 服务、Postgres、Redis，删除 `railway*.toml`、`Dockerfile`（根目录），更新 `DEPLOY.md` 和 CI。自托管（docker-compose）方案届时另议：Workers 运行时可用 `workerd` 自托管，但不在本次范围内。
+切 DNS 到 Worker，删 Railway 服务、Postgres、Redis，删除 `railway*.toml`、`Dockerfile`（根目录），更新 `DEPLOY.md` 和 CI。自托管（docker-compose）方案随后取消，见上文。
 
 ## 风险
 

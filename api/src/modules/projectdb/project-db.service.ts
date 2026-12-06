@@ -22,7 +22,7 @@ function checkId(projectId: string) {
   if (!ID.test(projectId)) throw new SqlError('bad project id', 400)
 }
 
-/** One SQLite file per project. Development, tests and self-hosting. */
+/** One SQLite file per project. Development and tests. */
 class LocalBackend implements Backend {
   private readonly open = new Map<string, { engine: LocalEngine; db: ProjectDatabase }>()
   constructor(private readonly dir: string) { mkdirSync(dir, { recursive: true }) }

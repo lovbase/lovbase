@@ -9,7 +9,7 @@ import { EventsService } from '../../common/events.service'
 import { parseActivity } from '../agent/boris'
 
 // Client for the sandbox service (sandbox/): the Cloudflare Worker in production, the Docker
-// runner locally and self-hosted. Typed straight from the service's Hono routes, so a route change
+// runner locally or on a fixed-price machine. Typed straight from the service's Hono routes, so a route change
 // there fails to compile here. Internal token auth; never exposed to browsers.
 
 /** The 200 body of a route; error statuses become thrown Errors in `ok()` below. */
@@ -145,7 +145,7 @@ export class SandboxService {
       headers: { authorization: `Bearer ${this.cfg.env.SANDBOX_INTERNAL_TOKEN}`, 'content-type': 'application/json' },
       body: JSON.stringify({ url }),
     })
-    // 501 is the self-hosted runner saying it has no browser. That is a configuration, not a fault.
+    // 501 is the Docker runner saying it has no browser. That is a configuration, not a fault.
     if (res.status === 501) return null
     // 422 is a page that rendered as one flat colour; keeping the drawn wireframe beats storing it.
     if (res.status === 422) return null

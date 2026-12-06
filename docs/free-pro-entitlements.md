@@ -5,15 +5,36 @@
 | 权益 / Entitlement | Free | Pro |
 | --- | --- | --- |
 | 每月额度 / Monthly credits | 30 | 500 |
+| 一次性欢迎额度 / One-time welcome credits | 70 | — |
+| 模型档位 / Model tiers | 快速、标准 / Fast, Standard | 全部，含高级 / All, Advanced included |
 | 项目 / Projects | 2 | 25 |
 | 账号存储 / Account storage | 200 MB | 5,000 MB |
 | 发布应用 / Published apps | 1 | 25 |
+| 应用数据 API(每月)/ App data API (monthly) | 5 万次调用 · 写 5 万行 · 读 2,000 万行 | 50 万次调用 · 写 20 万行 · 读 1 亿行 |
 | BYOK、自选子域名、完整导出 / Exclusive capabilities | — | 支持 / Included |
 | 生成队列 / Generation queue | 普通 / Standard | 优先 / Priority |
 
 Pro $25/月或 $240/年，年付也按月提供额度；额度包 200/$10、1,000/$45、5,000/$200。到期不删除已有项目、数据或发布文件。超过 Free 项目、容量或发布数量限制时，限制新增、写入或再次发布；查询、删除、结构清理仍可进行。到期停用 BYOK 及完整下载；普通 SQL/源码查看编辑仍保留，但新增内容受容量限制。
 
 Plans are evaluated server-side on every protected action. Expiry preserves existing projects, data and published pages; Free limits govern growth and exclusive features stop. Annual Pro renews its credit allowance monthly. Purchased wallet credits survive plan changes.
+
+## 不亏本的保证与免费体验 / The no-loss guarantee and the free experience
+
+成本分三层封顶，每层都有测试或硬限制：
+
+1. **付费套餐**：满额花完时的模型、容器、存储和数据 API 成本不超过年付月收入的 35%（`planBudgetError`，`core/tests/billing.test.ts`）。额度包同理。前提是每笔成本都有计量，这部分由计费账本和对账任务保证。
+2. **单个免费账号**：每月 30 额度加上存储和数据 API 的满额成本不超过 $0.50（`FREE_COGS_CEILING_USD`）；一次性欢迎额度不超过 $1（`FREE_WELCOME_CEILING_USD`）。
+3. **全部免费账号合计**：`FREE_MONTHLY_BUDGET_USD`（默认 $50）。免费账号每次扣费时，把非购买额度对应的真实成本（provider 和容器的美元成本，不含加成）累加到 `lb_free_spend` 的当月行。超过预算后，免费账号的新请求返回 402 `free_budget`，界面提示下月恢复；付费账号和用自己买的额度的免费账号不受影响。这一层兜住了大量注册，按账号设的上限挡不住这种情况。设为 0 即关闭免费生成。
+
+免费体验：
+
+- **欢迎额度**：新的免费账号（从未扣过额度、没有任何赠送或购买、没有欠款）第一次发起工作或查看余额时，一次性获得 70 额度（`FREE_WELCOME_CREDITS`）。额度进钱包、不过期，按 `welcome:<userId>` 幂等。按 10-30 的 20 次请求样本，用标准档按整轮计费约 57 额度，所以第一个月的 100 额度足够完整做出第一个应用，再改几次。
+- **档位**：免费最高到标准档（`PlanSpec.maxTier`）。请求更高档时自动降到套餐允许的最高档；平台默认是高级档时，免费用户默认用标准档。选择器里仍列出高级档，加锁并链接到价格页。如果平台只配置了高于套餐上限的档位，就用其中最便宜的一档，避免免费用户完全不能用。
+- **按整轮取整**：一轮里的每个模型请求不再各自向上取整到 1 额度。改为按整轮累计未取整的额度，每个请求只付把整轮向上取整的总数推高的那一步（`runCredits`，`lb_model_requests.raw_credits`）。整轮仍然至少 1 额度，所有扣费之和正好等于总数向上取整，平台收入不会少于成本加成。同一个样本用快速档，从 20 额度降到 3。
+
+未计入免费预算、但另有上限的：免费账号的存储和数据 API 用量（按账号封顶）；构建后约 2 分钟的容器保温时间（容器数量上限 `max_instances` 决定了全平台容器费用的上限）。
+
+Paid plans are capped at 35% of their yearly-price revenue when fully spent; one free account at $0.50 a month plus a one-time $1 welcome; all free accounts together at `FREE_MONTHLY_BUDGET_USD` of real provider and container spend, after which free work pauses until next month while paid work and purchased credits continue. New free accounts get 70 one-time welcome credits, run up to the Standard tier, and are charged per run rather than per request, so a cheap model costs its tokens, not its rounding.
 
 ## 账号容量 / Account storage
 
@@ -34,6 +55,18 @@ Worker 启动及每 5 分钟运行 StorageReconciler。逐项目读取内联附�
 首次上线前先备份数据库，保持写入入口关闭，使用与 web 一致的配置启动 worker，等待首次 storage reconciliation 成功，再开放入口。配置中的 bucket/endpoint 必须能列出历史对象；列举失败应先修复凭据，不能手工将历史用量归零。web、worker、sandbox 必须一起更新，以保证每个持久化路径都支持预留回调。
 
 Migrations are additive and idempotent. Start the updated worker and complete the initial inventory before reopening writes on an existing installation. Reconciliation runs at startup and every five minutes; it skips active reservations and preserves newer manifest mutations. Legacy text snapshots remain readable, and binary snapshots decode to their original bytes. Historical lockfiles absent from old snapshots cannot be reconstructed automatically.
+
+## 应用数据 API 用量 / App data API allowance
+
+迁到 Cloudflare 后，已发布应用的每次数据 API 调用都按量计费：一次 Worker 请求，加上平台库（解析 token）和项目库各一次 Durable Object 请求，再加上读、写的 SQLite 行数。这笔费用由应用的访客产生，不扣主人的额度，因此每个套餐设了每月上限（`PlanSpec.dataApi`），并以满额成本计入 `planStandingUsd`，由预算测试约束。单价见 `core/src/billing.ts` 的 `DATA_REQUEST_USD_PER_M`、`ROWS_READ_USD_PER_M`、`ROWS_WRITTEN_USD_PER_M`。
+
+- 计入：`POST /api/data/:id/sql`，以及模板端点（inventory / product-3d / ledger）的读取和命令，即持有 workspace token 的应用、分享链接和外部 agent 发来的调用。
+- 不计入：主人自己的页面、agent 搭建、`/schema`、模板安装。搭建费用已经由额度承担。
+- 计量：项目库每次操作返回本次读写的行数（Durable Object 用 cursor 的 `rowsRead` / `rowsWritten`；本地文件只能统计返回行数和 `total_changes()`，读取行数偏低）。API 进程先在内存里累计，最多每 30 秒按账号、按自然月（UTC `YYYY-MM`）累加进 `lb_data_usage` 一次，不会每个请求都写平台库。
+- 限额：只在托管环境（`DATA=cloudflare`）执行。账号对应的判定在进程内缓存 30 秒；任一项用满后，计量调用返回 402 `LIMIT:`，下个自然月恢复。主人和 agent 的调用不受影响。上限是软的：每个进程大约有一分钟的流量可能超出；isolate 退出时未保存的计数会丢失，误差偏向用户。
+- 设置页「本月应用数据 API」显示三项的用量与上限。
+
+Every data API call from a published app is billed per use on Cloudflare (Worker request, two Durable Object requests, SQLite rows), and visitors spend it, not the owner. Each plan has a monthly allowance whose full cost is part of its standing cost. Metered calls are the public `/sql` route and template endpoints; owner, agent and schema calls are not metered. Counts are batched in memory and added to `lb_data_usage` at most every 30 seconds; the hosted product refuses metered calls with 402 once any unit is used up, until the next UTC month. Local development counts but never refuses.
 
 ## 数据库直连已移除 / No direct database connections
 

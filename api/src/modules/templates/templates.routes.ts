@@ -7,8 +7,15 @@ import { AccountsService } from '../accounts/accounts.service'
 import { InventoryService } from './inventory.service'
 import { Product3dService } from './product-3d.service'
 import { LedgerService } from './ledger.service'
+import type { CallOptions } from '../projectdb/project-data.service'
 
-type Commands = { read(projectId: string): Promise<unknown>; command(projectId: string, input: never): Promise<unknown> }
+type Commands = {
+  read(projectId: string, opts: CallOptions): Promise<unknown>
+  command(projectId: string, input: never, opts: CallOptions): Promise<unknown>
+}
+
+/** Reached with the workspace token from apps: counted against the owner's data API allowance. */
+const METERED: CallOptions = { metered: true }
 
 /** Set before the work, so an error response is readable by the generated app's origin too. */
 async function cors(ctx: Ctx, next: Next) {
@@ -21,12 +28,12 @@ function commandRoutes(c: Container, service: Commands, invalid: string) {
   const limits = c.get(LimitsService), accounts = c.get(AccountsService)
   return new Hono<HttpEnv>()
     .options('/', () => new Response(null, { status: 204, headers: DATA_CORS }))
-    .get('/', requireWorkspace(c), cors, async (ctx) => ctx.json(await service.read(ctx.get('workspace').id), 200, DATA_CORS))
+    .get('/', requireWorkspace(c), cors, async (ctx) => ctx.json(await service.read(ctx.get('workspace').id, METERED), 200, DATA_CORS))
     .post('/', requireWorkspace(c), cors, async (ctx) => {
       const workspace = ctx.get('workspace')
       const account = await accounts.get(workspace.owner_id)
       await limits.assertWithinQuota(workspace.id, account?.plan ?? 'free')
-      return ctx.json(await service.command(workspace.id, await readJson<never>(ctx.req.raw, invalid)), 200, DATA_CORS)
+      return ctx.json(await service.command(workspace.id, await readJson<never>(ctx.req.raw, invalid), METERED), 200, DATA_CORS)
     })
 }
 

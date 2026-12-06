@@ -234,6 +234,8 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
   const recovery = jobState?.recovery?.terminationReason === 'out_of_credits' ? jobState.recovery : undefined
   const settling = !!jobState && (jobState.status === 'finalizing' || !!recovery && activeJob(jobState))
   const creditNotice = !!recovery || !!error && outOfCredits(error)
+  // Credits left, but free accounts together have used this month's free budget.
+  const freeBudget = !!error && /free_budget/.test(error.message)
   refreshAfterError.current = () => {
     setResuming(false)
     setChecking(true)
@@ -439,8 +441,12 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
             <CardContent className="px-4">
               <p className="text-[13.5px] font-medium">{recovery
                 ? t('chat.recovery.title', 'This turn stopped because credits ran out')
-                : t('chat.outOfCredits.title', 'Out of credits for this period')}</p>
-              {jobState?.recovery ? <RecoveryStatus job={jobState} projectId={projectId} /> : <p className="text-[12.5px] text-fg-dim mt-1">{t('chat.outOfCredits.hint', 'Buy credits to continue, upgrade your plan, or wait for the next period. This message was not started.')}</p>}
+                : freeBudget
+                  ? t('chat.freeBudget.title', 'Free building is paused until next month')
+                  : t('chat.outOfCredits.title', 'Out of credits for this period')}</p>
+              {jobState?.recovery ? <RecoveryStatus job={jobState} projectId={projectId} /> : <p className="text-[12.5px] text-fg-dim mt-1">{freeBudget
+                ? t('chat.freeBudget.hint', 'This month the free plan has used everything set aside for it. Your credits are kept. Upgrade or buy credits to keep building now; your apps and data keep working either way. This message was not started.')
+                : t('chat.outOfCredits.hint', 'Buy credits to continue, upgrade your plan, or wait for the next period. This message was not started.')}</p>}
               {/* Two ways out, in the order the person in front of this actually wants them: finish
                   what they were doing, or change plan. A paywall that only sells the subscription
                   loses whoever just needs the next twenty turns. */}

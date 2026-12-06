@@ -3,7 +3,7 @@ import type { Row, SqlEngine } from './database'
 import type { SqlValue } from './sql'
 
 // ── SQLite on the local disk ──
-// Development, tests and self-hosting keep each project's database as a file. Bun ships
+// Development and tests keep each project's database as a file. Bun ships
 // `bun:sqlite` and cannot load `node:sqlite`; Node is the other way round. Both are synchronous,
 // which is what lets the same `ProjectDatabase` run here and inside a Durable Object.
 
@@ -24,6 +24,8 @@ function open(file: string): Driver {
 export class LocalEngine implements SqlEngine {
   private readonly db: Driver
   private savepoints = 0
+  /** Rows handed back. SQLite does not count scanned rows for us here, so locally this is a floor. */
+  private rowsRead = 0
 
   constructor(readonly file: string) {
     this.db = open(file)
@@ -38,6 +40,7 @@ export class LocalEngine implements SqlEngine {
     const stmt = this.db.prepare(sql)
     try {
       const rows = stmt.all(...params) as Row[]
+      this.rowsRead += rows.length
       const columns = stmt.columnNames ?? stmt.columns?.().map((c) => c.name) ?? Object.keys(rows[0] ?? {})
       return { rows, columns }
     } finally {
@@ -103,6 +106,12 @@ export class LocalEngine implements SqlEngine {
     const page = this.exec('PRAGMA page_size').rows[0]?.page_size
     const count = this.exec('PRAGMA page_count').rows[0]?.page_count
     return Number(page ?? 0) * Number(count ?? 0)
+  }
+
+  usage() {
+    const stmt = this.db.prepare('SELECT total_changes() AS n')
+    try { return { rowsRead: this.rowsRead, rowsWritten: Number((stmt.all()[0] as { n: number }).n) } }
+    finally { stmt.finalize?.() }
   }
 
   close() {

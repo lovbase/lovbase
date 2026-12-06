@@ -1,7 +1,19 @@
 // Single source of truth for plans, prices and credit costs.
 // Read by the pricing page, the sidebar, the admin console and the server-side meter.
 
+import type { Tier } from './billing'
+
 export type Plan = 'free' | 'pro' | 'business'
+
+/** One month of database work by an account's apps. See `dataApiCostUsd` in core/src/billing.ts. */
+export type DataApiAllowance = {
+  /** Calls to the data API (each one is a Worker request and a Durable Object request). */
+  requests: number
+  /** SQLite rows scanned, as the database counts them: a query without an index reads the table. */
+  rowsRead: number
+  /** SQLite rows written, indexes included. */
+  rowsWritten: number
+}
 
 export type PlanSpec = {
   id: Plan
@@ -21,10 +33,21 @@ export type PlanSpec = {
   storageMb: number
   /** How many apps may stay published at once. Standing cost: hosting does not stop when they log off. */
   publishedApps: number
-  /** Monthly egress allowance for previews and published apps, in GB. */
-  bandwidthGb: number
+  /**
+   * What the account's apps may ask of their databases each month, through the public data API
+   * (generated apps, share links, template endpoints, anything holding a workspace token).
+   * Standing cost: visitors spend it, not the owner, and credits never reach it — so it needs its
+   * own ceiling or the plan has no worst case. Over it, those calls are refused until next month.
+   */
+  dataApi: DataApiAllowance
   exports: boolean
   priority: boolean
+  /**
+   * The most expensive model tier the plan may run on platform models. A request for a higher tier
+   * runs on this one instead. Free stops below `advanced`: one advanced turn can cost more than a
+   * free month's credits, which is a bad first experience and a cost the plan cannot carry.
+   */
+  maxTier: Tier
   /** Bring your own model endpoint and key. Paid plans only. */
   byok: boolean
   /** Choose the published subdomain instead of taking the app id. Paid plans only. */
@@ -49,14 +72,16 @@ export const PLANS: Record<Plan, PlanSpec> = {
     projects: 2,
     storageMb: 200,
     publishedApps: 1,
-    bandwidthGb: 1,
+    dataApi: { requests: 50_000, rowsRead: 20_000_000, rowsWritten: 50_000 },
     exports: false, priority: false,
+    maxTier: 'standard',
     byok: false,
     customSubdomain: false,
     features: [
-      '30 credits a month, metered by actual model usage',
+      '30 credits a month, plus 70 once to build your first app',
+      'Fast and Standard models',
       '2 projects, 200 MB of data',
-      'Real database tables and a data API',
+      'Its own SQLite database per project, with a data API',
       'Public share links',
     ],
   },
@@ -70,14 +95,16 @@ export const PLANS: Record<Plan, PlanSpec> = {
     projects: 25,
     storageMb: 5000,
     publishedApps: 25,
-    bandwidthGb: 50,
+    dataApi: { requests: 500_000, rowsRead: 100_000_000, rowsWritten: 200_000 },
     exports: true, priority: true,
+    maxTier: 'advanced',
     byok: true,
     customSubdomain: true,
     featured: true,
     features: [
       '500 credits a month, metered by actual model usage',
       '25 projects, 5 GB of data',
+      'Every model tier, Advanced included',
       'BYOK: your own model and key',
       'Publish on a subdomain you choose',
       'Export the database (SQL) and project source',
@@ -94,23 +121,31 @@ export const PLANS: Record<Plan, PlanSpec> = {
     projects: 200,
     storageMb: 20000,
     publishedApps: 200,
-    bandwidthGb: 500,
+    dataApi: { requests: 2_000_000, rowsRead: 1_000_000_000, rowsWritten: 1_000_000 },
     exports: true, priority: true,
+    maxTier: 'advanced',
     byok: true,
     customSubdomain: true,
     features: [
       '2000 credits a month, metered by actual model usage',
       '200 projects, 20 GB of data',
       'BYOK: your own model and key',
-      'Dedicated database instance',
-      'Self-hosted sandbox',
-      'SSO and audit logs',
+      'Higher data API allowance for published apps',
       'Dedicated support',
     ],
   },
 }
 
 export const PLAN_IDS: Plan[] = ['free', 'pro', 'business']
+
+/**
+ * Credits a free account receives once, the first time it is used: enough for a first app to be
+ * built and then changed a few times, which 30 a month on its own is not. Spent after the month's
+ * allowance and never expires, like any gift. An acquisition cost, capped by
+ * `FREE_WELCOME_CEILING_USD` in core/src/billing.ts and, across all accounts, by the monthly free
+ * budget (`FREE_MONTHLY_BUDGET_USD`).
+ */
+export const FREE_WELCOME_CREDITS = 70
 export const planOf = (p?: string | null): PlanSpec => PLANS[(p as Plan) ?? 'free'] ?? PLANS.free
 
 // ── Credits ──
