@@ -34,4 +34,13 @@ export const entitlementsSchema = [
     usage TEXT, pricing TEXT, credits INTEGER NOT NULL DEFAULT 0,
     cost_usd REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', created_at ${CREATED})`,
   `CREATE INDEX IF NOT EXISTS lb_model_run ON lb_model_requests(run_id)`,
+  // What free accounts have cost this calendar month (UTC), in provider dollars: the free budget.
+  `CREATE TABLE IF NOT EXISTS lb_free_spend (period TEXT PRIMARY KEY, cost_usd REAL NOT NULL DEFAULT 0, updated_at ${CREATED})`,
+  // Credits before rounding, so a run can be rounded up once rather than every request (runCredits).
+  `ALTER TABLE lb_model_requests ADD COLUMN raw_credits REAL`,
+  // The data API allowance: one row per account per calendar month (UTC, "YYYY-MM"), added to in batches.
+  `CREATE TABLE IF NOT EXISTS lb_data_usage (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, period TEXT NOT NULL,
+    requests INTEGER NOT NULL DEFAULT 0, rows_read INTEGER NOT NULL DEFAULT 0, rows_written INTEGER NOT NULL DEFAULT 0,
+    updated_at ${CREATED}, PRIMARY KEY (user_id, period))`,
 ]

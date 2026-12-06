@@ -24,6 +24,8 @@ describe('production refuses the development defaults', () => {
 
   test('where project databases live is never guessed', () => {
     expect(() => prod({ DATA: undefined })).toThrow(/DATA=/)
+    // Files on disk are for development and tests; there is no self-hosted production any more.
+    expect(() => prod({ DATA: 'local' })).toThrow(/DATA=cloudflare/)
   })
 
   test('the sandbox token, which is the only thing guarding that API', () => {

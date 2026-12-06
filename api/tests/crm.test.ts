@@ -12,6 +12,7 @@ import { ConfigService } from '../src/config/config.service'
 import { LimitsService } from '../src/modules/limits/limits.service'
 import { ProjectDbService } from '../src/modules/projectdb/project-db.service'
 import { ProjectDataService } from '../src/modules/projectdb/project-data.service'
+import { DataUsageService } from '../src/modules/limits/data-usage.service'
 import { ProjectsService } from '../src/modules/projects/projects.service'
 import { TemplatesService } from '../src/modules/templates/templates.service'
 import { setTemplateSource } from '../src/modules/templates/registry'
@@ -23,7 +24,7 @@ describe('Sales Pipeline CRM template on per-project SQLite', () => {
   const schema = new SchemaService(pool)
   const limits = new LimitsService(pool, cfg, schema)
   const db = new ProjectDbService(cfg)
-  const sqlApi = new ProjectDataService(pool, schema, db, limits)
+  const sqlApi = new ProjectDataService(pool, schema, db, limits, new DataUsageService(pool, cfg, schema))
   const projects = new ProjectsService(pool, schema, sqlApi, limits)
   const templates = new TemplatesService(pool, schema, limits, sqlApi, db)
   const users: string[] = []

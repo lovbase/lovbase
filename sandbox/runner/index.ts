@@ -1,7 +1,7 @@
-// ── Self-hosted sandbox runner ──
+// ── Docker sandbox runner ──
 // The same API as the Cloudflare Worker (../src/app.ts), backed by plain Docker: one container per
 // app, project files on a named volume, Vite published on a host port. Used for local development
-// and for deployments without Cloudflare. Isolation = container; put gVisor (runsc) under Docker
+// and for running containers on a fixed-price machine (docker-compose.runner.yml). Isolation = container; put gVisor (runsc) under Docker
 // for multi-tenant use.
 import Docker from 'dockerode'
 import { Hono } from 'hono'
@@ -26,7 +26,7 @@ const nameFor = (id: string) => `lovbase-app-${id}`
 // cost model in core/src/billing.ts is written around that: an agent sandbox is busy for minutes
 // and idle for hours, and the idle hours are supposed to cost nothing. This backend had no such
 // thing — every container ever started stayed up, capped at 2 GiB each, `unless-stopped` so they
-// even came back after a daemon restart. A self-hosted box fills up and dies.
+// even came back after a daemon restart. A Docker host fills up and dies.
 //
 // Containers are *stopped*, not removed: the project volume survives, so waking one is a start
 // and `ensureContainer` already does that on the next call.

@@ -1,4 +1,4 @@
-import { CREDIT_PACKS, PLANS, type CreditPack, type Plan, type PlanSpec } from './plans'
+import { CREDIT_PACKS, FREE_WELCOME_CREDITS, PLANS, type CreditPack, type DataApiAllowance, type Plan, type PlanSpec } from './plans'
 
 /** Stripe-backed plans expire locally even when a cancellation webhook is delayed. */
 export function effectivePlan(row: { plan: Plan; stripe_subscription_id?: string | null; stripe_paid_until?: string | Date | null; stripe_paid_start?: string | Date | null }, now = new Date()): Plan {
@@ -44,6 +44,23 @@ export const CREDIT_USD = 0.01
 export type Tier = 'fast' | 'standard' | 'advanced'
 
 export const TIERS: Tier[] = ['fast', 'standard', 'advanced']
+
+/**
+ * The tier a request actually runs on: the one asked for, or the plan's best below it when the
+ * plan stops short, among the tiers the platform has configured. When nothing at or below the
+ * plan's ceiling is configured, the cheapest configured tier: a free account that can run nothing
+ * has no experience at all, and credits and the free budget still bound what it spends. Null only
+ * when no tier is configured.
+ */
+export function tierFor(requested: Tier | undefined, maxTier: Tier, offered: readonly Tier[], fallback: Tier): Tier | null {
+  const cap = TIERS.indexOf(maxTier)
+  const allowed = (t: Tier) => TIERS.indexOf(t) <= cap && offered.includes(t)
+  const wanted = requested && offered.includes(requested) ? requested : fallback
+  if (allowed(wanted)) return wanted
+  // Below what was wanted, the nearest first: someone who asked for advanced gets standard.
+  for (let i = Math.min(cap, TIERS.indexOf(wanted)); i >= 0; i--) if (allowed(TIERS[i])) return TIERS[i]
+  return TIERS.find((t) => offered.includes(t)) ?? null
+}
 
 export const TIER_LABEL: Record<Tier, { zh: string; en: string }> = {
   fast: { zh: '快速', en: 'Fast' },
@@ -115,18 +132,20 @@ export const rateFor = (model: string, table: Record<string, ModelRate> = DEFAUL
 // of the month. What matters here is that each cost driver has a line rather than being forgotten.
 
 /**
- * Sandbox containers, per wall-clock minute of a `standard-1` instance (½ vCPU, 4 GiB, 8 GB disk).
+ * Sandbox containers, per wall-clock minute of a `standard-2` instance (1 vCPU, 6 GiB, 12 GB disk),
+ * the type sandbox/wrangler.jsonc runs. Keep the two in step: a bigger instance billed at a smaller
+ * one's rate undercharges every second of every build.
  *
  * Memory and disk are billed on *provisioned* resources for as long as the instance exists;
  * CPU is billed on *active* time only. So an idle container costs
- * 4 GiB × $0.0000025 + 8 GB × $0.00000007 ≈ $0.00063 a minute, and a busy one adds at most
- * ½ × $0.00002 × 60 ≈ $0.0006 more. This constant is the standing half; CPU-heavy work is
- * roughly double it.
+ * 6 GiB × $0.0000025 + 12 GB × $0.00000007 ≈ $0.00095 a minute, and a busy one adds at most
+ * 1 × $0.00002 × 60 = $0.0012 more. This constant assumes the CPU is busy the whole time.
+ * Rates: https://developers.cloudflare.com/containers/pricing/ (checked 2026-12-06).
  *
  * Active-CPU billing is the reason this workload is cheap: an agent sandbox is busy for minutes
  * and idle for hours, and the idle hours cost almost nothing.
  */
-export const CONTAINER_USD_PER_MIN = 0.0013
+export const CONTAINER_USD_PER_MIN = 0.0022
 
 /**
  * A preview keeps a container alive for the idle window even after the tab is closed, so opening
@@ -134,8 +153,13 @@ export const CONTAINER_USD_PER_MIN = 0.0013
  */
 export const PREVIEW_WINDOW_MIN = 5
 
-/** Database storage (each project's SQLite), per GB per month. This is a standing cost: the tenant pays it while idle. */
-export const DB_STORAGE_USD_PER_GB_MONTH = 0.25
+/**
+ * Database storage (each project's SQLite, a Durable Object), per GB per month. A standing cost:
+ * the tenant pays it while idle. Applied to the whole storage allowance, files included, although
+ * files sit in R2 at a fraction of this — the allowance does not say which kind a tenant fills.
+ * https://developers.cloudflare.com/durable-objects/platform/pricing/ (checked 2026-12-06).
+ */
+export const DB_STORAGE_USD_PER_GB_MONTH = 0.2
 
 /** Object storage holding published apps. Small per app, but it never stops. */
 export const PUBLISHED_STORAGE_USD_PER_GB_MONTH = 0.015
@@ -143,19 +167,44 @@ export const PUBLISHED_STORAGE_USD_PER_GB_MONTH = 0.015
 /** Typical built size of one published app. */
 export const PUBLISHED_APP_GB = 0.01
 
+// Egress is not a line here, on purpose: published apps are served from R2 and Workers, neither of
+// which charges for bandwidth. That is load-bearing — at $0.09/GB a busy Business tenant would cost
+// more than the plan earns — so moving the published copy anywhere that bills egress is a pricing
+// decision, and the plan table has to be recomputed the day it happens.
+
 /**
- * Egress, per GB, for the *hosted* product.
- *
- * Zero, because published apps are served from R2 and R2 does not charge for egress. That is not a
- * detail — it is load-bearing. At $0.09/GB the Business tier's 500 GB allowance costs $45 against
- * $79 of revenue and the plan goes to a negative margin before a single token is spent.
- *
- * So: moving the published copy off R2 is a pricing decision, not just an infrastructure one, and
- * the plan table has to be recomputed the day it happens. The budget test below is what will say so.
- *
- * Self-hosters pay their own bandwidth; that is their bill, not a cost of goods here.
+ * One call to the data API, wherever it comes from. Each is a request to the `lovbase` Worker
+ * ($0.30/M) plus its CPU (~5 ms at $0.02/M ms), a request to the platform database to resolve the
+ * token ($0.15/M) and one to the project's own database ($0.15/M), and a few milliseconds of their
+ * duration. Rounded up. Workers and Durable Objects pricing, checked 2026-12-06:
+ * https://developers.cloudflare.com/workers/platform/pricing/
+ * https://developers.cloudflare.com/durable-objects/platform/pricing/
  */
-export const EGRESS_USD_PER_GB = 0
+export const DATA_REQUEST_USD_PER_M = 0.75
+
+/** SQLite rows read in a project's Durable Object. Cheap, but a query without an index reads every row. */
+export const ROWS_READ_USD_PER_M = 0.001
+
+/** SQLite rows written in a project's Durable Object, index entries included. The expensive half. */
+export const ROWS_WRITTEN_USD_PER_M = 1
+
+/** What a month of the data API costs at most, spent to the allowance. */
+export const dataApiCostUsd = (a: DataApiAllowance) =>
+  (a.requests * DATA_REQUEST_USD_PER_M + a.rowsRead * ROWS_READ_USD_PER_M + a.rowsWritten * ROWS_WRITTEN_USD_PER_M) / 1_000_000
+
+export type DataApiUsage = DataApiAllowance
+
+/** Which part of the allowance is used up, or null while there is room in all three. */
+export function dataApiExceeded(used: DataApiUsage, allowed: DataApiAllowance): keyof DataApiAllowance | null {
+  for (const k of ['requests', 'rowsRead', 'rowsWritten'] as const) if (used[k] >= allowed[k]) return k
+  return null
+}
+
+/** A calendar month in UTC, as `YYYY-MM`: the period of the data API allowance and the free budget. */
+export const utcMonth = (now = new Date()) => now.toISOString().slice(0, 7)
+
+/** The calendar month (UTC) the data API allowance is counted in. */
+export const dataApiPeriod = utcMonth
 
 export type Usage = { inTokens: number; outTokens: number; cachedTokens?: number }
 
@@ -186,7 +235,28 @@ export function creditsForTokens(
   opts: { byok?: boolean; margin?: number } = {},
 ): number {
   if (opts.byok) return 0
-  return atLeastOne((tokenCostUsd(u, rate) * (opts.margin ?? TIER_MARGIN[rate.tier])) / CREDIT_USD)
+  return atLeastOne(rawCreditsForTokens(u, rate, opts))
+}
+
+/** Model usage in credits before rounding, markup included. What `runCredits` accumulates. */
+export function rawCreditsForTokens(u: Usage, rate: ModelRate, opts: { byok?: boolean; margin?: number } = {}): number {
+  if (opts.byok) return 0
+  return (tokenCostUsd(u, rate) * (opts.margin ?? TIER_MARGIN[rate.tier])) / CREDIT_USD
+}
+
+/**
+ * What one request adds to its run's charge, when the run is rounded up once rather than each
+ * request on its own.
+ *
+ * A turn is tens of requests. Rounding each up to a whole credit charged a cheap model for the
+ * rounding rather than the tokens: twenty requests worth 0.1 credit each came to 20 credits, not
+ * 2. Instead the run's running total is rounded up, and each request pays the step it moves that
+ * total by. Nothing is lost to the platform: the run still costs at least one credit, every
+ * credit still covers its cost and markup, and the charges sum to exactly ceil(total).
+ */
+export function runCredits(previousRaw: number, previousCharged: number, raw: number): number {
+  // The epsilon keeps 0.1 + 0.2 from rounding to one credit more than it is.
+  return Math.max(0, Math.ceil(previousRaw + raw - 1e-9) - previousCharged)
 }
 
 /** Credits for container time. Charged to BYOK users too: that hardware is still ours. */
@@ -214,9 +284,20 @@ export const MAX_COGS_RATIO = 0.35
 /** A free user is an acquisition cost, so it is capped in absolute terms rather than as a ratio. */
 export const FREE_COGS_CEILING_USD = 0.5
 
+/** The most a free account's one-time welcome credits may cost, spent in full. */
+export const FREE_WELCOME_CEILING_USD = 1
+
+/** Why the welcome credits cost more than the ceiling allows, or null when they fit. */
+export function welcomeBudgetError(credits = FREE_WELCOME_CREDITS): string | null {
+  const cost = credits * CREDIT_USD
+  return cost <= FREE_WELCOME_CEILING_USD
+    ? null
+    : `welcome: ${credits} credits cost $${cost.toFixed(2)}, over the $${FREE_WELCOME_CEILING_USD} ceiling`
+}
+
 /**
  * What a plan costs every month even if the user never sends a message: the data they are allowed
- * to store, the apps they are allowed to keep published, and the bandwidth those apps may serve.
+ * to store, the apps they are allowed to keep published, and the database work those apps may do.
  *
  * This is the half that credits cannot cover. A credit allowance bounds what someone can *do*;
  * it says nothing about what they are allowed to *keep*, and a full 50 GB tenant costs the same
@@ -226,7 +307,7 @@ export const FREE_COGS_CEILING_USD = 0.5
 export const planStandingUsd = (p: PlanSpec) =>
   (p.storageMb / 1024) * DB_STORAGE_USD_PER_GB_MONTH +
   p.publishedApps * PUBLISHED_APP_GB * PUBLISHED_STORAGE_USD_PER_GB_MONTH +
-  p.bandwidthGb * EGRESS_USD_PER_GB
+  dataApiCostUsd(p.dataApi)
 
 /** Worst-case monthly cost of a plan: every credit spent, on top of everything standing. */
 export const planCogsUsd = (p: PlanSpec) => p.credits * CREDIT_USD + planStandingUsd(p)

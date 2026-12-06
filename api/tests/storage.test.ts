@@ -8,7 +8,7 @@ import { ensureBucket, testStorage, testConfig } from './s3-fixture'
 // These run against a real S3 server when one is pointed at, and skip otherwise, because the thing
 // worth testing here is SigV4 against a real implementation — a mock would only assert that the
 // code calls the code. MinIO is the stand-in for R2: both speak the same API, which is the whole
-// reason one adapter can serve the hosted and self-hosted products.
+// reason one adapter can serve production and local development.
 //
 //   docker run -d -p 9123:9000 -e MINIO_ROOT_USER=lovbase -e MINIO_ROOT_PASSWORD=lovbase123 \
 //     quay.io/minio/minio server /data

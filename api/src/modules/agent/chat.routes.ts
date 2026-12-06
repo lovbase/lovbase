@@ -95,7 +95,7 @@ export function chatRoutes(c: Container) {
       try {
         await credits.assert(user.id, 'message')
       } catch (err) {
-        if (err instanceof OutOfCredits) return ctx.json({ error: 'out_of_credits', balance: err.balance }, 402)
+        if (err instanceof OutOfCredits) return ctx.json({ error: 'out_of_credits', reason: err.reason, balance: err.balance }, 402)
         throw err
       }
       const app = (appId && (await apps.find(proj.id, appId))) || (await apps.list(proj.id))[0]

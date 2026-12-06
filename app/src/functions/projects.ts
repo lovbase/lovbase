@@ -18,7 +18,7 @@ export const getProjects = createServerFn().handler(async () => {
     svc(ProjectsService).then((s) => s.listFor(user.id)),
     svc(FoldersService).then((s) => s.list(user.id)),
     svc(CreditsService).then((s) => s.balanceOf(user.id)),
-    svc(LlmService).then((l) => l.tierOptions()),
+    svc(LlmService).then((l) => l.tierOptions(planOf(user.plan).maxTier)),
   ])
   return {
     user,
@@ -158,7 +158,7 @@ async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project']) {
       model: llm.describe(cfg),
       // What the composer offers. Empty when the admin configured nothing, one entry when they
       // configured a single model — the picker hides itself rather than offering a choice of one.
-      tiers: await llm.tierOptions(),
+      tiers: await llm.tierOptions(planOf(user.plan).maxTier),
     }
 }
 

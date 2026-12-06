@@ -2,7 +2,7 @@ import { Injectable } from '../../di'
 import type { LedgerData, LedgerResult } from '@lovbase/core/ledger'
 import { InjectPool, type Pool } from '../../database/pool.provider'
 import { SchemaService } from '../../database/schema.service'
-import { ProjectDataService } from '../projectdb/project-data.service'
+import { ProjectDataService, type CallOptions } from '../projectdb/project-data.service'
 import { templateProject } from './template-project'
 
 /**
@@ -23,11 +23,11 @@ export class LedgerService {
     return templateProject(this.pool, projectId, 'ledger', 'ledger_not_found')
   }
 
-  async read(projectId: string): Promise<LedgerData> {
-    return this.data.template<LedgerData>(await this.project(projectId), 'ledger', 'read')
+  async read(projectId: string, opts?: CallOptions): Promise<LedgerData> {
+    return this.data.template<LedgerData>(await this.project(projectId), 'ledger', 'read', opts)
   }
 
-  async command(projectId: string, raw: unknown): Promise<LedgerResult> {
-    return this.data.template<LedgerResult>(await this.project(projectId), 'ledger', 'command', raw)
+  async command(projectId: string, raw: unknown, opts?: CallOptions): Promise<LedgerResult> {
+    return this.data.template<LedgerResult>(await this.project(projectId), 'ledger', 'command', raw, opts)
   }
 }

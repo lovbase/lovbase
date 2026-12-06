@@ -4,7 +4,7 @@ import { priceKey, publicPrices, type PublicPrice } from './public-prices'
 import { Injectable } from '../../di'
 import OpenAI from 'openai'
 import { planOf } from '@lovbase/core/plans'
-import { TIERS, TIER_LABEL, type Tier } from '@lovbase/core/billing'
+import { TIERS, TIER_LABEL, tierFor, type Tier } from '@lovbase/core/billing'
 import { ConfigService } from '../../config/config.service'
 import { CryptoService } from '../crypto/crypto.service'
 import { AccountsService } from '../accounts/accounts.service'
@@ -85,6 +85,8 @@ export type TierOption = {
    * user actually pays, not what the provider charges. Absent when there is only one tier.
    */
   ratio?: number
+  /** Above the viewer's plan (`PlanSpec.maxTier`): shown, so the upgrade is visible, but not usable. */
+  locked?: boolean
 }
 
 /**
@@ -138,24 +140,30 @@ export class LlmService {
     return { cfg, tiers, def }
   }
 
-  /** The tiers a user may pick from. Empty when the admin has configured nothing. */
-  async tierOptions(): Promise<TierOption[]> {
+  /**
+   * The tiers a user may pick from, for a plan that may run up to `maxTier`; the ones above it come
+   * back `locked`. Empty when the admin has configured nothing.
+   */
+  async tierOptions(maxTier: Tier = 'advanced'): Promise<TierOption[]> {
     const st = await this.stored()
     if (!st) {
       const env = this.fromEnv()
       return env ? [{ tier: 'standard', label: TIER_LABEL.standard, model: env.model, isDefault: true }] : []
     }
     const offered = TIERS.filter((t) => st.tiers[t])
+    // The default this plan actually gets: the admin's, or the plan's best below it.
+    const def = tierFor(undefined, maxTier, offered, st.def) ?? st.def
     // A turn reads roughly three tokens for every one it writes, so input dominates the blend.
     const cost = async (t: Tier) => {
       const { rate, margin } = (await this.rates.pricerFor(st.tiers[t]!.model, t)).pricing
       return (rate.inPer1M * 0.75 + rate.outPer1M * 0.25) * margin
     }
     const costs = new Map(await Promise.all(offered.map(async (t) => [t, await cost(t)] as const)))
-    const base = costs.get(st.def) ?? 0
+    const base = costs.get(def) ?? 0
     return offered.map((t) => ({
-      tier: t, label: TIER_LABEL[t], model: st.tiers[t]!.model, isDefault: t === st.def,
+      tier: t, label: TIER_LABEL[t], model: st.tiers[t]!.model, isDefault: t === def,
       ratio: offered.length > 1 && base > 0 ? costs.get(t)! / base : undefined,
+      ...(tierFor(t, maxTier, offered, def) !== t ? { locked: true } : {}),
     }))
   }
 
@@ -164,10 +172,10 @@ export class LlmService {
    * An unconfigured tier falls back to the default one rather than failing — the same behaviour a
    * user gets when they pick a tier the admin has since removed.
    */
-  async platformConfig(tier?: Tier): Promise<LlmConfig | null> {
+  async platformConfig(tier?: Tier, maxTier: Tier = 'advanced'): Promise<LlmConfig | null> {
     const st = await this.stored()
     if (st) {
-      const pick = (tier && st.tiers[tier] ? tier : st.def) as Tier
+      const pick = tierFor(tier, maxTier, TIERS.filter((t) => st.tiers[t]), st.def) ?? st.def
       const t = st.tiers[pick]!
       const enc = t.apiKeyEnc !== undefined ? t.apiKeyEnc : st.cfg.apiKeyEnc
       // An unreadable key falls through to the environment rather than taking the request down.
@@ -192,16 +200,17 @@ export class LlmService {
   }
 
   async configFor(userId: string, tier?: Tier): Promise<LlmConfig | null> {
-    // A downgrade must stop honouring a stored key, so the plan is checked on every call
-    // rather than only at save time.
-    if (!(await this.canByok(userId))) return this.platformConfig(tier)
+    // A downgrade must stop honouring a stored key, and a tier above the plan must not run, so
+    // the plan is checked on every call rather than only at save time.
+    const plan = planOf((await this.accounts.get(userId))?.plan)
+    if (!plan.byok) return this.platformConfig(tier, plan.maxTier)
     const s = await this.userSettings.get(userId)
     if (s?.llm_base_url && s.llm_model) {
       const apiKey = s.llm_api_key_enc ? await this.crypto.tryDecrypt(s.llm_api_key_enc) : 'none'
       if (apiKey !== null) return { baseURL: s.llm_base_url, apiKey, model: s.llm_model, source: 'user' }
       // Their own key is unreadable; the platform model keeps them working while they re-enter it.
     }
-    return this.platformConfig(tier)
+    return this.platformConfig(tier, plan.maxTier)
   }
 
   describe(c: LlmConfig | null) {

@@ -26,7 +26,7 @@ export function Landing() {
       <section className="relative overflow-hidden">
         <Container className="pt-20 sm:pt-28 pb-16 sm:pb-20 text-center">
           <p className="text-[13px] text-fg-dim">
-            {t('mk.hero.kicker', 'Open source · self-hostable · a real database per app')}
+            {t('mk.hero.kicker', 'Open source · a real database per app')}
           </p>
           <h1 className="font-serif text-[44px] sm:text-[72px] leading-[1.08] whitespace-pre-line mt-5 max-w-4xl mx-auto">
             {t('mk.hero.title', 'Turn an idea into\nan app that actually works')}
@@ -69,8 +69,8 @@ export function Landing() {
           <div className="grid md:grid-cols-3 gap-12 md:gap-10 mt-14">
             <Point icon={<Database />} title={t('mk.own.db.title', 'A real database for every project')}
               body={t('mk.own.db.body', 'Every project gets its own SQLite database: read and write it over the REST data API, and export it as plain SQL whenever you like.')} />
-            <Point icon={<GitFork />} title={t('mk.own.oss.title', 'Open source, self-hostable')}
-              body={t('mk.own.oss.body', 'All of it is on GitHub. One docker compose command runs it on your own server.')}
+            <Point icon={<GitFork />} title={t('mk.own.oss.title', 'Open source, nothing hidden')}
+              body={t('mk.own.oss.body', 'All of it is on GitHub: the engine, the SQL gateway and the sandbox, not just an SDK.')}
               link={hasGithub ? { href: GITHUB_URL, label: t('mk.own.oss.link', 'View on GitHub') } : undefined} />
             <Point icon={<KeyRound />} title={t('mk.own.byok.title', 'Your own model, if you want')}
               body={t('mk.own.byok.body', 'From Pro, connect your own model and key. Conversations on it use no credits.')} />

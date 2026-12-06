@@ -33,4 +33,5 @@ jobs:
           S3_TEST_BUCKET: lovbase-test
           S3_TEST_KEY: lovbase
           S3_TEST_SECRET: lovbase123
-      - run: docker build -t lovbase-app:ci .
+      # The build that ships: the app Worker (wrangler deploy uploads exactly this).
+      - run: bun run --cwd app build:cloudflare

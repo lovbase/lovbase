@@ -51,7 +51,7 @@ describe('keyFor', () => {
 })
 
 describe('without storage configured', () => {
-  test('messages pass through untouched, so attaching still works self-hosted', async () => {
+  test('messages pass through untouched, so attaching still works without a bucket', async () => {
     const s = service(false)
     const input = [msg([{ type: 'file', url: pngDataUrl, mediaType: 'image/png', filename: 'a.png' }])]
     expect(await s.offload('p1', input)).toEqual(input)

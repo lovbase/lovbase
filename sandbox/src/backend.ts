@@ -1,6 +1,6 @@
 // What the sandbox API needs from wherever a generated app actually runs. Two implementations:
 // a Cloudflare Sandbox (src/index.ts, production) and a plain Docker container (runner/, local
-// and self-hosted). Everything above this line is shared (src/app.ts).
+// development or a fixed-price machine). Everything above this line is shared (src/app.ts).
 
 export type ExecResult = { success: boolean; stdout: string; stderr: string }
 export type ExecOptions = { cwd?: string; env?: Record<string, string>; timeoutMs?: number }
@@ -60,7 +60,7 @@ export type SandboxCtx = {
   store?: StaticStore
   /**
    * A screenshot of a published app, for its cover. Absent on the Docker runner, which has no
-   * browser to take one with — self-hosted keeps the drawn wireframe, the way it keeps no
+   * browser to take one with — there the drawn wireframe stays, the way there is no
    * publishing at all without a static store. Null when the page came out a single flat colour.
    */
   shoot?: (url: string) => Promise<ArrayBuffer | null>

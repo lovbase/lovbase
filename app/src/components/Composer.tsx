@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatStatus, FileUIPart } from 'ai'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, Lock } from 'lucide-react'
 import { useI18n, useT } from '../lib/i18n'
 import { PromptInput, PromptInputBody, PromptInputProvider, PromptInputSubmit, usePromptInputAttachments } from './ai-elements/prompt-input'
 import { PromptEditor } from './PromptEditor'
 import { PlusMenu } from './PlusMenu'
 import { AnchoredPopup } from './AnchoredPopup'
+import { UpgradeButton } from './UpgradeButton'
 
-export type TierOption = { tier: string; label: { zh: string; en: string }; model: string; isDefault: boolean; ratio?: number }
+export type TierOption = { tier: string; label: { zh: string; en: string }; model: string; isDefault: boolean; ratio?: number; locked?: boolean }
 export type ComposerMessage = { text: string; files: FileUIPart[] }
 
 /**
@@ -80,7 +81,9 @@ export function useTier(tiers: TierOption[]) {
   useEffect(() => {
     try {
       const saved = localStorage.getItem('lovbase:tier')
-      if (saved && tiers.some((t) => t.tier === saved)) setTier(saved)
+      // A tier the plan no longer allows (a lapsed subscription) is not restored.
+      if (saved && tiers.some((t) => t.tier === saved && !t.locked)) setTier(saved)
+      else setTier(tiers.find((t) => t.isDefault)?.tier ?? 'standard')
     } catch { /* private mode */ }
   }, [tiers])
   const pick = (t: string) => { setTier(t); try { localStorage.setItem('lovbase:tier', t) } catch { /* private mode */ } }
@@ -98,7 +101,7 @@ function TierPicker({ options, value, onChange, size }: { options: TierOption[];
   const [open, setOpen] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
   if (options.length < 2) return null
-  const current = options.find((o) => o.tier === value) ?? options.find((o) => o.isDefault) ?? options[0]
+  const current = options.find((o) => o.tier === value && !o.locked) ?? options.find((o) => o.isDefault) ?? options[0]
   const name = (o: TierOption) => (locale === 'en' ? o.label.en : o.label.zh)
   return (
     <>
@@ -108,7 +111,15 @@ function TierPicker({ options, value, onChange, size }: { options: TierOption[];
         <ChevronDown className="size-3 opacity-60" strokeWidth={2} />
       </button>
       <AnchoredPopup anchorRef={btn} open={open} onClose={() => setOpen(false)} width={224}>
-        {options.map((o) => (
+        {options.map((o) => o.locked ? (
+          // Above the plan: listed so the better model is visible, and a way to it rather than a pick.
+          <UpgradeButton key={o.tier} plan="free" source="tier_picker"
+            className="w-full text-left px-3 py-2 hover:bg-panel-2 cursor-pointer flex items-center gap-2 text-fg-dim">
+            <Lock className="size-3.5 shrink-0" strokeWidth={2} />
+            <span className="text-[12.5px] flex-1">{name(o)}</span>
+            <span className="text-[10.5px] rounded border border-edge px-1.5 py-px">{t('composer.tierLocked', 'Pro')}</span>
+          </UpgradeButton>
+        ) : (
           <button type="button" key={o.tier}
             onMouseDown={(e) => { e.preventDefault(); onChange(o.tier); setOpen(false) }}
             className="w-full text-left px-3 py-2 hover:bg-panel-2 cursor-pointer flex items-center gap-2">

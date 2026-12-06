@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { prepare, SqlError } from '../src/projectdb/sql'
 import { ProjectDatabase } from '../src/projectdb/database'
 import { LocalEngine } from '../src/projectdb/local'
+import { dispatch } from '../src/projectdb/ops'
 
 const db = () => new ProjectDatabase(new LocalEngine(':memory:'))
 const owner = { scope: 'owner' as const }
@@ -113,5 +114,19 @@ describe('ProjectDatabase', () => {
     copy.exec(d.dump())
     expect(copy.query('SELECT s, hex(b) AS h FROM t').all()).toEqual([{ s: "it's", h: '00FF' }])
     expect(copy.query("SELECT count(*) AS n FROM sqlite_schema WHERE name='_lovbase_meta'").get()).toEqual({ n: 1 })
+  })
+})
+
+describe('metering', () => {
+  test('each reply carries the rows that operation read and wrote, not the running total', () => {
+    const d = db()
+    d.query('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)', [], owner)
+    const write = dispatch(d, { op: 'batch', scope: 'app', statements: [
+      { sql: 'INSERT INTO t (v) VALUES ($1)', params: ['a'] },
+      { sql: 'INSERT INTO t (v) VALUES ($1)', params: ['b'] },
+    ] })
+    expect(write.usage?.rowsWritten).toBe(2)
+    const read = dispatch(d, { op: 'query', sql: 'SELECT * FROM t', scope: 'app' })
+    expect(read.usage).toEqual({ rowsRead: 2, rowsWritten: 0 })
   })
 })

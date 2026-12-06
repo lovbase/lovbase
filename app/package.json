@@ -10,7 +10,6 @@
     "generate-routes": "tsr generate",
     "build": "vite build",
     "build:cloudflare": "LOVBASE_TARGET=cloudflare vite build",
-    "start": "node --env-file-if-exists=.env server.mjs",
     "deploy": "bun run --cwd ../api build && bun run build:cloudflare && wrangler deploy",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

@@ -134,17 +134,6 @@ HTTP 接口只有一份,是 `sandbox/src/app.ts` 里的 Hono 路由;两边各实
 `SandboxBackend`(exec / 读写文件 / 预览 / 销毁),差别全在那一层。主应用的客户端
 (`api/src/modules/sandbox/sandbox.service.ts`)直接从路由类型推导,接口改了主应用编译就报错。
 
-## 私有化部署(不依赖 Cloudflare)
-
-```bash
-docker build -f sandbox/Dockerfile -t lovbase-sandbox:local sandbox   # 生成应用用的沙箱镜像
-docker compose -f docker-compose.private.yml up -d                     # app + minio + sandbox-runner
-```
-
-主应用镜像就是根目录的 `Dockerfile`:一个 Node 进程同时提供界面和 API、自己执行任务,数据库是数据卷上的
-SQLite 文件(`DATA=local`,`DATA_DIR=/data`)。数据、统计事件、pi、模型 key 全在内网;模型走 BYOK 或内网网关。
-详见 [DEPLOY.md](DEPLOY.md#self-hosted)。
-
 ## 部署:Cloudflare 上的两个 Worker
 
 托管版是两个 Cloudflare Worker,按这个顺序部署:
@@ -165,9 +154,6 @@ bun run --cwd app deploy          # 先构建 api/ 和 Worker(vite build),再 wr
 配置还是同一套环境变量,以 Worker secret 的形式设置(`wrangler secret put`);
 `nodejs_compat_populate_process_env` 让它们出现在 `process.env` 里。附件存储是任意 S3 API(生产用 R2)。
 前置条件、建队列、完整的 secret 清单、切 DNS 和回滚见 [DEPLOY.md](DEPLOY.md)。
-
-自托管时同一份代码以一个 Node 进程运行:`app/server.mjs` 先挂 Hono API(`/api/*`、`/ingest/*`),
-再托管静态资源,其余交给 TanStack Start。一个进程一个端口,后端和界面共用一个 DI 容器。
 
 **域名划分**:产品在 `lovbase.dev`,用户产物(预览、发布的应用)全在 `lovbase.app`。
 把不可信的生成代码放在另一个注册域名下,它就拿不到产品域名的 origin。
@@ -210,7 +196,7 @@ core/src/plans.ts     套餐、价格、额度成本(前后端共用的唯一定
 core/src/templates.ts 带版本号的中英文模板目录（见 templates/README.md）
 templates/inventory/ 原创库存应用，供只读预览和可编辑副本共用
 
-api/                  后端(Hono 路由 + src/di.ts 组装的服务)。跑在 app Worker 里(src/worker-entry.ts),也可以内嵌进 Node app 进程,或 `node dist/main.js` 单独跑
+api/                  后端(Hono 路由 + src/di.ts 组装的服务)。跑在 app Worker 里(src/worker-entry.ts),本地开发时跑在 dev server 里
   src/config/         所有环境变量在这里声明 + 启动时校验一次
   src/database/       平台数据库连接池(SQLite 文件或 PlatformDb)+ 建表
   src/modules/jobs/   任务队列(lb_jobs)和执行任务、周期维护的运行时
@@ -223,7 +209,6 @@ app/                  TanStack Start:界面 + SSR
   src/functions/      server functions,按域分文件,全部经 _ctx.ts 鉴权后调后端服务
   src/functions/_ctx.ts  唯一的鉴权入口,也是唯一知道 TanStack 请求机制的文件
   src/server.ts       Worker 入口(Cloudflare):API,然后 TanStack Start
-  server.mjs          Node 入口(自托管):API → 静态资源 → TanStack Start,一个进程一个端口
 
 sandbox/src/app.ts    沙箱 HTTP API(Hono,两种后端共用)
 sandbox/src/backend.ts SandboxBackend 接口

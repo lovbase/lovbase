@@ -8,6 +8,7 @@ import { CreditsService, isOutOfCredits } from '../credits/credits.service'
 import { JobRepository } from '../jobs/job.repository'
 import { RatesService } from './rates.service'
 import { usageObserver } from '../agent/model-usage'
+import { measureRequest } from './run-rounding'
 import type { LlmConfig } from '../llm/llm.service'
 
 export type ModelContext = { userId: string; projectId: string; runId: string; onCharge?: (credits: number) => void }
@@ -86,11 +87,8 @@ export class ModelMeterService {
           return
         }
         const charge = pricer.charge(usage, byok)
-        await this.pool.query(
-          `UPDATE lb_model_requests SET usage=$2,credits=$3,cost_usd=$4,status='measured'
-          WHERE id=$1 AND status='pending'`,
-          [id, JSON.stringify(usage), charge.credits, charge.costUsd],
-        )
+        // The run is rounded up once, so this request may add no whole credit of its own.
+        charge.credits = await measureRequest(this.pool, { id, runId: ctx.runId, usage, charge })
         // If the ledger debit fails, the measured row is retried by the minute reconciler.
         try {
           const charged = await this.credits.charge(ctx.userId, {

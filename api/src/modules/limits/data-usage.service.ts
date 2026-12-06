@@ -1,0 +1,151 @@
+import { Injectable, type OnApplicationShutdown } from '../../di'
+import { dataApiExceeded, dataApiPeriod, effectivePlan, type DataApiUsage } from '@lovbase/core/billing'
+import { planOf, type DataApiAllowance } from '@lovbase/core/plans'
+import type { RowUsage } from '@lovbase/core/projectdb'
+import { ConfigService } from '../../config/config.service'
+import { InjectPool, type Pool } from '../../database/pool.provider'
+import { NOW } from '../../database/sql'
+import { SchemaService } from '../../database/schema.service'
+import { NotFound, PlanLimit } from '../../common/errors'
+import { Logger } from '../../common/logger'
+
+const log = new Logger('data-usage')
+
+/** How long counts may sit in memory before they are added to the account's month. */
+const FLUSH_MS = 30_000
+/** How long a verdict on an account is trusted before it is read again. */
+const CHECK_MS = 30_000
+/** Verdicts kept per process; the oldest go first. */
+const MAX_VERDICTS = 10_000
+
+const ZERO: DataApiUsage = { requests: 0, rowsRead: 0, rowsWritten: 0 }
+const add = (a: DataApiUsage, b: DataApiUsage): DataApiUsage => ({
+  requests: a.requests + b.requests, rowsRead: a.rowsRead + b.rowsRead, rowsWritten: a.rowsWritten + b.rowsWritten,
+})
+
+const LABEL: Record<keyof DataApiAllowance, string> = {
+  requests: 'requests', rowsRead: 'rows read', rowsWritten: 'rows written',
+}
+
+/**
+ * The monthly data API allowance (`PlanSpec.dataApi`): what an account's apps may ask of their
+ * databases, counted in the units Cloudflare bills — requests, rows read, rows written.
+ *
+ * Every call through the public data API is a platform database read and a project database call
+ * already; writing a counter row on each would put a write on the one platform database for every
+ * visitor of every app. So counts gather in memory and are added to `lb_data_usage` at most every
+ * thirty seconds, and the verdict on an account is re-read as often. The allowance is therefore
+ * soft by up to a minute of traffic per process, and an isolate that dies takes its last unsaved
+ * seconds with it — both in the tenant's favour, neither enough to matter against a month.
+ *
+ * Enforced on the hosted product only (`DATA=cloudflare`). A self-hosted install pays for its own
+ * machines, so it counts but never refuses.
+ */
+@Injectable()
+export class DataUsageService implements OnApplicationShutdown {
+  private pending = new Map<string, { userId: string; period: string; usage: DataApiUsage }>()
+  private flushedAt = Date.now()
+  private flushing: Promise<void> | null = null
+  private readonly verdicts = new Map<string, { at: number; period: string; refused: keyof DataApiAllowance | null }>()
+
+  constructor(
+    @InjectPool() private readonly pool: Pool,
+    private readonly cfg: ConfigService,
+    private readonly schema: SchemaService,
+  ) {}
+
+  get enforced() {
+    return this.cfg.data === 'cloudflare'
+  }
+
+  /** Refuses the call when the owner's apps have used this month's allowance. */
+  async assertWithin(userId: string, now = new Date()) {
+    if (!this.enforced) return
+    const period = dataApiPeriod(now)
+    let v = this.verdicts.get(userId)
+    if (!v || v.period !== period || now.getTime() - v.at > CHECK_MS) {
+      const { used, allowed } = await this.month(userId, period)
+      v = { at: now.getTime(), period, refused: dataApiExceeded(used, allowed) }
+      this.verdicts.delete(userId)
+      this.verdicts.set(userId, v)
+      if (this.verdicts.size > MAX_VERDICTS) this.verdicts.delete(this.verdicts.keys().next().value!)
+    }
+    if (v.refused)
+      throw new PlanLimit(`This app's monthly data API allowance (${LABEL[v.refused]}) is used up. The owner can upgrade, or it resets next month.`)
+  }
+
+  /** One call, and the rows it touched. A call that failed still counts as a request. */
+  async record(userId: string, rows: RowUsage | undefined, now = new Date()) {
+    const period = dataApiPeriod(now)
+    const key = `${userId} ${period}`
+    const entry = this.pending.get(key) ?? { userId, period, usage: ZERO }
+    entry.usage = add(entry.usage, { requests: 1, rowsRead: rows?.rowsRead ?? 0, rowsWritten: rows?.rowsWritten ?? 0 })
+    this.pending.set(key, entry)
+    if (now.getTime() - this.flushedAt >= FLUSH_MS) await this.flush()
+  }
+
+  /** This month so far, and what the plan allows: for the settings page. */
+  async usage(userId: string, now = new Date()) {
+    const period = dataApiPeriod(now)
+    return { period, enforced: this.enforced, ...(await this.month(userId, period)) }
+  }
+
+  /**
+   * Adds what has gathered in memory to the stored month. Concurrent callers share one flush.
+   * Never throws: metering must not fail the visitor's call. What could not be saved goes back to
+   * memory for the next flush, except for an account that no longer exists.
+   */
+  async flush() {
+    if (this.flushing) return this.flushing
+    this.flushedAt = Date.now()
+    const batch = [...this.pending.values()]
+    this.pending = new Map()
+    if (!batch.length) return
+    this.flushing = (async () => {
+      await this.schema.ready()
+      for (const e of batch) {
+        try {
+          await this.pool.query(
+            `INSERT INTO lb_data_usage(user_id, period, requests, rows_read, rows_written) VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (user_id, period) DO UPDATE SET
+               requests = lb_data_usage.requests + excluded.requests,
+               rows_read = lb_data_usage.rows_read + excluded.rows_read,
+               rows_written = lb_data_usage.rows_written + excluded.rows_written,
+               updated_at = ${NOW}`,
+            [e.userId, e.period, e.usage.requests, e.usage.rowsRead, e.usage.rowsWritten],
+          )
+        } catch (err) {
+          if (/FOREIGN KEY/i.test(String((err as Error).message))) continue
+          log.warn(`data usage for ${e.userId} not saved yet`, err)
+          const key = `${e.userId} ${e.period}`
+          const later = this.pending.get(key)
+          this.pending.set(key, { ...e, usage: later ? add(later.usage, e.usage) : e.usage })
+        }
+      }
+    })().catch((err) => log.warn('data usage flush failed', err)).finally(() => { this.flushing = null })
+    return this.flushing
+  }
+
+  async onApplicationShutdown() {
+    await this.flush().catch(() => {})
+  }
+
+  /** Stored usage plus what this process has not saved yet, against the owner's plan. */
+  private async month(userId: string, period: string) {
+    await this.schema.ready()
+    const r = await this.pool.query(
+      `SELECT u.plan, u.stripe_subscription_id, u.stripe_paid_until, u.stripe_paid_start,
+              d.requests, d.rows_read, d.rows_written
+         FROM "user" u LEFT JOIN lb_data_usage d ON d.user_id = u.id AND d.period = $2
+        WHERE u.id = $1`,
+      [userId, period],
+    )
+    const row = r.rows[0]
+    if (!row) throw new NotFound('Account not found')
+    const stored: DataApiUsage = {
+      requests: Number(row.requests ?? 0), rowsRead: Number(row.rows_read ?? 0), rowsWritten: Number(row.rows_written ?? 0),
+    }
+    const unsaved = this.pending.get(`${userId} ${period}`)?.usage ?? ZERO
+    return { used: add(stored, unsaved), allowed: planOf(effectivePlan(row)).dataApi }
+  }
+}

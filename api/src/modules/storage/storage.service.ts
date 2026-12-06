@@ -6,7 +6,7 @@ import { AwsClient } from 'aws4fetch'
 import { ConfigService } from '../../config/config.service'
 
 // Object storage for anything a user uploads. Speaks plain S3, so the same code runs against R2 in
-// the hosted product and MinIO in the self-hosted compose file — the only difference is the
+// production and MinIO in local development — the only difference is the
 // endpoint. Both address a bucket as a path (`<endpoint>/<bucket>/<key>`), so there is no
 // addressing style to configure.
 //

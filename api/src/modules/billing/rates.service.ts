@@ -2,7 +2,7 @@ import { Injectable } from '../../di'
 import { Logger } from '../../common/logger'
 import {
   DEFAULT_MODEL_RATES, TIER_MARGIN, containerCostUsd, creditsForContainer, creditsForTokens,
-  rateFor, tokenCostUsd, type ModelRate, type Tier, type Usage,
+  CREDIT_USD, rateFor, rawCreditsForTokens, tokenCostUsd, type ModelRate, type Tier, type Usage,
 } from '@lovbase/core/billing'
 import { SettingsService } from '../accounts/settings.service'
 
@@ -24,7 +24,10 @@ export type Pricer = {
 }
 
 export type Charge = {
+  /** Whole credits for this charge on its own, rounded up. */
   credits: number
+  /** Credits before rounding, markup included; what a run's rounding adds up (runCredits). */
+  raw: number
   /** Provider cost before markup, for the ledger. Zero for BYOK. */
   costUsd: number
   tier: Tier
@@ -105,8 +108,11 @@ export class RatesService {
       pricing: { rate, margin, fallback },
       // BYOK costs the user nothing here — they already paid the provider.
       charge: (usage, byok) => byok
-        ? { credits: 0, costUsd: 0, tier: rate.tier }
-        : { credits: creditsForTokens(usage, rate, { margin }), costUsd: tokenCostUsd(usage, rate), tier: rate.tier },
+        ? { credits: 0, raw: 0, costUsd: 0, tier: rate.tier }
+        : {
+            credits: creditsForTokens(usage, rate, { margin }), raw: rawCreditsForTokens(usage, rate, { margin }),
+            costUsd: tokenCostUsd(usage, rate), tier: rate.tier,
+          },
     }
   }
 
@@ -118,8 +124,10 @@ export class RatesService {
   /** Container time. Charged to BYOK users too: the hardware is ours either way. */
   async forContainer(ms: number): Promise<Charge> {
     const tier: Tier = 'standard'
+    const margin = await this.margin(tier)
     return {
-      credits: creditsForContainer(ms / 1000, tier, await this.margin(tier)),
+      credits: creditsForContainer(ms / 1000, tier, margin),
+      raw: (containerCostUsd(ms / 1000) * margin) / CREDIT_USD,
       costUsd: containerCostUsd(ms / 1000),
       tier,
     }

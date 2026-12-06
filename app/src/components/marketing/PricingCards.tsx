@@ -24,6 +24,13 @@ export function fmtStorage(mb: number) {
   return mb >= 1000 ? `${Math.round(mb / 100) / 10} GB` : `${mb} MB`
 }
 
+/** 50000 → "50K", 2000000 → "2M", 1000000000 → "1B". */
+export function fmtCount(n: number) {
+  for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const)
+    if (n >= size) return `${Math.round((n / size) * 10) / 10}${unit}`
+  return String(n)
+}
+
 /** Yearly discount, derived from plans.ts so the number can never drift from the price. */
 export function yearlySavingPct() {
   const p = PLANS.pro

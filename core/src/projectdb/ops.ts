@@ -1,4 +1,4 @@
-import { ProjectDatabase, type QueryOptions } from './database'
+import { ProjectDatabase, type QueryOptions, type RowUsage } from './database'
 import { SqlError } from './sql'
 import { TEMPLATE_HANDLERS } from './templates'
 
@@ -16,12 +16,19 @@ export type DbOp =
   | { op: 'template'; template: string; action: 'read'; readOnly?: boolean }
   | { op: 'template'; template: string; action: 'command'; input: unknown; readOnly?: boolean }
 
-/** Every answer carries the database's size, so the caller can keep storage accounting current. */
-export type DbReply<T = unknown> = { result: T; size: number }
+/**
+ * Every answer carries the database's size, so the caller can keep storage accounting current, and
+ * the rows the operation read and wrote, so it can meter the data API. A failed operation reports
+ * no usage: it is rolled back, and the caller sees an error rather than a reply.
+ */
+export type DbReply<T = unknown> = { result: T; size: number; usage?: RowUsage }
 
 export function dispatch(db: ProjectDatabase, m: DbOp): DbReply {
+  const before = db.engine.usage?.()
   const result = run(db, m)
-  return { result, size: db.size() }
+  const after = db.engine.usage?.()
+  const usage = before && after ? { rowsRead: after.rowsRead - before.rowsRead, rowsWritten: after.rowsWritten - before.rowsWritten } : undefined
+  return { result, size: db.size(), ...(usage ? { usage } : {}) }
 }
 
 function run(db: ProjectDatabase, m: DbOp): unknown {

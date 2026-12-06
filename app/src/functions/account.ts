@@ -1,4 +1,4 @@
-import { LimitsService } from '@lovbase/api'
+import { DataUsageService, LimitsService } from '@lovbase/api'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
@@ -68,6 +68,8 @@ export const clearSettings = createServerFn({ method: 'POST' }).handler(async ()
 export const myCredits = createServerFn().handler(async () => {
   const { user } = await requireUser()
   const credits = await svc(CreditsService)
+  // A new free account sees its welcome credits on the first look, not only after its first turn.
+  await credits.ensureWelcome(user.id)
   const [balance, rows, grants] = await Promise.all([
     credits.balanceOf(user.id), credits.usageOf(user.id, 30), credits.grantsOf(user.id, 5),
   ])
@@ -153,5 +155,9 @@ export const authOptions = createServerFn().handler(async () => (await svc(Confi
 
 export const accountStorage = createServerFn().handler(async () => {
   const {user} = await requireUser()
-  return (await svc(LimitsService)).usage(user.id)
+  const [storage, dataApi] = await Promise.all([
+    (await svc(LimitsService)).usage(user.id),
+    (await svc(DataUsageService)).usage(user.id),
+  ])
+  return { ...storage, dataApi }
 })

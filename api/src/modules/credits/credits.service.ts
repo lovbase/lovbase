@@ -1,7 +1,8 @@
-import { creditPeriod, effectivePlan } from '@lovbase/core/billing'
-import { Injectable } from '../../di'
+import { creditPeriod, effectivePlan, utcMonth } from '@lovbase/core/billing'
+import { Injectable, Optional } from '../../di'
+import { ConfigService } from '../../config/config.service'
 import { Logger } from '../../common/logger'
-import { planOf, type CreditKind, type Plan } from '@lovbase/core/plans'
+import { FREE_WELCOME_CREDITS, planOf, type CreditKind, type Plan } from '@lovbase/core/plans'
 import type { Usage } from '@lovbase/core/billing'
 import { InjectPool, type Pool, type PoolClient, type Queryable } from '../../database/pool.provider'
 import { bool, isoIn } from '../../database/sql'
@@ -45,9 +46,18 @@ export type PlatformStats = {
   costUsd30d: number
 }
 
+/**
+ * `credits`: this account has nothing left. `free_budget`: it does, but free accounts together have
+ * spent this month's free budget (`FREE_MONTHLY_BUDGET_USD`), so free work waits for next month.
+ */
+export type OutOfCreditsReason = 'credits' | 'free_budget'
+
 export class OutOfCredits extends DomainError {
   readonly status = 402
-  constructor(public readonly balance: Balance) { super('Credits used up') }
+  constructor(public readonly balance: Balance, public readonly reason: OutOfCreditsReason = 'credits') {
+    // Both messages keep the words every out-of-credits check looks for.
+    super(reason === 'free_budget' ? 'Credits used up: free_budget' : 'Credits used up')
+  }
 }
 
 /** Also recognizes SDK-wrapped errors and the error text replayed from a saved stream. */
@@ -82,7 +92,54 @@ function periodOf(row: { plan: Plan; period_start: string | null; stripe_subscri
 export class CreditsService {
   private readonly log = new Logger('credits')
 
-  constructor(@InjectPool() private readonly pool: Pool, private readonly schema: SchemaService) {}
+  /** Accounts known to have had their welcome credits, so the check is one query per process. */
+  private readonly welcomed = new Set<string>()
+
+  constructor(
+    @InjectPool() private readonly pool: Pool,
+    private readonly schema: SchemaService,
+    @Optional() private readonly cfg?: ConfigService,
+  ) {}
+
+  /** USD every free account together may cost this month; unlimited where nothing configures it. */
+  private get freeBudgetUsd() {
+    return this.cfg?.env.FREE_MONTHLY_BUDGET_USD ?? Number.POSITIVE_INFINITY
+  }
+
+  /** What free accounts have cost this calendar month, and what they may. */
+  async freeBudget(now = new Date()) {
+    await this.schema.ready()
+    const r = await this.pool.query('SELECT cost_usd FROM lb_free_spend WHERE period=$1', [utcMonth(now)])
+    const spentUsd = Number(r.rows[0]?.cost_usd ?? 0)
+    return { period: utcMonth(now), spentUsd, budgetUsd: this.freeBudgetUsd, exhausted: spentUsd >= this.freeBudgetUsd }
+  }
+
+  /**
+   * A new free account's one-time welcome credits (`FREE_WELCOME_CREDITS`), granted the first time
+   * it asks for work or looks at its balance. Lazily rather than at sign-up, so every way of signing
+   * up is covered by one path, and idempotent through the grant's unique `ref`.
+   *
+   * New means it has never spent a credit, never received or bought any, and owes nothing: the
+   * welcome is for building a first app, not a top-up for accounts already under way, and never a
+   * way around credits frozen by a refund. Paid accounts do not get them either: their allowance
+   * already covers a first app.
+   */
+  async ensureWelcome(userId: string) {
+    if (this.welcomed.has(userId) || FREE_WELCOME_CREDITS <= 0) return
+    await this.schema.ready()
+    const ref = `welcome:${userId}`
+    const r = await this.pool.query(
+      `SELECT u.plan, u.stripe_subscription_id, u.stripe_paid_until, u.stripe_paid_start,
+              EXISTS (SELECT 1 FROM lb_credit_grants g WHERE g.user_id = $1) AS granted,
+              EXISTS (SELECT 1 FROM lb_credits c WHERE c.user_id = $1) AS spent,
+              u.credit_debt > 0 AS owes
+         FROM "user" u WHERE u.id = $1`, [userId])
+    const row = r.rows[0]
+    if (!row) return
+    if (!bool(row.granted) && !bool(row.spent) && !bool(row.owes) && effectivePlan(row) === 'free')
+      await this.grant(userId, FREE_WELCOME_CREDITS, { source: 'welcome', ref, note: 'Welcome credits' })
+    this.welcomed.add(userId)
+  }
 
   async balanceOf(userId: string): Promise<Balance> {
     await this.schema.ready()
@@ -115,9 +172,41 @@ export class CreditsService {
    */
   async assert(userId: string, _kind: CreditKind): Promise<Balance> {
     await this.assertNotPaused()
+    await this.ensureWelcome(userId)
     const b = await this.balanceOf(userId)
     if (b.left <= 0) throw new OutOfCredits(b)
+    // Credits someone paid for are spent whatever the free budget says: it bounds gifts, not sales.
+    if (b.plan === 'free' && (await this.freeBudget()).exhausted && !(await this.hasPurchased(userId)))
+      throw new OutOfCredits(b, 'free_budget')
     return b
+  }
+
+  private async hasPurchased(userId: string) {
+    const r = await this.pool.query(
+      `SELECT coalesce(sum(l.remaining),0) AS n FROM lb_wallet_lots l JOIN "user" u ON u.id = l.user_id
+        WHERE l.user_id = $1 AND l.source = 'purchase' AND NOT u.paid_credit_locked`, [userId])
+    return Number(r.rows[0]?.n ?? 0) > 0
+  }
+
+  /**
+   * Adds a free account's charge to the month's free spend, in provider dollars. The part paid for
+   * with purchased credits is not a gift and does not count; the rest, welcome credits included,
+   * does. Runs inside the charge's transaction, after the wallet has been debited.
+   */
+  private async recordFreeSpend(db: PoolClient, userId: string, entryKey: string, credits: number, costUsd: number) {
+    if (!(costUsd > 0)) return
+    const u = await db.query(
+      'SELECT plan, stripe_subscription_id, stripe_paid_until, stripe_paid_start FROM "user" WHERE id=$1', [userId])
+    if (!u.rows[0] || effectivePlan(u.rows[0]) !== 'free') return
+    const paid = await db.query(
+      `SELECT coalesce(sum(s.credits),0) AS n FROM lb_wallet_spends s JOIN lb_wallet_lots l ON l.id = s.lot_id
+        WHERE s.entry_key = $1 AND l.source = 'purchase'`, [entryKey])
+    const gifted = credits > 0 ? Math.max(0, credits - Number(paid.rows[0].n)) / credits : 1
+    if (!gifted) return
+    await db.query(
+      `INSERT INTO lb_free_spend(period, cost_usd) VALUES ($1, $2)
+       ON CONFLICT (period) DO UPDATE SET cost_usd = lb_free_spend.cost_usd + excluded.cost_usd, updated_at = excluded.updated_at`,
+      [utcMonth(), costUsd * gifted])
   }
 
   /**
@@ -161,6 +250,7 @@ export class CreditsService {
         await this.spendWallet(userId, c.credits, db, `usage:${inserted.rows[0].id}`)
         const after = await db.query('SELECT credits_bonus FROM "user" WHERE id=$1', [userId])
         await db.query('UPDATE lb_credits SET wallet_debit=$2 WHERE id=$1', [inserted.rows[0].id, (before.rows[0]?.credits_bonus ?? 0) - (after.rows[0]?.credits_bonus ?? 0)])
+        if (!c.byok) await this.recordFreeSpend(db, userId, `usage:${inserted.rows[0].id}`, c.credits, c.costUsd ?? 0)
       }
       await db.query('COMMIT')
       return true
@@ -242,7 +332,7 @@ export class CreditsService {
    * Returns false when the grant was already applied.
    */
   async grant(userId: string, amount: number, meta: {
-    source?: 'admin' | 'purchase'; amountUsd?: number; ref?: string; note?: string
+    source?: 'admin' | 'purchase' | 'welcome'; amountUsd?: number; ref?: string; note?: string
   } = {}): Promise<boolean> {
     await this.schema.ready()
     if (!Number.isSafeInteger(amount) || amount === 0) return false

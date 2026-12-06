@@ -1,4 +1,4 @@
-# Sandbox image for the self-hosted runner (no Cloudflare base). Build from the sandbox/ directory:
+# Sandbox image for the Docker runner (no Cloudflare base). Build from the sandbox/ directory:
 #   docker build -f runner/Dockerfile -t lovbase-sandbox:local .
 FROM node:22-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates && rm -rf /var/lib/apt/lists/*

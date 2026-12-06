@@ -10,7 +10,7 @@ import { pwa } from './pwa/plugin'
 
 /**
  * Runs the backend inside the dev server, mounted ahead of Vite's own middleware, so `/api/*`
- * and `/ingest/*` behave exactly as they do in production (see server.mjs) — and so the server
+ * and `/ingest/*` behave exactly as they do in production — and so the server
  * functions share the one DI container rather than booting a second set of pools.
  *
  * `@lovbase/api` is SSR-external below, which is what makes "the one container" true: Node resolves
@@ -67,8 +67,8 @@ function lovbaseApi(): Plugin {
  * in wrangler.jsonc. The dev server stays the Node one below either way: local development runs
  * on files under DATA_DIR, not on Durable Objects.
  *
- * Node (default, the Docker image): `vite build` emits dist/client (static assets) and
- * dist/server/server.js (a fetch handler); server.mjs serves both behind the API.
+ * Node (default): the dev server. Nothing deploys a Node build; production is the Worker above
+ * (`bun run build:cloudflare`).
  */
 const target = process.env.LOVBASE_TARGET === 'cloudflare' ? 'cloudflare' : 'node'
 

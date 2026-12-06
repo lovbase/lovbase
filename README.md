@@ -148,18 +148,6 @@ difference lives in that one layer. The main app's client
 (`api/src/modules/sandbox/sandbox.service.ts`) is derived from the route types, so changing the contract is a
 compile error on the calling side.
 
-## Self-hosting (no Cloudflare)
-
-```bash
-docker build -f sandbox/Dockerfile -t lovbase-sandbox:local sandbox   # the image generated apps run in
-docker compose -f docker-compose.private.yml up -d                     # app + minio + sandbox-runner
-```
-
-The main app image is the `Dockerfile` at the repository root: one Node process serving the web app and the
-API and running jobs itself, with its databases as SQLite files on a volume (`DATA=local`, `DATA_DIR=/data`).
-The data, analytics events, pi and the model keys all stay on your own network; models go through BYOK or
-an internal gateway. See [DEPLOY.md](DEPLOY.md#self-hosted).
-
 ## Deployment: two Workers on Cloudflare
 
 The hosted product is two Cloudflare Workers, deployed in this order:
@@ -182,10 +170,6 @@ Configuration is the same environment variables as everywhere else, set as Worke
 (`wrangler secret put`); `nodejs_compat_populate_process_env` makes them `process.env`. Object storage for
 attachments is any S3 API (R2 in production). [DEPLOY.md](DEPLOY.md) has the prerequisites, the queue, the
 full secrets list, DNS cutover and rollback.
-
-For self-hosting, the same code runs as one Node process (`app/server.mjs`): `app/server.mjs` mounts the Hono
-API first (`/api/*`, `/ingest/*`), then the static assets, and hands everything else to TanStack Start — one
-process, one port, with the backend and the UI sharing a single DI container.
 
 **Two domains on purpose.** The product lives on `lovbase.dev`; everything users produce — previews and
 published apps — lives on `lovbase.app`. Putting untrusted generated code under a different registered domain
@@ -235,7 +219,7 @@ core/src/plans.ts     Plans, prices and credit costs (defined once, shared by bo
 core/src/templates.ts Versioned bilingual template catalog (see templates/README.md)
 templates/inventory/ Original inventory UI, shared by the read-only preview and editable copies
 
-api/                  The backend (Hono routes, services wired by src/di.ts). Runs inside the app Worker (src/worker-entry.ts), embedded in the Node app process, or on its own via `node dist/main.js`
+api/                  The backend (Hono routes, services wired by src/di.ts). Runs inside the app Worker (src/worker-entry.ts), and inside the dev server locally
   src/config/         Every environment variable, declared here and validated at boot
   src/database/       The platform database pool (SQLite file or PlatformDb) + table creation
   src/modules/jobs/   The job queue (lb_jobs) and the runtime that executes jobs and maintenance
@@ -248,12 +232,11 @@ app/                  TanStack Start: the interface and SSR
   src/functions/      Server functions, one file per domain, all authorized through _ctx.ts before calling a service
   src/functions/_ctx.ts  The only authorization entry point, and the only file that knows about TanStack's request plumbing
   src/server.ts       Worker entry (Cloudflare): the API, then TanStack Start
-  server.mjs          Node entry (self-hosting): API → static assets → TanStack Start, one process on one port
 
 sandbox/src/app.ts    The sandbox HTTP API (Hono, shared by both backends)
 sandbox/src/backend.ts The SandboxBackend interface
 sandbox/src/index.ts  The Cloudflare backend (Containers + R2) and the Durable Objects that hold the data
-sandbox/runner/       The Docker backend (local development / self-hosting)
+sandbox/runner/       The Docker backend (local development, or containers on a fixed-price machine)
 ```
 
 ### The boundaries are enforced, not remembered
