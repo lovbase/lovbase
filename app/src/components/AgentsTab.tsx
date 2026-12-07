@@ -805,7 +805,7 @@ function ToolStep({ part, onFocus, onApproval, open, onToggle, live }: {
   const act = () => (hasDetail ? onToggle() : focus && onFocus?.(focus.pane, focus.file))
   return (
     <div className="text-[12.5px] animate-in fade-in duration-300">
-      <div className={`group -mx-2 flex min-h-7 min-w-0 items-center rounded-md pr-2 hover:bg-panel-2 ${open ? 'bg-panel-2' : ''}`}>
+      <div className={`group -mx-2 flex min-h-7 min-w-0 items-center rounded-md pr-2 hover:bg-fg/[0.06] ${open ? 'bg-fg/[0.06]' : ''}`}>
         <button type="button" onClick={act} aria-expanded={hasDetail ? open : undefined}
           className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-md pl-2 text-left cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
           {running
@@ -882,7 +882,7 @@ function Panel({ title, copy, children }: { title: string; copy?: string; childr
         {copy !== undefined && (
           <button type="button" title={copied ? t('chat.copied', 'Copied') : t('chat.copy', 'Copy')} aria-label={t('chat.copy', 'Copy')}
             onClick={() => { void navigator.clipboard?.writeText(copy); setCopied(true); setTimeout(() => setCopied(false), 1200) }}
-            className="grid size-6 place-items-center rounded-md text-fg-dim hover:bg-panel-2 hover:text-fg cursor-pointer">
+            className="grid size-6 place-items-center rounded-md text-fg-dim hover:bg-fg/[0.06] hover:text-fg cursor-pointer">
             {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
           </button>
         )}
@@ -1024,7 +1024,7 @@ function WorkLine({ tools, meta, open, onToggle }: { tools: ToolUIPart[]; meta: 
   const Icon = tl.failed > 0 ? CircleAlert : CircleCheck
   return (
     <button type="button" onClick={onToggle} aria-expanded={open}
-      className="group/work -mx-2 flex min-h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 text-left text-[12.5px] select-none cursor-pointer hover:bg-panel-2">
+      className="group/work -mx-2 flex min-h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 text-left text-[12.5px] select-none cursor-pointer hover:bg-fg/[0.06]">
       <Icon className={`size-3.5 shrink-0 ${tl.failed > 0 ? 'text-warn' : 'text-fg-dim'}`} strokeWidth={1.75} />
       {ms ? <><span className="shrink-0 tabular-nums text-fg-mid group-hover/work:text-fg">{tookLabel(t, ms)}</span><span className="shrink-0 text-fg-dim">·</span></> : null}
       <span className="min-w-0 truncate text-fg-dim group-hover/work:text-fg-mid">{describeWork(t, tl)}</span>
@@ -1062,7 +1062,7 @@ function ChangesCard({ tools, onFocus }: { tools: ToolUIPart[]; onFocus?: (pane:
     : t('chat.work.changed', 'Changed {n} files').replace('{n}', String(files.length))
   return (
     <Collapsible className="mt-1 rounded-xl border border-edge bg-panel">
-      <CollapsibleTrigger className="group/changes flex h-9 w-full items-center gap-2 rounded-xl px-3 text-left cursor-pointer hover:bg-panel-2">
+      <CollapsibleTrigger className="group/changes flex h-9 w-full items-center gap-2 rounded-xl px-3 text-left cursor-pointer hover:bg-fg/[0.06]">
         <FileDiff className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />
         <span className="text-[12.5px] font-medium text-fg">{title}</span>
         <Lines added={added} removed={removed} />
@@ -1075,7 +1075,7 @@ function ChangesCard({ tools, onFocus }: { tools: ToolUIPart[]; onFocus?: (pane:
             const at = f.path.lastIndexOf('/')
             return (
               <button key={f.path} type="button" onClick={() => onFocus?.('code', f.path)} title={f.path}
-                className="flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left cursor-pointer hover:bg-panel-2">
+                className="flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left cursor-pointer hover:bg-fg/[0.06]">
                 <FileCode className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />
                 <span className="max-w-[60%] shrink truncate text-[12.5px] text-fg">{f.path.slice(at + 1)}</span>
                 <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-fg-dim">{at > 0 ? f.path.slice(0, at) : ''}</span>
@@ -1120,7 +1120,7 @@ function TurnFooter({ message, tools, disabled, onRetry }: { message: UIMessage;
     <div className="flex min-h-6 items-center gap-1.5 text-[11.5px] text-fg-dim">
       {stats.length > 0 && (
         <Popover>
-          <PopoverTrigger className="-mx-1.5 flex h-6 items-center gap-1 rounded-md px-1.5 tabular-nums cursor-pointer hover:bg-panel-2 hover:text-fg-mid data-[popup-open]:bg-panel-2">
+          <PopoverTrigger className="-mx-1.5 flex h-6 items-center gap-1 rounded-md px-1.5 tabular-nums cursor-pointer hover:bg-fg/[0.06] hover:text-fg-mid data-[popup-open]:bg-fg/[0.06]">
             {stats.join(' · ')}
             <ChevronDown className="size-3" />
           </PopoverTrigger>
@@ -1424,7 +1424,7 @@ function MessageActions({ message, disabled, onCopy, onEdit }: {
 function IconBtn({ title, onClick, disabled, children }: { title: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
   return (
     <button type="button" title={title} onClick={onClick} disabled={disabled}
-      className="size-6 grid place-items-center rounded-md text-fg-dim hover:text-fg hover:bg-panel-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+      className="size-6 grid place-items-center rounded-md text-fg-dim hover:text-fg hover:bg-fg/[0.06] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
       {children}
     </button>
   )
