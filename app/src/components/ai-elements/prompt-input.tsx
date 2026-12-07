@@ -1224,9 +1224,11 @@ export const PromptInputSubmit = ({
 
   let Icon = <CornerDownLeftIcon className="size-4" />;
 
-  if (status === "submitted") {
+  // Waiting for the first word is still a turn that can be stopped: the button says so, and the
+  // conversation's live line is where waiting is shown.
+  if (status === "submitted" && !onStop) {
     Icon = <Spinner />;
-  } else if (status === "streaming") {
+  } else if (isGenerating) {
     Icon = <SquareIcon className="size-4" />;
   } else if (status === "error") {
     Icon = <XIcon className="size-4" />;

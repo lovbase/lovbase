@@ -20,7 +20,7 @@ import { Database, FileCode, FileDiff, FilePen, FolderTree, Lightbulb, Sparkles,
 import { Conversation, ConversationContent, ConversationScrollButton } from './ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from './ai-elements/message'
 import { Attachment, AttachmentPreview, Attachments } from './ai-elements/attachments'
-import { Shimmer } from './ai-elements/shimmer'
+import { LOGO_COLORS, logoCells } from './Logo'
 import { useSse } from '../lib/sse'
 import { activeJob, chatErrorKind, jobStatusLabel, recoveryMessage } from '../lib/chat-recovery'
 import { Card, CardContent } from './ui/card'
@@ -294,6 +294,10 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
   // whose run carries on after a reload. A finished reply that merely happens to be last while a
   // new turn starts up is not it — that one keeps its folded shape.
   const lastLive = last?.role === 'assistant' && (streaming || resuming && hasOpenRun(messages))
+  // What the live line says. Until the run has a container it is queued or waiting, not thinking,
+  // and that used to be a second line above the composer contradicting the first.
+  const waitingForRun = !!jobState && jobState.operation !== 'publish' && ['queued', 'waiting_capacity', 'starting', 'cancelling'].includes(jobState.status)
+  const liveStatus = (m?: UIMessage) => (waitingForRun ? jobStatusLabel(t, jobState!) : statusFor(t, m))
   // Finished turns fold to one line; these are the ones opened again.
   const [openWork, setOpenWork] = useState<Record<string, boolean>>({})
   // A Boris build is the one tool slow enough to deserve its own live panel.
@@ -319,7 +323,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
         {/* The gap used to be a lane reserved for the hover action bar, which meant every pair of
             messages paid for a control that is only there under the cursor. The bar has its own
             ground now (see MessageActions), so the spacing can be what reading wants. */}
-        <ConversationContent className={`w-full px-4 py-5 gap-4 min-h-full ${messages.length === 0 ? 'justify-start' : 'justify-end'}`}>
+        <ConversationContent className="w-full px-4 py-5 gap-5 min-h-full justify-start">
           {messages.length === 0 && !streaming ? (
             <ChatSuggestions />
           ) : null}
@@ -334,7 +338,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                 {m.role === 'user' ? (
                   <>
                     {groupParts(m.parts).length > 0 && (
-                      <MessageContent className="gap-2">
+                      <MessageContent className="gap-2 leading-relaxed group-[.is-user]:rounded-[18px] group-[.is-user]:px-3.5 group-[.is-user]:py-2">
                         {groupParts(m.parts).map((g, i) => g.kind === 'text'
                           ? <div key={i} className="whitespace-pre-wrap">{withChips(g.text)}</div>
                           : g.kind === 'file'
@@ -353,7 +357,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                 ) : (
                   <AssistantTurn message={m} live={isLast && lastLive} answered={!isLast} streaming={streaming}
                     open={!!openWork[m.id]} onToggle={() => setOpenWork((o) => ({ ...o, [m.id]: !o[m.id] }))}
-                    status={statusFor(t, m)} since={turnStartedAt || runStartedAt || undefined}
+                    status={liveStatus(m)} since={turnStartedAt || runStartedAt || undefined}
                     undo={{ done: undone, busy: undoing || streaming, run: doUndo }} onFocus={onFocus} onApproval={addToolApprovalResponse}
                     build={isLast ? { projectId, appId } : undefined}
                     onAnswer={(text) => sendMessage({ text })}
@@ -364,7 +368,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
           })}
           {resuming && !streaming && !creditNotice && jobState?.status !== 'finalizing' && (
             <div className="w-full space-y-2">
-              {progress?.text && <MessageResponse>{progress.text}</MessageResponse>}
+              {progress?.text && <Reply>{progress.text}</Reply>}
               {/* The same rows the live view draws, so a reload does not change the language the
                   turn is written in. A build's panel sits under its own step here as it does
                   there — the panel used to be a separate block and this list hid the step to
@@ -398,7 +402,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                 <div className="flex items-center gap-2 text-[12.5px] text-fg-dim">
                   <Loader2 className="size-3.5 animate-spin" /> {t('chat.syncing', 'Syncing task progress…')}
                 </div>
-              ) : <LiveLine status={t('chat.working', 'Working')} since={runStartedAt || undefined} />}
+              ) : <LiveLine status={waitingForRun ? jobStatusLabel(t, jobState!) : t('chat.working', 'Working')} since={runStartedAt || undefined} />}
             </div>
           )}
           {/* What is happening, for as long as nothing else on screen says it.
@@ -413,7 +417,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
               could name. Wearing the same shape, the only thing that changes is what is inside. */}
           {streaming && last?.role !== 'assistant' && (
             <Message from="assistant" className="group/msg relative gap-1">
-              <LiveLine status={statusFor(t)} since={turnStartedAt || undefined} />
+              <LiveLine status={liveStatus()} since={turnStartedAt || undefined} />
             </Message>
           )}
           {checking && !creditNotice && <p role="status" className="text-[12.5px] text-fg-dim">{t('chat.checking', 'Checking task status…')}</p>}
@@ -475,7 +479,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
           {/* While a turn streams, the transcript already shows what is running; this line is for
               what it cannot show — waiting in the queue, starting, finishing, failing, publishing. */}
           {jobState && !creditNotice && jobState.status !== 'succeeded'
-            && !((streaming || resuming) && jobState.status === 'running' && jobState.operation !== 'publish') && (
+            && !((streaming || resuming) && activeJob(jobState) && jobState.status !== 'finalizing' && jobState.operation !== 'publish') && (
             <div className="mb-2 flex items-center gap-2 px-1 text-[12px] text-fg-dim">
               {['failed', 'interrupted', 'cancelled'].includes(jobState.status)
                 ? <CircleX className="size-3.5 text-red-600" />
@@ -950,7 +954,7 @@ function AssistantTurn({ message, live, answered, streaming, open, onToggle, sta
   if (foldable) for (let i = groups.length - 1; i >= 0; i--) if (groups[i].kind === 'text') { answer = i; break }
   const folded = (g: Group, i: number) => foldable && (g.kind === 'tools' || (g.kind === 'text' && i !== answer))
   const render = (g: Group, i: number) => {
-    if (g.kind === 'text') return <MessageResponse key={i}>{g.text}</MessageResponse>
+    if (g.kind === 'text') return <Reply key={i}>{g.text}</Reply>
     if (g.kind === 'file')
       return (
         <Attachments key={i} variant="inline">
@@ -974,6 +978,19 @@ function AssistantTurn({ message, live, answered, streaming, open, onToggle, sta
         ? <LiveLine status={status} since={since} />
         : <TurnFooter message={message} tools={tools} disabled={streaming} onRetry={onRetry} />}
     </>
+  )
+}
+
+/**
+ * A reply's words, set for a side panel rather than a page: headings a step above the text instead
+ * of a page title, and tables plain — no copy / download / full-screen bar over a three-row table.
+ */
+function Reply({ children }: { children: string }) {
+  return (
+    <MessageResponse controls={{ table: false, code: { copy: true, download: false }, mermaid: true }}
+      className="lb-reply leading-relaxed [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-[16px] [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-[14px] [&_h3]:font-semibold [&_h4]:text-[14px] [&_h4]:font-semibold">
+      {children}
+    </MessageResponse>
   )
 }
 
@@ -1020,9 +1037,11 @@ function WorkLine({ tools, meta, open, onToggle }: { tools: ToolUIPart[]; meta: 
 /** While a turn runs, at its end: what it is doing, and for how long. The one live status on screen. */
 function LiveLine({ status, since }: { status: string; since?: number }) {
   return (
-    <output className="flex min-h-7 items-center gap-2 text-[12.5px]">
-      <Loader2 className="size-3.5 shrink-0 animate-spin text-fg-dim" strokeWidth={1.75} />
-      <Shimmer as="span" className="min-w-0 truncate text-[12.5px]">{status}</Shimmer>
+    <output className="flex min-h-7 items-center gap-2 text-[13px]">
+      <svg width={14} height={14} viewBox="0 0 32 32" aria-hidden className="lb-working shrink-0">
+        {logoCells((i) => ({ fill: LOGO_COLORS[i] }), true)}
+      </svg>
+      <span className="lb-shimmer min-w-0 truncate">{status}</span>
       <Elapsed since={since} />
     </output>
   )
@@ -1177,7 +1196,7 @@ function ResultCard({ part, undo }: { part: ToolUIPart; undo: Undo }) {
     const bookmark: string | undefined = out.bookmark
     const undone = !!bookmark && undo.done.includes(bookmark)
     return (
-      <div className="pl-3.5 border-l border-edge">
+      <div className="mt-1 rounded-xl border border-edge bg-panel px-3 py-2.5">
         <p className="text-[12.5px] font-medium mb-1">
           {undone ? t('chat.schema.undone', 'Schema change undone') : t('chat.schema.updated', 'Schema updated')}{' '}
           <span className="text-fg-dim font-normal tabular-nums">· {t('chat.schema.statements', '{n} statements').replace('{n}', String(statements.length))}</span>
@@ -1200,7 +1219,7 @@ function ResultCard({ part, undo }: { part: ToolUIPart; undo: Undo }) {
   }
   if (part.type === 'tool-edit_app')
     return (
-      <div className="pl-3.5 border-l border-edge">
+      <div className="mt-1 rounded-xl border border-edge bg-panel px-3 py-2.5">
         <p className="text-[12.5px] font-medium mb-1">{t('chat.ui.generated', 'Interface generated')} <span className="text-fg-dim font-normal tabular-nums">· {Math.round((out.duration ?? 0) / 1000)}s</span></p>
         {/* Turns recorded before the API learned to filter this still hold raw source in their
             summary, and no migration can rewrite what a model said. Drop it at the point of
@@ -1364,7 +1383,7 @@ function Elapsed({ since }: { since?: number }) {
     const id = setInterval(tick, 1000)
     return () => clearInterval(id)
   }, [since])
-  return <span className="text-[11.5px] text-fg-dim tabular-nums shrink-0">{took(Math.max(0, ms))}</span>
+  return <span className="shrink-0 font-sans text-[12px] text-fg-dim/80 tabular-nums">{took(Math.max(0, ms))}</span>
 }
 
 /** `14:05` — the reader's own clock, no seconds, no date: a transcript is read within the day. */
