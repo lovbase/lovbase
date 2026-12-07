@@ -15,13 +15,13 @@ type SeoCopy = { title: string; description: string }
 const COPY: Record<SeoPage, Record<Locale, SeoCopy>> = {
   home: {
     en: {
-      title: 'Lovbase · Build real apps on a real database',
+      title: 'Lovbase · Turn your spreadsheet into a system your team runs on',
       description:
-        'Describe an app in plain language. Lovbase designs a real database and Boris writes the interface.',
+        'Bring a spreadsheet or describe your business. Lovbase builds a real database and the app around it, keeps every row when you change it, and does not charge per seat.',
     },
     zh: {
-      title: 'Lovbase · 用 AI 构建真实应用',
-      description: '用自然语言描述应用，Lovbase 设计真实的数据库，Boris 编写可运行的界面。',
+      title: 'Lovbase · 把表格变成团队每天在用的系统',
+      description: '上传表格或用一句话描述业务，Lovbase 建好真实的数据库和应用。需求怎么改数据都不丢，也不按人头收费。',
     },
   },
   pricing: {

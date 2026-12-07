@@ -48,6 +48,11 @@ export type PlanSpec = {
    * free month's credits, which is a bad first experience and a cost the plan cannot carry.
    */
   maxTier: Tier
+  /**
+   * Sign-in accounts per project for its published apps (null: no limit). Paid plans are not priced
+   * per seat, so they have no limit; Free has enough to try it with a colleague or two.
+   */
+  appMembers: number | null
   /** Bring your own model endpoint and key. Paid plans only. */
   byok: boolean
   /** Choose the published subdomain instead of taking the app id. Paid plans only. */
@@ -75,6 +80,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
     dataApi: { requests: 50_000, rowsRead: 20_000_000, rowsWritten: 50_000 },
     exports: false, priority: false,
     maxTier: 'standard',
+    appMembers: 3,
     byok: false,
     customSubdomain: false,
     features: [
@@ -83,6 +89,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
       '2 projects, 200 MB of data',
       'Its own SQLite database per project, with a data API',
       'Public share links',
+      'Up to 3 sign-in members per app',
     ],
   },
   pro: {
@@ -98,6 +105,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
     dataApi: { requests: 500_000, rowsRead: 100_000_000, rowsWritten: 200_000 },
     exports: true, priority: true,
     maxTier: 'advanced',
+    appMembers: null,
     byok: true,
     customSubdomain: true,
     featured: true,
@@ -109,6 +117,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
       'Publish on a subdomain you choose',
       'Export the database (SQL) and project source',
       'Priority generation queue',
+      'Unlimited app members, never priced per seat',
     ],
   },
   business: {
@@ -124,6 +133,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
     dataApi: { requests: 2_000_000, rowsRead: 1_000_000_000, rowsWritten: 1_000_000 },
     exports: true, priority: true,
     maxTier: 'advanced',
+    appMembers: null,
     byok: true,
     customSubdomain: true,
     features: [
@@ -132,6 +142,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
       'BYOK: your own model and key',
       'Higher data API allowance for published apps',
       'Dedicated support',
+      'Unlimited app members, never priced per seat',
     ],
   },
 }

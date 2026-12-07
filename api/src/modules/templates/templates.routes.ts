@@ -1,6 +1,6 @@
 import { Hono, type Next } from 'hono'
 import type { Container } from '../../di'
-import { readJson, requireWorkspace, type Ctx, type HttpEnv } from '../../http/kit'
+import { assertCanWrite, readJson, requireWorkspace, type Ctx, type HttpEnv } from '../../http/kit'
 import { DATA_CORS } from '../../common/cors'
 import { LimitsService } from '../limits/limits.service'
 import { AccountsService } from '../accounts/accounts.service'
@@ -31,6 +31,7 @@ function commandRoutes(c: Container, service: Commands, invalid: string) {
     .get('/', requireWorkspace(c), cors, async (ctx) => ctx.json(await service.read(ctx.get('workspace').id, METERED), 200, DATA_CORS))
     .post('/', requireWorkspace(c), cors, async (ctx) => {
       const workspace = ctx.get('workspace')
+      assertCanWrite(ctx.get('caller'))
       const account = await accounts.get(workspace.owner_id)
       await limits.assertWithinQuota(workspace.id, account?.plan ?? 'free')
       return ctx.json(await service.command(workspace.id, await readJson<never>(ctx.req.raw, invalid), METERED), 200, DATA_CORS)

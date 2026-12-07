@@ -2,15 +2,25 @@ import type { Context, ErrorHandler, MiddlewareHandler } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { Container } from '../di'
-import { DomainError, TooManyRequests, Unauthorized } from '../common/errors'
+import { DomainError, Forbidden, TooManyRequests, Unauthorized } from '../common/errors'
 import { Logger } from '../common/logger'
 import { AccessService, type UserCtx } from '../modules/auth/access.service'
 import { LimitsService } from '../modules/limits/limits.service'
+import { APP_TOKEN_PREFIX, AppMembersService, SESSION_PREFIX, type Member } from '../modules/members/members.service'
 import { ProjectsService } from '../modules/projects/projects.service'
 import type { Project } from '../modules/projects/project.types'
 
+/**
+ * Who is calling the data API:
+ * - `owner`: the workspace API token (the agent, MCP clients, the owner's own scripts) or the
+ *   owner's Lovbase session. Rows and schema.
+ * - `app`: a public app's build token. Rows only, and refused once the project is members-only.
+ * - `member`: someone signed in to a members-only app. Rows, as far as their role allows.
+ */
+export type Caller = { kind: 'owner' } | { kind: 'app' } | { kind: 'member'; member: Member; token: string }
+
 /** What middleware hands to handlers. */
-export type HttpEnv = { Variables: { user: UserCtx; workspace: Project } }
+export type HttpEnv = { Variables: { user: UserCtx; workspace: Project; caller: Caller } }
 export type Ctx = Context<HttpEnv>
 
 /**
@@ -61,9 +71,11 @@ export const requireSession = (c: Container): MiddlewareHandler<HttpEnv> => {
  * skipped the check.
  */
 export const requireWorkspace = (c: Container): MiddlewareHandler<HttpEnv> => {
-  const projects = c.get(ProjectsService), access = c.get(AccessService), limits = c.get(LimitsService)
+  const projects = c.get(ProjectsService), access = c.get(AccessService), limits = c.get(LimitsService), members = c.get(AppMembersService)
   return async (ctx, next) => {
-    ctx.set('workspace', await resolveWorkspace(ctx.req.param('workspaceId') ?? '', ctx.req.raw.headers, { projects, access, limits }))
+    const r = await resolveWorkspace(ctx.req.param('workspaceId') ?? '', ctx.req.raw.headers, { projects, access, limits, members })
+    ctx.set('workspace', r.project)
+    ctx.set('caller', r.caller)
     await next()
   }
 }
@@ -71,19 +83,48 @@ export const requireWorkspace = (c: Container): MiddlewareHandler<HttpEnv> => {
 export async function resolveWorkspace(
   projectId: string,
   headers: Headers,
-  deps: { projects: ProjectsService; access: AccessService; limits: LimitsService },
-): Promise<Project> {
+  deps: { projects: ProjectsService; access: AccessService; limits: LimitsService; members: AppMembersService },
+): Promise<{ project: Project; caller: Caller }> {
   if (!deps.limits.allowRequest(projectId)) throw new TooManyRequests('too many requests for this workspace, slow down')
   const token = headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1]
+  if (token?.startsWith(SESSION_PREFIX)) {
+    const s = await deps.members.session(token)
+    // 401, not 403: the app's answer to an expired session is to ask the person to sign in again.
+    if (!s || s.projectId !== projectId) throw new Unauthorized('Your session has ended. Please sign in again.')
+    return { project: await deps.projects.get(projectId), caller: { kind: 'member', member: s.member, token } }
+  }
+  if (token?.startsWith(APP_TOKEN_PREFIX)) {
+    const a = await deps.members.byAppToken(token)
+    if (!a || a.projectId !== projectId) throw new Unauthorized('invalid token')
+    if (a.mode === 'members') throw new Unauthorized('This app is for signed-in members. Please sign in.')
+    return { project: await deps.projects.get(projectId), caller: { kind: 'app' } }
+  }
   if (token) {
     const p = await deps.projects.findByApiToken(token)
     if (!p || p.id !== projectId) throw new Unauthorized('invalid token')
-    return p
+    return { project: p, caller: { kind: 'owner' } }
   }
   const user = await deps.access.currentUser(headers)
   if (user) {
     const p = await deps.projects.find(projectId)
-    if (p && p.owner_id === user.id) return deps.projects.ensureApiToken(p)
+    if (p && p.owner_id === user.id) return { project: await deps.projects.ensureApiToken(p), caller: { kind: 'owner' } }
   }
   throw new Unauthorized('missing Authorization: Bearer <api_token>')
+}
+
+/** Writing rows: everyone but a read-only member. */
+export function assertCanWrite(caller: Caller) {
+  if (caller.kind === 'member' && caller.member.role === 'viewer') throw new Forbidden('Your account can view but not change data')
+}
+
+/** Changing the schema: only the owner's token or session, never an app or a member. */
+export function assertOwner(caller: Caller) {
+  if (caller.kind !== 'owner') throw new Forbidden('Only the workspace owner can change the schema')
+}
+
+/** Managing members: the owner, or a member with the admin role. */
+export function assertCanManageMembers(caller: Caller) {
+  if (caller.kind === 'owner') return
+  if (caller.kind === 'member' && caller.member.role === 'admin') return
+  throw new Forbidden('Only an admin can manage members')
 }

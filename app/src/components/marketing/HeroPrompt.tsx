@@ -18,8 +18,8 @@ export function HeroPrompt({ signedIn = false }: { signedIn?: boolean }) {
   const examples = [
     t('mk.example.crm', 'A small CRM for customers and follow-ups'),
     t('mk.example.stock', 'Track stock in and out of the warehouse'),
-    t('mk.example.event', 'Sign-ups for a weekend event'),
-    t('mk.example.money', 'A shared household budget'),
+    t('mk.example.booking', 'Clinic appointments by doctor'),
+    t('mk.example.tickets', 'Support tickets with owners'),
   ]
 
   function go() {

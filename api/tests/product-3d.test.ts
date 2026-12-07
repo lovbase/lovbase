@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { SchemaService } from '../src/database/schema.service'
 import { ConfigService } from '../src/config/config.service'
 import { LimitsService } from '../src/modules/limits/limits.service'
+import type { AppMembersService } from '../src/modules/members/members.service'
 import { ProjectDbService } from '../src/modules/projectdb/project-db.service'
 import { ProjectDataService } from '../src/modules/projectdb/project-data.service'
 import { DataUsageService } from '../src/modules/limits/data-usage.service'
@@ -145,9 +146,10 @@ describe('3D template on the platform database + per-project SQLite', () => {
     const b = await fixture()
     const token = (await pool.query('SELECT api_token FROM lb_projects WHERE id=$1', [a.id])).rows[0].api_token
     const access = { currentUser: async () => null } as unknown as AccessService
-    const deps = { projects, access, limits: { allowRequest: () => true } as unknown as LimitsService }
+    const members = { session: async () => null, byAppToken: async () => null } as unknown as AppMembersService
+    const deps = { projects, access, limits: { allowRequest: () => true } as unknown as LimitsService, members }
     await expect(resolveWorkspace(a.id, headers(), deps)).rejects.toThrow('missing Authorization')
     await expect(resolveWorkspace(b.id, headers(token), deps)).rejects.toThrow('invalid token')
-    expect((await resolveWorkspace(a.id, headers(token), deps)).id).toBe(a.id)
+    expect((await resolveWorkspace(a.id, headers(token), deps)).project.id).toBe(a.id)
   })
 })

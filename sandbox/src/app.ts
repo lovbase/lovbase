@@ -275,12 +275,21 @@ export const sandboxApi = new Hono<Env>()
       return c.json({ error: e instanceof Error ? e.message : 'screenshot failed' }, 502)
     }
   })
-  .post('/apps/:id/publish', json<{ slug: string }>(), async (c) => {
+  /**
+   * `access` decides what the published build carries: a public app gets `token` (a row-only
+   * token for public builds), a members-only app gets no token at all and asks people to sign in.
+   * Either way it overrides the `.env` the preview runs on, which holds the workspace's own token.
+   */
+  .post('/apps/:id/publish', json<{ slug: string; access?: 'public' | 'members'; token?: string }>(), async (c) => {
     const store = c.var.sandbox.store
     if (!store) return c.json({ error: 'no static store bound; publishing is unavailable on this backend' }, 501)
-    const { slug } = c.req.valid('json')
+    const { slug, access = 'public', token = '' } = c.req.valid('json')
     if (!SLUG.test(slug)) return c.json({ error: 'bad slug' }, 400)
-    return c.json(await buildInto(c.var.sb, store, slug, undefined, quotaClient(c.var.sandbox,c.req.param('id'),'published')))
+    if (access !== 'public' && access !== 'members') return c.json({ error: 'bad access' }, 400)
+    if (!/^[A-Za-z0-9_]*$/.test(token) || (access === 'members' && token)) return c.json({ error: 'bad token' }, 400)
+    await refreshPlatformFiles(c.var.sb)
+    const vars = { VITE_LOVBASE_TOKEN: access === 'members' ? '' : token, VITE_LOVBASE_ACCESS: access }
+    return c.json(await buildInto(c.var.sb, store, slug, undefined, quotaClient(c.var.sandbox,c.req.param('id'),'published'), undefined, vars))
   })
   /**
    * A built copy of the app, kept so reopening it does not need a container.
@@ -362,6 +371,27 @@ async function ensureProject(sb: SandboxBackend) {
   if (!r.success) throw new Error('bun install failed: ' + r.stderr.slice(-800))
 }
 
+/**
+ * Files Lovbase maintains inside every generated app: the data client and the sign-in screen for
+ * members-only apps. The agent is told not to edit them, so they are brought up to the image's
+ * copy whenever they differ — an app generated before member sign-in gets it on its next turn or
+ * publish. The UI components the sign-in screen uses are only added when missing, never replaced.
+ * Only for apps built on the generic template, which is what has `src/lib/lovbase.ts`.
+ */
+const PLATFORM_FILES = ['src/lib/lovbase.ts', 'src/lib/member-gate.tsx']
+const PLATFORM_DEPS = ['button', 'card', 'input', 'label'].map((n) => `src/components/ui/${n}.tsx`)
+const fromImage = (f: string) => shq(`/opt/template/${f}`)
+const inApp = (f: string) => shq(`${APP}/${f}`)
+export function refreshPlatformFiles(sb: SandboxBackend) {
+  const from = fromImage, to = inApp
+  const steps = [
+    // Compared by content, with plain shell: the images do not all ship `cmp`.
+    ...PLATFORM_FILES.map((f) => `{ [ ! -f ${from(f)} ] || [ "$(cat ${from(f)})" = "$(cat ${to(f)} 2>/dev/null)" ] || cp ${from(f)} ${to(f)}; }`),
+    ...PLATFORM_DEPS.map((f) => `{ [ ! -f ${from(f)} ] || [ -e ${to(f)} ] || cp ${from(f)} ${to(f)}; }`),
+  ]
+  return sb.exec(`[ ! -f ${to('src/lib/lovbase.ts')} ] || { ${steps.join(' && ')}; }`, { timeoutMs: 30_000 })
+}
+
 /** Real files have landed here: from now on this container is a project, not a template. */
 const own = (sb: SandboxBackend) => sb.writeFile(OWNED, '')
 
@@ -374,6 +404,7 @@ const own = (sb: SandboxBackend) => sb.writeFile(OWNED, '')
  */
 async function configure(sb: SandboxBackend, cfg: SandboxConfig, t: Target) {
   await ensureProject(sb)
+  await refreshPlatformFiles(sb)
   await sb.setEnv?.({ LOVBASE_API_URL: cfg.apiUrl, LOVBASE_WORKSPACE: t.workspaceId, LOVBASE_TOKEN: t.apiToken })
   const env = [
     `VITE_LOVBASE_URL=${cfg.publicApiUrl}`,
@@ -598,7 +629,7 @@ export class PreviewCleanupError extends Error {
   constructor(cause: unknown) { super('Preview rollback failed', { cause }) }
 }
 
-export async function buildInto(sb: SandboxBackend, store: StaticStore, prefix: string, base?: string, quota?: ReturnType<typeof quotaClient>, budgetMs?: number) {
+export async function buildInto(sb: SandboxBackend, store: StaticStore, prefix: string, base?: string, quota?: ReturnType<typeof quotaClient>, budgetMs?: number, vars: Record<string, string> = {}) {
   const startedAt = Date.now()
   const deadline = budgetMs === undefined ? Infinity : startedAt + budgetMs
   const remaining = () => {
@@ -619,7 +650,9 @@ export async function buildInto(sb: SandboxBackend, store: StaticStore, prefix: 
     : boundedExec(sb, script, remaining())
   // A published app sits at the root of its own subdomain; a snapshot is served from a path inside
   // the main app, and Vite writes absolute asset URLs, so it has to be told where it will live.
-  const built = await execute(`cd ${APP} && bun run build${base ? ` --base=${shq(base)}` : ''}`, 300_000)
+  // Variables already in the environment win over `.env` in Vite, so these replace the preview's.
+  const env = Object.entries(vars).map(([k, v]) => `${k}=${shq(v)} `).join('')
+  const built = await execute(`cd ${APP} && ${env}bun run build${base ? ` --base=${shq(base)}` : ''}`, 300_000)
   remaining()
   const buildMs = Date.now() - startedAt
   if (!built.success) return { ok: false as const, error: 'Build failed', stderr: (built.stderr || built.stdout).slice(-1500) }

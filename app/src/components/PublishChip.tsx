@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useServerFn } from '@tanstack/react-start'
-import { Check, ExternalLink, LayoutTemplate, Loader2, Pencil, Rocket, Trash2 } from 'lucide-react'
-import { publishApp, renameSubdomain, unpublishApp } from '../functions'
+import { Check, ExternalLink, LayoutTemplate, Loader2, Lock, Pencil, Rocket, Trash2, Users } from 'lucide-react'
+import { appAccess, publishApp, renameSubdomain, unpublishApp } from '../functions'
 import type { PublishSnapshot, PublishTaskState } from '@lovbase/api'
 import { useSse } from '../lib/sse'
 import { latestPublishTask, publishing } from '../lib/publish-task'
@@ -10,6 +10,8 @@ import { useT } from '../lib/i18n'
 import { useDialogs } from './Dialogs'
 import { track } from '../lib/posthog'
 import { PublishTemplateDialog } from './PublishTemplateDialog'
+import { MembersDialog } from './MembersDialog'
+import type { AccessMode } from '@lovbase/api'
 
 // Publishing has three states and people need to tell them apart at a glance: never published,
 // working, and live. A live app shows its address as the control itself, so the address is the
@@ -36,6 +38,10 @@ export function PublishChip({ projectId, appId, appName = '', url, publishedAt, 
   const [err, setErr] = useState('')
   const [justDone, setJustDone] = useState(false)
   const [sharing, setSharing] = useState(false)
+  const loadAccess = useServerFn(appAccess)
+  const [access, setAccess] = useState<AccessMode | null>(null)
+  const [membersOpen, setMembersOpen] = useState(false)
+  const [needsMember, setNeedsMember] = useState(false)
   const [task, setTask] = useState<PublishTaskState | null>(null)
   const taskRef = useRef<PublishTaskState | null>(null)
   const requestId = useRef<string | null>(null)
@@ -69,6 +75,10 @@ export function PublishChip({ projectId, appId, appName = '', url, publishedAt, 
   })
 
   useEffect(() => {
+    void loadAccess({ data: { projectId } }).then((a) => setAccess(a.mode)).catch(() => {})
+  }, [loadAccess, projectId])
+
+  useEffect(() => {
     if (!justDone) return
     const timer = setTimeout(() => setJustDone(false), 2500)
     return () => clearTimeout(timer)
@@ -79,6 +89,13 @@ export function PublishChip({ projectId, appId, appName = '', url, publishedAt, 
     submitting.current = true
     setBusy(true); setErr('')
     try {
+      // A members-only app nobody can sign in to is a locked door: ask for a member first.
+      const current = await loadAccess({ data: { projectId } })
+      setAccess(current.mode)
+      if (current.mode === 'members' && current.members.length === 0) {
+        setNeedsMember(true); setMembersOpen(true)
+        return
+      }
       requestId.current ??= crypto.randomUUID()
       const r = await doPublish({ data: { projectId, appId, requestId: requestId.current } })
       acceptTask(r)
@@ -109,14 +126,26 @@ export function PublishChip({ projectId, appId, appName = '', url, publishedAt, 
       </output>
     )
 
+  const members = (
+    <MembersDialog projectId={projectId} open={membersOpen} needsMember={needsMember} onAccessChange={setAccess}
+      onRepublish={url ? () => void publish() : undefined}
+      onOpenChange={(open) => { setMembersOpen(open); if (!open) setNeedsMember(false) }} />
+  )
+
   if (!url)
     return (
       <div className="flex items-center gap-2">
+        <button type="button" onClick={() => setMembersOpen(true)}
+          aria-label={t('members.title', 'Access and members')} title={t('members.title', 'Access and members')}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12.5px] rounded-lg border border-edge bg-panel text-fg-mid hover:text-fg hover:border-edge-strong transition-colors cursor-pointer">
+          {access === 'members' ? <Lock className="size-3.5" /> : <Users className="size-3.5" />}
+        </button>
         <button onClick={publish} disabled={disabled} title={disabled ? t('builder.publishNeedsUi', 'Generate an interface first') : t('builder.publishHint', 'Build the current interface')}
           className="flex items-center gap-1.5 px-3.5 py-1.5 text-[12.5px] rounded-lg border border-edge bg-panel text-fg font-medium hover:border-edge-strong disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer">
           <Rocket className="size-3.5" /> {t('nav.publish', 'Publish')}
         </button>
         {err && <span className="text-[11.5px] text-warn max-w-[16rem] truncate">{err}</span>}
+        {members}
       </div>
     )
 
@@ -129,6 +158,7 @@ export function PublishChip({ projectId, appId, appName = '', url, publishedAt, 
             <button className="flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-lg border border-edge bg-panel hover:border-edge-strong transition-colors cursor-pointer" />
           }>
           <span className={`size-1.5 rounded-full shrink-0 ${justDone ? 'bg-ok' : 'bg-ok/70'}`} />
+          {access === 'members' && <Lock className="size-3 text-fg-dim" aria-label={t('members.mode.members', 'Only members who sign in')} />}
           <span className="text-[12px] font-mono text-fg-mid max-w-[15rem] truncate">{host}</span>
           {justDone && <Check className="size-3.5 text-ok" />}
         </DropdownMenuTrigger>
@@ -142,6 +172,9 @@ export function PublishChip({ projectId, appId, appName = '', url, publishedAt, 
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={publish}>
             <Rocket className="size-4" /> {t('publish.again', 'Republish current version')}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setMembersOpen(true)}>
+            <Users className="size-4" /> {t('members.title', 'Access and members')}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setSharing(true)}>
             <LayoutTemplate className="size-4" /> {t('tpl.publish.menu', 'Publish as template')}
@@ -176,6 +209,7 @@ export function PublishChip({ projectId, appId, appName = '', url, publishedAt, 
       </DropdownMenu>
       {err && <span className="text-[11.5px] text-warn max-w-[14rem] truncate">{err}</span>}
       <PublishTemplateDialog projectId={projectId} appId={appId} appName={appName} open={sharing} onOpenChange={setSharing} />
+      {members}
     </div>
   )
 }

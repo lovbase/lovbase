@@ -1,7 +1,7 @@
 import { openSettings } from './SettingsDialog'
 import { UpgradeButton } from './UpgradeButton'
 import { SheetsWorkspace } from './SheetsIntegration'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, isStaticToolUIPart, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses, type FileUIPart, type ToolUIPart, type UIMessage } from 'ai'
 import { useServerFn } from '@tanstack/react-start'
@@ -16,8 +16,7 @@ import type { Pane } from './Workspace'
 import { useT } from '../lib/i18n'
 import { Composer, useComposerHint, useTier } from './Composer'
 import { track } from '../lib/posthog'
-import { Database, FileCode, FilePen, FolderTree, Lightbulb, Sparkles, Table2, Undo2, Wand2, ArrowUpRight, Check, ChevronDown, ChevronsDownUp, CircleX, Clock, Loader2, Copy, Pencil, RefreshCw, Search, Terminal, X } from 'lucide-react'
-import { Logo } from './Logo'
+import { Database, FileCode, FileDiff, FilePen, FolderTree, Lightbulb, Sparkles, Table2, Undo2, Wand2, ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronsDownUp, CircleAlert, CircleCheck, CircleX, Loader2, Copy, Pencil, RefreshCw, Search, Terminal, X } from 'lucide-react'
 import { Conversation, ConversationContent, ConversationScrollButton } from './ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from './ai-elements/message'
 import { Attachment, AttachmentPreview, Attachments } from './ai-elements/attachments'
@@ -25,6 +24,9 @@ import { Shimmer } from './ai-elements/shimmer'
 import { useSse } from '../lib/sse'
 import { activeJob, chatErrorKind, jobStatusLabel, recoveryMessage } from '../lib/chat-recovery'
 import { Card, CardContent } from './ui/card'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
+import { changedFiles, diffOf, editsOf, isFailed, tally, targetOf, type DiffLine, type Tally } from '../lib/chat-turn'
 
 type State = Awaited<ReturnType<typeof getProjectState>>
 
@@ -288,8 +290,12 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
   // every open would be an animation of the page, not of anything happening.
   const settled = useRef(messages.length)
   const last = messages[messages.length - 1]
-  const lastPart = last?.role === 'assistant' ? last.parts[last.parts.length - 1] : undefined
-  const waiting = status === 'submitted' || (status === 'streaming' && !(lastPart?.type === 'text' && lastPart.text.trim()))
+  // The reply still being written: streamed now, or a saved one whose last call never returned and
+  // whose run carries on after a reload. A finished reply that merely happens to be last while a
+  // new turn starts up is not it — that one keeps its folded shape.
+  const lastLive = last?.role === 'assistant' && (streaming || resuming && hasOpenRun(messages))
+  // Finished turns fold to one line; these are the ones opened again.
+  const [openWork, setOpenWork] = useState<Record<string, boolean>>({})
   // A Boris build is the one tool slow enough to deserve its own live panel.
   //
   // The assistant's message is only saved once the turn ends, so a page that reloads mid-build has
@@ -321,53 +327,41 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
               and what it introduces, and with a margin of the header's own on top of it, it read
               as a band of nothing under every turn. Spacing belongs to whoever can see all the
               children, which is why the header no longer carries any of its own. */}
-          {messages.map((m, mi) => (
-            <Message key={m.id} from={m.role} className={`group/msg relative gap-1 ${mi >= settled.current ? 'lb-rise' : ''}`}>
-              {m.role === 'assistant' && (
-                <AgentHeader live={(streaming || resuming) && mi === messages.length - 1}
-                  since={turnStartedAt || runStartedAt || undefined} />
-              )}
-              {/* No empty shell: a turn that has been created but has produced nothing yet would
-                  otherwise render a padded, bordered box with nothing in it, and the status line
-                  below would sit a full inter-message gap away from the name it belongs to. */}
-              {groupParts(m.parts).length > 0 && (
-              <MessageContent className="gap-2">
-                {groupParts(m.parts).map((g, i) => {
-                  if (g.kind === 'text')
-                    return m.role === 'user'
-                      ? <div key={i} className="whitespace-pre-wrap">{withChips(g.text)}</div>
-                      : <MessageResponse key={i}>{g.text}</MessageResponse>
-                  if (g.kind === 'file')
-                    return (
-                      <Attachments key={i} variant="inline">
-                        <Attachment data={{ ...g.part, id: `${m.id}-${i}` }}><AttachmentPreview /></Attachment>
-                      </Attachments>
-                    )
-                  if (g.kind === 'ask')
-                    return <AskCard key={i} part={g.part} answered={mi < messages.length - 1} disabled={streaming} onAnswer={(text) => sendMessage({ text })} />
-                  return <ToolRun key={i} parts={g.parts} undo={{ done: undone, busy: undoing || streaming, run: doUndo }} onFocus={onFocus} onApproval={addToolApprovalResponse}
-                    live={mi === messages.length - 1 ? { projectId, appId } : undefined} />
-                })}
-              </MessageContent>
-              )}
-              {/* Under the name it belongs to, not a gap below the message it belongs to. Only
-                  while nothing else is saying what is happening: a tool call in progress spins
-                  its own row, and a second line under it saying the same thing in other words
-                  was one status too many. This one is for the gaps between — the model deciding
-                  what to do next, or wrapping up. */}
-              {m.role === 'assistant' && mi === messages.length - 1 && streaming && waiting && !buildRunning && !hasOpenRun(messages) && (
-                <Shimmer className="text-sm">{statusFor(t, last)}</Shimmer>
-              )}
-              {m.role === 'assistant' && <TurnCost meta={m.metadata} />}
-              {/* Not while it is being written: the controls sit against the message's bottom
-                  edge, and during a turn that edge is the status line. Copying or retrying a reply
-                  that does not exist yet was never a real action anyway. */}
-              {!(streaming && mi === messages.length - 1) && <MessageActions message={m} disabled={streaming}
-                onCopy={() => navigator.clipboard?.writeText(textOf(m))}
-                onEdit={m.role === 'user' ? () => { setEditing({ id: m.id, text: textOf(m) }); window.dispatchEvent(new CustomEvent('lovbase:replace', { detail: { text: textOf(m) } })) } : undefined}
-                onRetry={m.role === 'assistant' && mi === messages.length - 1 ? () => regenerate() : undefined} />}
-            </Message>
-          ))}
+          {messages.map((m, mi) => {
+            const isLast = mi === messages.length - 1
+            return (
+              <Message key={m.id} from={m.role} className={`group/msg relative gap-1 ${mi >= settled.current ? 'lb-rise' : ''}`}>
+                {m.role === 'user' ? (
+                  <>
+                    {groupParts(m.parts).length > 0 && (
+                      <MessageContent className="gap-2">
+                        {groupParts(m.parts).map((g, i) => g.kind === 'text'
+                          ? <div key={i} className="whitespace-pre-wrap">{withChips(g.text)}</div>
+                          : g.kind === 'file'
+                            ? (
+                              <Attachments key={i} variant="inline">
+                                <Attachment data={{ ...g.part, id: `${m.id}-${i}` }}><AttachmentPreview /></Attachment>
+                              </Attachments>
+                            )
+                            : null)}
+                      </MessageContent>
+                    )}
+                    {!(streaming && isLast) && <MessageActions message={m} disabled={streaming}
+                      onCopy={() => navigator.clipboard?.writeText(textOf(m))}
+                      onEdit={() => { setEditing({ id: m.id, text: textOf(m) }); window.dispatchEvent(new CustomEvent('lovbase:replace', { detail: { text: textOf(m) } })) }} />}
+                  </>
+                ) : (
+                  <AssistantTurn message={m} live={isLast && lastLive} answered={!isLast} streaming={streaming}
+                    open={!!openWork[m.id]} onToggle={() => setOpenWork((o) => ({ ...o, [m.id]: !o[m.id] }))}
+                    status={statusFor(t, m)} since={turnStartedAt || runStartedAt || undefined}
+                    undo={{ done: undone, busy: undoing || streaming, run: doUndo }} onFocus={onFocus} onApproval={addToolApprovalResponse}
+                    build={isLast ? { projectId, appId } : undefined}
+                    onAnswer={(text) => sendMessage({ text })}
+                    onRetry={isLast ? () => regenerate() : undefined} />
+                )}
+              </Message>
+            )
+          })}
           {resuming && !streaming && !creditNotice && jobState?.status !== 'finalizing' && (
             <div className="w-full space-y-2">
               {progress?.text && <MessageResponse>{progress.text}</MessageResponse>}
@@ -383,12 +377,12 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                     const label = toolLabel(t, `tool-${st.tool}`)
                     const building = !st.done && st.tool === 'edit_app'
                     return (
-                      <div key={`${st.tool}-${i}`} className="text-[12px]">
-                        <div className="flex min-h-5 items-center gap-2 min-w-0">
+                      <div key={`${st.tool}-${i}`} className="text-[12.5px]">
+                        <div className="flex min-h-7 items-center gap-2 min-w-0">
                           {st.done
                             ? <Icon className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />
-                            : <Loader2 className="size-3.5 shrink-0 text-fg animate-spin" strokeWidth={1.75} />}
-                          <span className="text-fg-mid leading-5 truncate">{st.done ? label : `${label}…`}</span>
+                            : <Loader2 className="size-3.5 shrink-0 text-fg-dim animate-spin" strokeWidth={1.75} />}
+                          <span className="text-fg-mid truncate">{st.done ? label : `${label}…`}</span>
                         </div>
                         {building && <BorisPanel projectId={projectId} appId={appId} onFocus={onFocus} />}
                       </div>
@@ -398,11 +392,13 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
               ) : null}
               {/* Known jobs have one durable status above the composer. A background job with
                   no chat output (including a queued publish) does not imply a lost connection. */}
-              {!jobState && !progress?.text && !progress?.steps?.length && (
+              {/* The reply on screen already ends on its live line when its run is open; a second
+                  line under it saying "syncing" or "working" was the same news twice. */}
+              {lastLive ? null : !jobState && !progress?.text && !progress?.steps?.length ? (
                 <div className="flex items-center gap-2 text-[12.5px] text-fg-dim">
                   <Loader2 className="size-3.5 animate-spin" /> {t('chat.syncing', 'Syncing task progress…')}
                 </div>
-              )}
+              ) : <LiveLine status={t('chat.working', 'Working')} since={runStartedAt || undefined} />}
             </div>
           )}
           {/* What is happening, for as long as nothing else on screen says it.
@@ -417,8 +413,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
               could name. Wearing the same shape, the only thing that changes is what is inside. */}
           {streaming && last?.role !== 'assistant' && (
             <Message from="assistant" className="group/msg relative gap-1">
-              <AgentHeader live since={turnStartedAt || undefined} />
-              {waiting && !buildRunning && <Shimmer className="text-sm">{statusFor(t, last)}</Shimmer>}
+              <LiveLine status={statusFor(t)} since={turnStartedAt || undefined} />
             </Message>
           )}
           {checking && !creditNotice && <p role="status" className="text-[12.5px] text-fg-dim">{t('chat.checking', 'Checking task status…')}</p>}
@@ -463,7 +458,10 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
             </Card>
           )}
           {error && !creditNotice && !tooBusy(error) && !restarting(error) && chatErrorKind(error) !== 'conflict' && (
-            <div className="pl-3.5 border-l border-warn/60 text-[12.5px] text-fg-mid">{error.message}</div>
+            <div className="flex min-h-7 items-start gap-2 py-1 text-[12.5px]">
+              <CircleAlert className="mt-px size-3.5 shrink-0 text-warn" />
+              <span className="flex-1 whitespace-pre-wrap break-words text-fg-mid">{error.message}</span>
+            </div>
           )}
           <SheetsWorkspace projectId={projectId} appId={appId} seed={sheetInput?.url}
             seedKey={sheetPart && isStaticToolUIPart(sheetPart) ? sheetPart.toolCallId : undefined}
@@ -477,7 +475,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
           {/* While a turn streams, the transcript already shows what is running; this line is for
               what it cannot show — waiting in the queue, starting, finishing, failing, publishing. */}
           {jobState && !creditNotice && jobState.status !== 'succeeded'
-            && !(streaming && jobState.status === 'running' && jobState.operation !== 'publish') && (
+            && !((streaming || resuming) && jobState.status === 'running' && jobState.operation !== 'publish') && (
             <div className="mb-2 flex items-center gap-2 px-1 text-[12px] text-fg-dim">
               {['failed', 'interrupted', 'cancelled'].includes(jobState.status)
                 ? <CircleX className="size-3.5 text-red-600" />
@@ -692,18 +690,16 @@ function mergedResults(parts: ToolUIPart[]): ToolUIPart[] {
 }
 
 /** One run of tool calls: a text progress line, expandable into plain text steps; results as text below. */
-function ToolRun({ parts, undo, onFocus, onApproval, live }: {
+function ToolRun({ parts, undo, onFocus, onApproval, live, showResults = true }: {
   parts: ToolUIPart[]; undo: Undo
   onApproval: (response: { id: string; approved: boolean }) => void
   onFocus?: (pane: Pane, file?: string) => void
   /** Where a running build shows its work; only the turn on screen has one. */
   live?: { projectId: string; appId: string }
+  /** A finished turn shows its results once, under its reply, folded steps or not. */
+  showResults?: boolean
 }) {
-  // A result is something that happened. `ok: false` is not one, whatever else the output carries:
-  // the step row already says it failed, and a card under it announcing a finished interface is
-  // the transcript arguing with itself.
-  const results = parts.filter((p) => (isSchemaChange(p) || p.type === 'tool-edit_app')
-    && p.state === 'output-available' && !(p.output as any)?.error && (p.output as any)?.ok !== false)
+  const results = showResults ? parts.filter(isResult) : []
   const runningId = parts.find(isRunning)?.toolCallId
   /**
    * One step open at a time, and by default it is the one that is happening.
@@ -725,7 +721,7 @@ function ToolRun({ parts, undo, onFocus, onApproval, live }: {
   if (parts.length === 0 && results.length === 0) return null
   return (
     <div className="space-y-2 w-full">
-      <div className="space-y-1">
+      <div>
         {parts.map((p) => (
           <ToolStep key={p.toolCallId} part={p} onFocus={onFocus} live={live} onApproval={onApproval}
             open={openId === p.toolCallId}
@@ -744,6 +740,14 @@ const firstLine = (sql: string) => {
 }
 
 const isRunning = (p: ToolUIPart) => p.state !== 'output-available' && p.state !== 'output-error'
+
+/**
+ * A result is something that happened. `ok: false` is not one, whatever else the output carries:
+ * the step row already says it failed, and a card under it announcing a finished interface is the
+ * transcript arguing with itself.
+ */
+const isResult = (p: ToolUIPart) => (isSchemaChange(p) || p.type === 'tool-edit_app')
+  && p.state === 'output-available' && !(p.output as any)?.error && (p.output as any)?.ok !== false
 
 const STEP_ICON: Record<string, typeof Database> = {
   'tool-get_schema': Database, 'tool-propose_schema': Wand2, 'tool-query': Table2, 'tool-load_skill': Lightbulb,
@@ -765,9 +769,9 @@ function focusFor(part: ToolUIPart): { pane: Pane; file?: string } | null {
   }
 }
 
-/** One expanded tool step as a text line: icon, label, summary. The line opens the matching pane; ⌄ shows raw output inline. */
 /**
- * One step: a line that says what is being done, and — while it is the step in hand — its working.
+ * One step: its icon, what it does, its subject, its state (a spinner, a cross, the lines it
+ * changed). Pressed, it opens in place: an edit as its diff, anything else as what it returned.
  *
  * The line is the same whether it is running or finished, so the timeline does not reflow as steps
  * complete. What changes is the icon, and whether the detail beneath it is showing.
@@ -781,35 +785,42 @@ function ToolStep({ part, onFocus, onApproval, open, onToggle, live }: {
   const t = useT()
   const out = part.output as any
   const label = toolLabel(t, part.type)
-  const sub = summarize(t, part)
+  const target = targetOf(part)
   const Icon = STEP_ICON[part.type] ?? Database
-  const target = focusFor(part)
+  const focus = focusFor(part)
   const running = isRunning(part)
+  const failed = isFailed(part)
   // A build's working is the panel: its own steps, and the code arriving a character at a time.
-  // Everything else shows what it returned.
+  // Everything else shows what it returned, and an edit what it changed.
   const boris = running && part.type === 'tool-edit_app' && live
-  const hasDetail = boris || !!out
+  const hasDetail = boris || !!out || editsOf(part).length > 0
+  const [added, removed] = changedFiles([part]).reduce(([a, r], f) => [a + f.added, r + f.removed], [0, 0])
+  const error: string | undefined = out?.error ? String(out.error) : part.state === 'output-error' ? (part as any).errorText : undefined
+  // What the step found, when the row does not already say it: a file step's subject is its file.
+  const sub = running || error || FILE_STEPS.has(part.type) ? '' : summarize(t, part)
+  const act = () => (hasDetail ? onToggle() : focus && onFocus?.(focus.pane, focus.file))
   return (
-    <div className="text-[12px] animate-in fade-in duration-300">
-      <div className="group flex min-h-5 items-center gap-2 min-w-0">
-        {running
-          ? <Loader2 className="size-3.5 shrink-0 text-fg animate-spin" strokeWidth={1.75} />
-          : <Icon className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />}
-        <button onClick={() => (hasDetail ? onToggle() : target && onFocus?.(target.pane, target.file))}
-          className="min-w-0 text-fg-mid hover:text-fg cursor-pointer text-left leading-5 truncate">
-          {running ? `${label}…` : label}
-          {sub && !running ? <span className="text-fg-dim"> · {sub}</span> : ''}
-          {out?.error ? <span className="text-warn"> · {String(out.error).slice(0, 80)}</span> : ''}
+    <div className="text-[12.5px] animate-in fade-in duration-300">
+      <div className={`group -mx-2 flex min-h-7 min-w-0 items-center rounded-md pr-2 hover:bg-panel-2 ${open ? 'bg-panel-2' : ''}`}>
+        <button type="button" onClick={act} aria-expanded={hasDetail ? open : undefined}
+          className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-md pl-2 text-left cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
+          {running
+            ? <Loader2 className="size-3.5 shrink-0 text-fg-dim animate-spin" strokeWidth={1.75} />
+            : <Icon className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />}
+          <span className="shrink-0 text-fg-mid group-hover:text-fg">{running ? `${label}…` : label}</span>
+          {target && <span className="size-[3px] shrink-0 rounded-full bg-fg-dim/60" />}
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg-dim" title={target || undefined}>{target}</span>
+          {error
+            ? <span className="max-w-[45%] truncate text-warn" title={error}>{error}</span>
+            : sub ? <span className="max-w-[40%] shrink-0 truncate text-[11.5px] text-fg-dim">{sub}</span> : null}
+          {failed ? <X className="size-3.5 shrink-0 text-warn" /> : <Lines added={added} removed={removed} />}
+          {hasDetail && <ChevronDown className={`size-3.5 shrink-0 text-fg-dim transition-transform ${open ? 'rotate-180' : ''}`} />}
         </button>
-        {target && onFocus && (
-          <button onClick={() => onFocus(target.pane, target.file)} title={t('chat.openRight', 'Open on the right')}
-            className="shrink-0 opacity-0 group-hover:opacity-100 text-fg-dim hover:text-fg cursor-pointer">
-            <ArrowUpRight className="size-3" />
-          </button>
-        )}
-        {hasDetail && (
-          <button onClick={onToggle} className="ml-auto shrink-0 text-fg-dim hover:text-fg-mid cursor-pointer">
-            <ChevronDown className={`size-3 transition-transform ${open ? 'rotate-180' : ''}`} />
+        {focus && onFocus && (
+          <button type="button" onClick={() => onFocus(focus.pane, focus.file)} title={t('chat.openRight', 'Open on the right')}
+            aria-label={t('chat.openRight', 'Open on the right')}
+            className="ml-1.5 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-fg-dim hover:text-fg cursor-pointer">
+            <ArrowUpRight className="size-3.5" />
           </button>
         )}
       </div>
@@ -827,8 +838,331 @@ function ToolStep({ part, onFocus, onApproval, open, onToggle, live }: {
           </div>
         </div>
       )}
-      {open && !boris && out && (
-        <div className="mt-1 pl-5.5 text-fg-dim"><ToolOutputView type={part.type} input={part.input} output={out} /></div>
+      {open && !boris && hasDetail && (
+        <div className="mt-1 mb-2 pl-5.5"><StepDetail part={part} /></div>
+      )}
+    </div>
+  )
+}
+
+/** Steps whose subject is a file: the row names it, so a count of files beside it says nothing more. */
+const FILE_STEPS = new Set(['tool-read_app_files', 'tool-edit_app_files', 'tool-read_app_file', 'tool-write_app_file', 'tool-edit_app_file', 'tool-read_reference'])
+
+/** An open step: an edit as the lines it changed, anything else as what it returned. */
+function StepDetail({ part }: { part: ToolUIPart }) {
+  const t = useT()
+  const files = editsOf(part)
+  const out = part.output as any
+  // An edit that went through is its diff; one that did not also shows why.
+  const showOutput = !!out && (!files.length || isFailed(part))
+  return (
+    <div className="space-y-2">
+      {files.map((f, i) => <DiffPanel key={`${f.path}-${i}`} path={f.path} edits={f.edits} content={f.content} />)}
+      {showOutput && (
+        <Panel title={t('chat.step.output', 'Output')} copy={typeof out === 'string' ? out : JSON.stringify(out, null, 2)}>
+          <div className="px-3 py-2 text-fg-dim"><ToolOutputView type={part.type} input={part.input} output={out} /></div>
+        </Panel>
+      )}
+    </div>
+  )
+}
+
+/** Part of a step's detail on a panel of its own: a title and a copy button over what it holds. */
+function Panel({ title, copy, children }: { title: string; copy?: string; children: React.ReactNode }) {
+  const t = useT()
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="overflow-hidden rounded-lg border border-edge bg-panel">
+      <div className="flex h-7 items-center gap-2 border-b border-edge pl-3 pr-1">
+        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-fg-dim">{title}</span>
+        {copy !== undefined && (
+          <button type="button" title={copied ? t('chat.copied', 'Copied') : t('chat.copy', 'Copy')} aria-label={t('chat.copy', 'Copy')}
+            onClick={() => { void navigator.clipboard?.writeText(copy); setCopied(true); setTimeout(() => setCopied(false), 1200) }}
+            className="grid size-6 place-items-center rounded-md text-fg-dim hover:bg-panel-2 hover:text-fg cursor-pointer">
+            {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+          </button>
+        )}
+      </div>
+      <div className="max-h-80 overflow-auto">{children}</div>
+    </div>
+  )
+}
+
+/** Past this many lines a diff stops: the file itself is a press away on the right. */
+const DIFF_LINES = 400
+
+function DiffPanel({ path, edits, content }: { path: string; edits: { find: string; replace: string }[]; content?: string }) {
+  const t = useT()
+  const lines: DiffLine[] = content !== undefined
+    ? content.split('\n').map((text) => ({ kind: 'add', text }))
+    : edits.flatMap((e, i) => [...(i > 0 ? [{ kind: 'gap', text: '' } as DiffLine] : []), ...diffOf(e.find, e.replace)])
+  const shown = lines.slice(0, DIFF_LINES)
+  return (
+    <Panel title={path} copy={content ?? edits.map((e) => e.replace).join('\n\n')}>
+      <div className="py-1 font-mono text-[11.5px] leading-[18px]">
+        {shown.map((line, i) => line.kind === 'gap'
+          ? <div key={i} className="px-3 text-fg-dim/60 select-none">⋯</div>
+          : (
+            <div key={i} className={`flex px-3 whitespace-pre-wrap break-words ${line.kind === 'add' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : line.kind === 'del' ? 'bg-red-500/10 text-red-700 dark:text-red-300' : 'text-fg-dim'}`}>
+              <span className="w-4 shrink-0 select-none opacity-60">{line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' '}</span>
+              <span className="min-w-0 flex-1">{line.text || ' '}</span>
+            </div>
+          ))}
+        {lines.length > DIFF_LINES && <div className="px-3 text-fg-dim">{t('chat.step.more', '{n} more lines').replace('{n}', String(lines.length - DIFF_LINES))}</div>}
+      </div>
+    </Panel>
+  )
+}
+
+/** Lines gained and lost, green and red; nothing at all when neither. */
+function Lines({ added, removed }: { added: number; removed: number }) {
+  if (added + removed === 0) return null
+  return (
+    <span className="flex shrink-0 gap-1 font-mono text-[11px] tabular-nums">
+      {added > 0 && <span className="text-emerald-600 dark:text-emerald-400">+{added}</span>}
+      {removed > 0 && <span className="text-red-600 dark:text-red-400">−{removed}</span>}
+    </span>
+  )
+}
+
+/**
+ * One reply, as a finished turn reads: its work folded to one line at the top, the answer, what it
+ * produced (schema changes, the interface, the files it changed), and a quiet foot saying what it
+ * took. While it is still being written it shows every step as it happens, and one live line at
+ * the end saying what it is doing now and for how long — the only place that says so.
+ */
+function AssistantTurn({ message, live, answered, streaming, open, onToggle, status, since, undo, onFocus, onApproval, build, onAnswer, onRetry }: {
+  message: UIMessage; live: boolean; answered: boolean; streaming: boolean
+  open: boolean; onToggle: () => void
+  status: string; since?: number
+  undo: Undo
+  onFocus?: (pane: Pane, file?: string) => void
+  onApproval: (response: { id: string; approved: boolean }) => void
+  build?: { projectId: string; appId: string }
+  onAnswer: (text: string) => void
+  onRetry?: () => void
+}) {
+  const groups = groupParts(message.parts)
+  const tools = groups.flatMap((g) => (g.kind === 'tools' ? g.parts : []))
+  const foldable = !live && tools.length > 0
+  // The answer is the last thing it said; what it said on the way there is part of the work.
+  let answer = -1
+  if (foldable) for (let i = groups.length - 1; i >= 0; i--) if (groups[i].kind === 'text') { answer = i; break }
+  const folded = (g: Group, i: number) => foldable && (g.kind === 'tools' || (g.kind === 'text' && i !== answer))
+  const render = (g: Group, i: number) => {
+    if (g.kind === 'text') return <MessageResponse key={i}>{g.text}</MessageResponse>
+    if (g.kind === 'file')
+      return (
+        <Attachments key={i} variant="inline">
+          <Attachment data={{ ...g.part, id: `${message.id}-${i}` }}><AttachmentPreview /></Attachment>
+        </Attachments>
+      )
+    if (g.kind === 'ask') return <AskCard key={i} part={g.part} answered={answered} disabled={streaming} onAnswer={onAnswer} />
+    return <ToolRun key={i} parts={g.parts} undo={undo} onFocus={onFocus} onApproval={onApproval} live={build} showResults={!foldable} />
+  }
+  const work = groups.flatMap((g, i) => (folded(g, i) ? [render(g, i)] : []))
+  const rest = groups.flatMap((g, i) => (folded(g, i) ? [] : [render(g, i)]))
+  const results = foldable ? mergedResults(tools.filter(isResult)) : []
+  return (
+    <>
+      {foldable && <WorkLine tools={tools} meta={message.metadata} open={open} onToggle={onToggle} />}
+      {foldable && open && work.length > 0 && <div className="ml-[7px] space-y-2 border-l border-edge pb-1 pl-3">{work}</div>}
+      {rest.length > 0 && <MessageContent className="gap-2">{rest}</MessageContent>}
+      {results.map((p, i) => <ResultCard key={i} part={p} undo={undo} />)}
+      {foldable && <ChangesCard tools={tools} onFocus={onFocus} />}
+      {live
+        ? <LiveLine status={status} since={since} />
+        : <TurnFooter message={message} tools={tools} disabled={streaming} onRetry={onRetry} />}
+    </>
+  )
+}
+
+/** "Read 3 files, edited 2 files, ran 1 command", in the reader's language. */
+function describeWork(t: T, tl: Tally): string {
+  const say = (key: string, one: string, many: string, n: number) =>
+    n === 1 ? t(`${key}1`, one) : t(key, many).replace('{n}', String(n))
+  const parts = [
+    tl.read && say('chat.work.read', 'read 1 file', 'read {n} files', tl.read),
+    tl.edited && say('chat.work.edited', 'edited 1 file', 'edited {n} files', tl.edited),
+    tl.searched && say('chat.work.searched', 'searched once', 'searched {n} times', tl.searched),
+    tl.sql && say('chat.work.sql', 'ran 1 query', 'ran {n} queries', tl.sql),
+    tl.schema && say('chat.work.schema', 'changed the schema', 'changed the schema {n} times', tl.schema),
+    tl.commands && say('chat.work.commands', 'ran 1 command', 'ran {n} commands', tl.commands),
+    tl.builds && say('chat.work.builds', 'generated the interface', 'generated the interface {n} times', tl.builds),
+    tl.other && say('chat.work.other', '1 other step', '{n} other steps', tl.other),
+    tl.failed && t('chat.work.failed', '{n} failed').replace('{n}', String(tl.failed)),
+  ].filter((p): p is string => !!p)
+  const text = parts.join(t('chat.work.sep', ', '))
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+const tookLabel = (t: T, ms: number) => t('chat.work.took', 'Took {d}').replace('{d}', took(ms))
+
+/** A finished turn's work, one line: what it took, what it did, the lines it changed. Pressed, its steps. */
+function WorkLine({ tools, meta, open, onToggle }: { tools: ToolUIPart[]; meta: unknown; open: boolean; onToggle: () => void }) {
+  const t = useT()
+  const tl = tally(tools)
+  const ms = (meta as TurnMeta | undefined)?.ms
+  const [added, removed] = changedFiles(tools).reduce(([a, r], f) => [a + f.added, r + f.removed], [0, 0])
+  const Icon = tl.failed > 0 ? CircleAlert : CircleCheck
+  return (
+    <button type="button" onClick={onToggle} aria-expanded={open}
+      className="group/work -mx-2 flex min-h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 text-left text-[12.5px] select-none cursor-pointer hover:bg-panel-2">
+      <Icon className={`size-3.5 shrink-0 ${tl.failed > 0 ? 'text-warn' : 'text-fg-dim'}`} strokeWidth={1.75} />
+      {ms ? <><span className="shrink-0 tabular-nums text-fg-mid group-hover/work:text-fg">{tookLabel(t, ms)}</span><span className="shrink-0 text-fg-dim">·</span></> : null}
+      <span className="min-w-0 truncate text-fg-dim group-hover/work:text-fg-mid">{describeWork(t, tl)}</span>
+      <Lines added={added} removed={removed} />
+      <ChevronRight className={`size-3.5 shrink-0 text-fg-dim transition-transform ${open ? 'rotate-90' : ''}`} />
+    </button>
+  )
+}
+
+/** While a turn runs, at its end: what it is doing, and for how long. The one live status on screen. */
+function LiveLine({ status, since }: { status: string; since?: number }) {
+  return (
+    <output className="flex min-h-7 items-center gap-2 text-[12.5px]">
+      <Loader2 className="size-3.5 shrink-0 animate-spin text-fg-dim" strokeWidth={1.75} />
+      <Shimmer as="span" className="min-w-0 truncate text-[12.5px]">{status}</Shimmer>
+      <Elapsed since={since} />
+    </output>
+  )
+}
+
+/** How many files a turn's card lists before the rest are left to the code pane. */
+const CHANGES_SHOWN = 8
+
+/** What a finished turn changed in the code, under its reply: folded, a count; opened, each file. */
+function ChangesCard({ tools, onFocus }: { tools: ToolUIPart[]; onFocus?: (pane: Pane, file?: string) => void }) {
+  const t = useT()
+  const files = changedFiles(tools)
+  if (!files.length) return null
+  const added = files.reduce((n, f) => n + f.added, 0)
+  const removed = files.reduce((n, f) => n + f.removed, 0)
+  const title = files.length === 1
+    ? t('chat.work.changed1', 'Changed 1 file')
+    : t('chat.work.changed', 'Changed {n} files').replace('{n}', String(files.length))
+  return (
+    <Collapsible className="mt-1 rounded-xl border border-edge bg-panel">
+      <CollapsibleTrigger className="group/changes flex h-9 w-full items-center gap-2 rounded-xl px-3 text-left cursor-pointer hover:bg-panel-2">
+        <FileDiff className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />
+        <span className="text-[12.5px] font-medium text-fg">{title}</span>
+        <Lines added={added} removed={removed} />
+        <span className="flex-1" />
+        <ChevronDown className="size-3.5 shrink-0 text-fg-dim transition-transform group-data-[panel-open]/changes:rotate-180" />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="border-t border-edge p-1">
+          {files.slice(0, CHANGES_SHOWN).map((f) => {
+            const at = f.path.lastIndexOf('/')
+            return (
+              <button key={f.path} type="button" onClick={() => onFocus?.('code', f.path)} title={f.path}
+                className="flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left cursor-pointer hover:bg-panel-2">
+                <FileCode className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />
+                <span className="max-w-[60%] shrink truncate text-[12.5px] text-fg">{f.path.slice(at + 1)}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-fg-dim">{at > 0 ? f.path.slice(0, at) : ''}</span>
+                <Lines added={f.added} removed={f.removed} />
+              </button>
+            )
+          })}
+          {files.length > CHANGES_SHOWN && onFocus && (
+            <button type="button" onClick={() => onFocus('code')}
+              className="flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-fg-mid hover:text-fg cursor-pointer">
+              {t('chat.work.moreFiles', 'The other {n} files are in the code pane').replace('{n}', String(files.length - CHANGES_SHOWN))}
+              <ChevronRight className="size-3.5" />
+            </button>
+          )}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+/**
+ * The foot of a finished reply: what the turn took, quietly ("Took 50s · 6 steps · 7 credits"),
+ * pressed for the whole of it; the time it ended; and, under the pointer, copy and regenerate.
+ * The model, tokens and the credit breakdown are there for whoever goes looking.
+ */
+function TurnFooter({ message, tools, disabled, onRetry }: { message: UIMessage; tools: ToolUIPart[]; disabled: boolean; onRetry?: () => void }) {
+  const t = useT()
+  const [copied, setCopied] = useState(false)
+  const m = (message.metadata ?? {}) as TurnMeta
+  const steps = tally(tools).steps
+  const cost = typeof m.credits !== 'number' ? null
+    : m.byok && !m.credits ? t('chat.cost.byok', 'Own model · no credits')
+    : m.credits > 0 ? t('chat.cost.credits', '{n} credits').replace('{n}', String(m.credits)) : null
+  const stats = [
+    m.ms ? tookLabel(t, m.ms) : null,
+    steps ? (steps === 1 ? t('chat.work.steps1', '1 step') : t('chat.work.steps', '{n} steps').replace('{n}', String(steps))) : null,
+    cost,
+  ].filter((s): s is string => !!s)
+  const text = textOf(message)
+  if (!stats.length && !text && !m.at) return null
+  return (
+    <div className="flex min-h-6 items-center gap-1.5 text-[11.5px] text-fg-dim">
+      {stats.length > 0 && (
+        <Popover>
+          <PopoverTrigger className="-mx-1.5 flex h-6 items-center gap-1 rounded-md px-1.5 tabular-nums cursor-pointer hover:bg-panel-2 hover:text-fg-mid data-[popup-open]:bg-panel-2">
+            {stats.join(' · ')}
+            <ChevronDown className="size-3" />
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-[min(380px,calc(100vw-2rem))] p-3">
+            <TurnTrace tools={tools} meta={m} stats={stats.join(' · ')} />
+          </PopoverContent>
+        </Popover>
+      )}
+      {m.at ? <span className="tabular-nums text-fg-dim/70">{clockOf(m.at)}</span> : null}
+      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
+        {text && (
+          <IconBtn title={copied ? t('chat.copied', 'Copied') : t('chat.copy', 'Copy')} onClick={() => { void navigator.clipboard?.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1200) }}>
+            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          </IconBtn>
+        )}
+        {onRetry && <IconBtn title={t('chat.retry', 'Regenerate')} onClick={onRetry} disabled={disabled}><RefreshCw className="size-3.5" /></IconBtn>}
+      </div>
+    </div>
+  )
+}
+
+/** The whole of a turn: its figures, the kinds of step it took, then each step in order. */
+function TurnTrace({ tools, meta: m, stats }: { tools: ToolUIPart[]; meta: TurnMeta; stats: string }) {
+  const t = useT()
+  const tokens = (m.inTokens ?? 0) + (m.outTokens ?? 0)
+  const detail = [
+    m.model, m.tier,
+    tokens ? t('chat.cost.tokens', '{in} in / {out} out tokens').replace('{in}', String(m.inTokens ?? 0)).replace('{out}', String(m.outTokens ?? 0)) : null,
+    m.requests !== undefined ? t('chat.cost.requests', '{n} model requests').replace('{n}', String(m.requests)) : null,
+    m.cachedTokens !== undefined ? t('chat.cost.cached', '{n} cached input tokens').replace('{n}', String(m.cachedTokens)) : null,
+    m.modelCredits !== undefined ? t('chat.cost.breakdown', 'Model {model} / sandbox {sandbox} credits').replace('{model}', String(m.modelCredits)).replace('{sandbox}', String(m.containerCredits ?? 0)) : null,
+    m.unmeasuredRequests ? t('chat.cost.unmeasured', '{n} requests have no usage data').replace('{n}', String(m.unmeasuredRequests)) : null,
+    m.usageSummaryUnavailable ? t('chat.cost.unavailable', 'Detailed usage is unavailable') : null,
+  ].filter((s): s is string => !!s)
+  const steps = tools.filter((p) => p.type !== 'tool-ask_user')
+  return (
+    <div className="flex flex-col gap-2 text-[12px]">
+      <div className="flex items-baseline gap-2">
+        <span className="font-medium text-fg">{t('chat.work.thisTurn', 'This turn')}</span>
+        <span className="ml-auto tabular-nums text-fg-dim">{stats}</span>
+      </div>
+      {steps.length > 0 && <p className="text-fg-mid">{describeWork(t, tally(steps))}</p>}
+      {detail.length > 0 && <p className="text-[11.5px] leading-[18px] text-fg-dim">{detail.join(' · ')}</p>}
+      {steps.length > 0 && (
+        <>
+          <div className="h-px bg-edge" />
+          <ol className="flex max-h-72 flex-col overflow-y-auto">
+            {steps.map((p) => {
+              const Icon = STEP_ICON[p.type] ?? Database
+              const target = targetOf(p)
+              return (
+                <li key={p.toolCallId} className="flex h-6 min-w-0 items-center gap-2">
+                  <Icon className="size-3 shrink-0 text-fg-dim" strokeWidth={1.75} />
+                  <span className="shrink-0 text-[11.5px] text-fg-mid">{toolLabel(t, p.type)}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-fg-dim">{target}</span>
+                  {isFailed(p) && <X className="size-3 shrink-0 text-warn" />}
+                </li>
+              )
+            })}
+          </ol>
+        </>
       )}
     </div>
   )
@@ -1016,76 +1350,6 @@ const textOf = (m: UIMessage) => m.parts.filter((p) => p.type === 'text').map((p
 type TurnMeta = { credits?: number; ms?: number; byok?: boolean; tier?: string; model?: string; inTokens?: number; outTokens?: number; at?: number; requests?: number; cachedTokens?: number; modelCredits?: number; containerCredits?: number; unmeasuredRequests?: number; usageSummaryUnavailable?: boolean }
 
 /**
- * The receipt for the answer, under the answer.
- *
- * Credits are metered — a question costs a couple, a ten-step build costs fifty — so without this
- * the only way to find out what a turn cost was the account page the next day, by which time it is
- * a number with no memory attached to it. One quiet bar: how long it took, what answered, what it
- * cost. Only facts the turn actually reports appear; a field the server did not send is left out
- * rather than shown empty, so the bar never pads itself with blanks.
- */
-function TurnCost({ meta }: { meta: unknown }) {
-  const t = useT()
-  const m = (meta ?? {}) as TurnMeta
-  if (typeof m.credits !== 'number' && typeof m.ms !== 'number') return null
-  const tokens = (m.inTokens ?? 0) + (m.outTokens ?? 0)
-  const cost = typeof m.credits !== 'number' ? null
-    : m.byok && !m.credits ? t('chat.cost.byok', 'Own model · no credits')
-    : m.credits > 0 ? t('chat.cost.credits', '{n} credits').replace('{n}', String(m.credits)) : null
-  // Tokens and tier are the detail behind the two numbers on the bar, not a third and fourth
-  // column: they belong to whoever goes looking for them.
-  const detail = [m.model, m.tier, tokens ? `${m.inTokens} in / ${m.outTokens} out tokens` : null,
-    m.requests !== undefined ? t('chat.cost.requests', '{n} model requests').replace('{n}', String(m.requests)) : null,
-    m.cachedTokens !== undefined ? t('chat.cost.cached', '{n} cached input tokens').replace('{n}', String(m.cachedTokens)) : null,
-    m.modelCredits !== undefined ? t('chat.cost.breakdown', 'Model {model} / sandbox {sandbox} credits').replace('{model}', String(m.modelCredits)).replace('{sandbox}', String(m.containerCredits ?? 0)) : null,
-    m.unmeasuredRequests ? t('chat.cost.unmeasured', '{n} requests have no usage data').replace('{n}', String(m.unmeasuredRequests)) : null,
-    m.usageSummaryUnavailable ? t('chat.cost.unavailable', 'Detailed usage is unavailable') : null]
-    .filter(Boolean).join(' · ')
-  const cells: { key: string; node: React.ReactNode }[] = [
-    m.ms ? { key: 'took', node: <span className="inline-flex items-center gap-1"><Clock className="size-3" strokeWidth={2} />{took(m.ms)}</span> } : null,
-    m.model ? { key: 'model', node: <span className="truncate max-w-[180px]">{m.model}</span> } : null,
-    cost ? { key: 'cost', node: <span>{cost}</span> } : null,
-    // Last and quietest: the time of day is orientation, not a figure.
-    m.at ? { key: 'at', node: <span className="text-fg-dim/70">{clockOf(m.at)}</span> } : null,
-  ].filter((c) => c !== null)
-  if (!cells.length) return null
-  return (
-    <div className="mt-1.5 inline-flex items-center gap-2 rounded-full border border-edge bg-panel px-2.5 py-1
-                    text-[11.5px] text-fg-dim tabular-nums max-w-full" title={detail || undefined}>
-      {cells.map((cell, i) => (
-        <Fragment key={cell.key}>
-          {i > 0 && <span className="h-3 w-px bg-edge shrink-0" />}
-          {cell.node}
-        </Fragment>
-      ))}
-    </div>
-  )
-}
-
-/**
- * Who is answering, over their answer.
- *
- * Every reply used to arrive unsigned — text appearing under the question with nothing saying it
- * came from anyone — and the only clock belonged to the build panel, so a turn that was thinking
- * rather than building showed no sign of life at all. One name, one face, one clock, on every
- * assistant turn and on the gap before the first token arrives.
- *
- * The mark is the product's own for now. Boris is the name the agent already carries everywhere
- * else in the product, and it should go on saying the same thing here.
- */
-function AgentHeader({ live, since }: { live?: boolean; since?: number }) {
-  return (
-    <div className="flex items-center gap-2">
-      <span className="size-5 shrink-0 grid place-items-center rounded-full border border-edge bg-panel-2 text-fg-mid">
-        <Logo size={12} />
-      </span>
-      <span className="text-[12.5px] font-medium text-fg">Boris</span>
-      {live && <div className="ml-auto"><Elapsed since={since} /></div>}
-    </div>
-  )
-}
-
-/**
  * A clock that ticks while something is running. Rendered only for live work: a reloaded
  * transcript knows what a finished turn cost and how long it took, but not when a step began.
  */
@@ -1115,34 +1379,26 @@ function took(ms: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
 }
 
-function MessageActions({ message, disabled, onCopy, onEdit, onRetry }: {
+/** Copy and edit, over the bottom corner of one's own message. A reply's live in its foot instead. */
+function MessageActions({ message, disabled, onCopy, onEdit }: {
   message: UIMessage; disabled: boolean
-  onCopy: () => void; onEdit?: () => void; onRetry?: () => void
+  onCopy: () => void; onEdit?: () => void
 }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
   if (!textOf(message)) return null
-  const mine = message.role === 'user'
   return (
     /**
-     * Over its own message, never between two of them.
-     *
-     * Positioned below, these controls needed a gap held open for them, so every pair of messages
-     * paid permanently for something only visible under a cursor — and made narrower, they started
-     * covering the row beneath instead. Neither is a choice a reader should be subject to. They sit
-     * inside the message now, where the only thing they can ever overlap belongs to the message
-     * they act on — and for a reply, at the top right, which is the header's empty end once the
-     * turn is over. At the bottom they landed on the receipt bar, and a copy button sitting on
-     * top of the clock looked like neither.
+     * Over its own message, never between two of them: positioned below, these controls needed a
+     * gap held open for them, so every pair of messages paid for something only visible under a
+     * cursor. Inside the message, the only thing they can overlap belongs to the message they act on.
      */
-    <div className={`absolute z-10 flex items-center gap-0.5 rounded-lg bg-ink/85 backdrop-blur-sm
-                     opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 transition-opacity
-                     ${mine ? 'bottom-0 right-0' : 'top-0 right-0'}`}>
+    <div className="absolute bottom-0 right-0 z-10 flex items-center gap-0.5 rounded-lg bg-ink/85 backdrop-blur-sm
+                    opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 transition-opacity">
       <IconBtn title={copied ? t('chat.copied', 'Copied') : t('chat.copy', 'Copy')} onClick={() => { onCopy(); setCopied(true); setTimeout(() => setCopied(false), 1200) }}>
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
       </IconBtn>
       {onEdit && <IconBtn title={t('chat.edit', 'Edit and resend')} onClick={onEdit} disabled={disabled}><Pencil className="size-3.5" /></IconBtn>}
-      {onRetry && <IconBtn title={t('chat.retry', 'Regenerate')} onClick={onRetry} disabled={disabled}><RefreshCw className="size-3.5" /></IconBtn>}
     </div>
   )
 }

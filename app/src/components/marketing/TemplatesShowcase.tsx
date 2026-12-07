@@ -15,7 +15,7 @@ export function TemplatesShowcase() {
       <Container className="py-24 sm:py-28">
         <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
           <div className="max-w-xl">
-            <h2 className="font-serif text-[32px] sm:text-[40px] leading-[1.15]">
+            <h2 className="font-serif text-[32px] sm:text-[40px] leading-[1.15] text-balance">
               {t('mk.templates.title', 'Or start from an app that already works')}
             </h2>
             <p className="text-[16px] leading-[1.7] text-fg-mid mt-4">

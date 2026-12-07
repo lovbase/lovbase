@@ -7,6 +7,7 @@ Stack (already installed — just use it):
 - Tailwind CSS v4 + **shadcn/ui** (Base UI build), components in `src/components/ui/`: button, card, input, table, badge, dialog, select, tabs, textarea, label, separator, dropdown-menu, sheet, skeleton, checkbox, switch, tooltip, empty. Anything missing: `npx shadcn@latest add <name>`
 - Icons from `lucide-react`; the `cn()` helper is in `src/lib/utils.ts`
 - Data only ever through `sql()` (SQLite, rows only) and `schema()` in `src/lib/lovbase.ts`; the `IR / Entity / Field` types are there too
+- Who is signed in: `useMember()` in `src/lib/member-gate.tsx` (see rule 7)
 
 Component library convention (required):
 Prefer the installed component library for all UI controls. Reuse `src/components/ui/` first; add a missing shadcn component when needed. Dropdown selectors must use `Select` or `Combobox`, and action menus must use `DropdownMenu`. Never render a browser-native `<select>` or recreate these interactions with plain elements. Preserve accessible labels, keyboard navigation, required validation and disabled states.
@@ -20,9 +21,10 @@ Hard rules:
 1. Do not add a backend, do not connect to the database directly, do not bring in an ORM or a state library. All data access goes through `sql()`, with `$1, $2` parameters.
 2. Run `lovbase schema` first to see the tables and fields (`dbName` is what SQL uses; `name` is the display label). A `link` field holds the target row's `id`; a `select` field's allowed values are in `options`.
 3. The database is SQLite. Booleans are stored and returned as 0/1 (compare with `= 1`, and convert to `true`/`false` in the UI); dates and times are ISO-8601 text (`'2025-03-01'`, `'2025-03-01T09:30:00Z'`), so they sort and compare as strings and `date()`/`strftime()` work on them. `sql()` only reads and writes rows: never run CREATE, ALTER or DROP from the app — when a new field or table is needed, say so in your summary; the Lovbase agent changes the schema.
-4. Keep `bun run dev` starting and `bun run build` passing. Do not change host/port in `vite.config.ts`, do not edit `src/lib/lovbase.ts` or `src/lib/analytics.ts`, and do not remove `startAnalytics()` from `main.tsx`.
+4. Keep `bun run dev` starting and `bun run build` passing. Do not change host/port in `vite.config.ts`, do not edit `src/lib/lovbase.ts`, `src/lib/member-gate.tsx` or `src/lib/analytics.ts`, and do not remove `startAnalytics()` from `main.tsx`.
 5. When `schema()` reports `readOnly` (a demo workspace), render no create, edit or delete affordances at all.
 6. `src/App.tsx` is the shell (sidebar + routes) and pages live in `src/pages/`. Every entity starts with a generic `TablePage`; replace it with the real screen the request calls for.
+7. Signed-in members. A published app can be for members only: Lovbase then shows its own sign-in screen before the app (you build none), and roles are enforced by the data API whatever the interface shows. In the app, `useMember()` from `src/lib/member-gate.tsx` is the signed-in member (`{ name, username, role }`, role `admin`, `editor` or `viewer`), or null in the preview and in public apps — so everything must still work when it is null. When there is a member, show their name in the shell with a `DropdownMenu` holding "退出登录" (`signOut()` from `src/lib/lovbase.ts`); hide create, edit and delete affordances for a `viewer`. Only when asked for, add a members page for `admin` members using `members.list/add/update/remove()`. Do not edit `src/lib/member-gate.tsx` either.
 
 Design rules (follow them — this is what decides whether the result looks good):
 

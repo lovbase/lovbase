@@ -20,7 +20,7 @@ function fixture() {
     writeFile:async (_id:string,path:string,content:string) => {files=[{path,content}];return {ok:true,path}},
     exportFiles:async () => ({files:structuredClone(files)}),resetSource:async () => {calls.push('destroyed')},
     preview:async () => ({previewUrl:'https://preview.test'}),build:async () => ({ok:true,files:['index.html']}),
-    publish:async () => ({ok:true,files:1}),
+    publish:async (_app: string, _slug: string, build: unknown) => { calls.push('build:'+JSON.stringify(build)); return {ok:true,files:1} },
   }
   const leases = {
     acquire:async (_id:string,owner:string) => {if(held)return null;held=true;calls.push(owner);return {generation:1}},
@@ -38,7 +38,8 @@ function fixture() {
   const service = new AppOperationsService(ConfigService.of({}),apps as any,{ensureApiToken:async (p:unknown)=>p} as any,
     sandbox as any,leases as any,queues as any,
     jobs as any,{capture:async()=>{calls.push('cover')}} as any,
-    {owner:async()=> 'user',plan:async()=>({priority:true}),reservePublish:async()=>{},releasePublish:async()=>{}} as any)
+    {owner:async()=> 'user',plan:async()=>({priority:true}),reservePublish:async()=>{},releasePublish:async()=>{}} as any,
+    {access:async()=>'public',appToken:async()=>'lba_test'} as any)
   return {ctx,service,calls,sandbox,apps,jobs,queues,setActive:(v:boolean)=>{active=v}}
 }
 
@@ -96,6 +97,8 @@ test('preview/build/publish share business behavior and failed publishes are not
   expect(await f.service.perform(f.ctx,'build')).toMatchObject({ok:true})
   expect(await f.service.perform(f.ctx,'publish')).toMatchObject({ok:true,slug:'a',files:1})
   expect(f.calls).toContain('published');expect(f.calls).toContain('cover')
+  // A public app is built with its row-only token, never the workspace's own.
+  expect(f.calls).toContain('build:'+JSON.stringify({access:'public',token:'lba_test'}))
   f.calls.length=0
   f.sandbox.publish=async()=>({ok:false,error:'build failed'} as any)
   await expect(f.service.perform(f.ctx,'publish')).rejects.toThrow('build failed')

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Check, Database, KeyRound, TriangleAlert, GitFork } from 'lucide-react'
+import { ArrowRight, Check, Database, FileSpreadsheet, TriangleAlert, Undo2, Users } from 'lucide-react'
 import { PLANS } from '@lovbase/core/plans'
 import { useT } from '../../lib/i18n'
 import { HeroVisual } from './HeroVisual'
@@ -10,9 +10,11 @@ import { BillingToggle, PlanCards, type Billing } from './PricingCards'
 import { Container, GITHUB_URL, hasGithub, MarketingFooter, MarketingHeader } from './MarketingChrome'
 
 /**
- * One idea per screen, said plainly: what it is, the one thing it does that others do not, why
- * it is yours, then templates, price and a last nudge. Architecture words stay out of the copy —
- * the people this is for describe businesses, not schemas.
+ * Who it is for: teams that run their business on spreadsheets and have outgrown them. One idea per
+ * screen, said plainly: what it is, how the spreadsheet they already have becomes a system, the one
+ * thing it does that others do not (the data survives every change), why it suits a team, then
+ * templates, price and a last nudge. Architecture words stay out of the copy — the people this is
+ * for describe businesses, not schemas.
  */
 export function Landing() {
   const [billing, setBilling] = useState<Billing>('monthly')
@@ -26,13 +28,13 @@ export function Landing() {
       <section className="relative overflow-hidden">
         <Container className="pt-20 sm:pt-28 pb-16 sm:pb-20 text-center">
           <p className="text-[13px] text-fg-dim">
-            {t('mk.hero.kicker', 'Open source · a real database per app')}
+            {t('mk.hero.kicker', 'For teams that have outgrown their spreadsheets')}
           </p>
           <h1 className="font-serif text-[44px] sm:text-[72px] leading-[1.08] whitespace-pre-line mt-5 max-w-4xl mx-auto">
-            {t('mk.hero.title', 'Turn an idea into\nan app that actually works')}
+            {t('mk.hero.title', 'Your spreadsheet, now\na system your team runs on')}
           </h1>
           <p className="text-[17px] sm:text-[19px] leading-[1.65] text-fg-mid mt-7 max-w-[42rem] mx-auto text-balance">
-            {t('mk.hero.sub', 'Describe it in a sentence. Lovbase builds the database and the interface — and when you change your mind later, your data stays.')}
+            {t('mk.hero.sub', 'Describe how your business works, or bring the spreadsheet you already keep. Lovbase builds the database and the app — and when the way you work changes, your data stays.')}
           </p>
           <div className="mt-10">
             <HeroPrompt />
@@ -44,6 +46,9 @@ export function Landing() {
           </div>
         </Container>
       </section>
+
+      {/* ── From the spreadsheet they already have ── */}
+      <FromSheet />
 
       {/* ── The one difference ── */}
       <section id="features" className="scroll-mt-20 border-t border-edge">
@@ -60,20 +65,20 @@ export function Landing() {
         </Container>
       </section>
 
-      {/* ── Yours ── */}
+      {/* ── Made for a team's everyday work ── */}
       <section className="border-t border-edge">
         <Container className="py-24 sm:py-28">
           <h2 className="font-serif text-[32px] sm:text-[40px] leading-[1.15] max-w-2xl text-balance">
-            {t('mk.own.title', 'Not a demo. A system that is yours.')}
+            {t('mk.own.title', 'Not a demo. A system your business can run on.')}
           </h2>
           <div className="grid md:grid-cols-3 gap-12 md:gap-10 mt-14">
-            <Point icon={<Database />} title={t('mk.own.db.title', 'A real database for every project')}
-              body={t('mk.own.db.body', 'Every project gets its own SQLite database: read and write it over the REST data API, and export it as plain SQL whenever you like.')} />
-            <Point icon={<GitFork />} title={t('mk.own.oss.title', 'Open source, nothing hidden')}
-              body={t('mk.own.oss.body', 'All of it is on GitHub: the engine, the SQL gateway and the sandbox, not just an SDK.')}
+            <Point icon={<Undo2 />} title={t('mk.own.undo.title', 'Every change can be taken back')}
+              body={t('mk.own.undo.body', 'Before every change to the structure, Lovbase saves a restore point. If a change turns out wrong, undo it from the chat and the database is back the way it was.')} />
+            <Point icon={<Users />} title={t('mk.own.seats.title', 'No per-seat pricing')}
+              body={t('mk.own.seats.body', 'You pay for building and for what your apps use, not for each person who opens them. Bring the whole team without doing the maths.')} />
+            <Point icon={<Database />} title={t('mk.own.db.title', 'Your data, never locked in')}
+              body={t('mk.own.db.body', 'Every project has its own SQLite database. Read and write it over the data API, export it as plain SQL whenever you like, and read every line of the code on GitHub.')}
               link={hasGithub ? { href: GITHUB_URL, label: t('mk.own.oss.link', 'View on GitHub') } : undefined} />
-            <Point icon={<KeyRound />} title={t('mk.own.byok.title', 'Your own model, if you want')}
-              body={t('mk.own.byok.body', 'From Pro, connect your own model and key. Conversations on it use no credits.')} />
           </div>
         </Container>
       </section>
@@ -88,7 +93,7 @@ export function Landing() {
             <div className="max-w-xl">
               <h2 className="font-serif text-[32px] sm:text-[40px] leading-[1.15]">{t('mk.pricing.title', 'Start free. Pay for what you use.')}</h2>
               <p className="text-[16px] leading-[1.7] text-fg-mid mt-4">
-                {t('mk.pricing.sub', 'Credits follow what each conversation actually costs. The free plan includes {free} a month — enough to build your first idea.')
+                {t('mk.pricing.sub', 'No per-seat fees. Credits follow what each conversation actually costs, and the free plan includes {free} a month to keep improving your app.')
                   .replace('{free}', String(PLANS.free.credits))}
               </p>
             </div>
@@ -107,7 +112,7 @@ export function Landing() {
       <section className="border-t border-edge">
         <Container className="py-28 sm:py-36 text-center">
           <h2 className="font-serif text-[38px] sm:text-[56px] leading-[1.12] whitespace-pre-line max-w-3xl mx-auto">
-            {t('mk.cta.title', 'Build one table,\nthen decide whether to trust it.')}
+            {t('mk.cta.title', 'Bring one spreadsheet.\nSee whether your team keeps using it.')}
           </h2>
           <p className="text-[17px] text-fg-mid mt-6 max-w-lg mx-auto text-balance">
             {t('mk.cta.sub', 'Sign up and start in a minute. If it is not for you, export your data and take it with you.')}
@@ -136,6 +141,52 @@ function Point({ icon, title, body, link }: { icon: React.ReactNode; title: stri
         </a>
       )}
     </div>
+  )
+}
+
+/** Three steps from the spreadsheet a team already keeps to an app they work in. */
+function FromSheet() {
+  const t = useT()
+  const steps = [
+    {
+      icon: <FileSpreadsheet />,
+      title: t('mk.sheet.bring.title', 'Bring the spreadsheet you have'),
+      body: t('mk.sheet.bring.body', 'Upload a CSV (Excel can save one) or connect Google Sheets. Lovbase works out what each column holds, imports every row, and checks that the count matches.'),
+    },
+    {
+      icon: <Database />,
+      title: t('mk.sheet.app.title', 'Get an app around it'),
+      body: t('mk.sheet.app.body', 'Forms to enter things, lists to find them, the views your work needs, all on the real data, not a copy of it.'),
+    },
+    {
+      icon: <Check />,
+      title: t('mk.sheet.grow.title', 'Keep shaping it as you work'),
+      body: t('mk.sheet.grow.body', 'Ask for a new field, a new status or a new table in a sentence. What is already there stays.'),
+    },
+  ]
+  return (
+    <section className="border-t border-edge">
+      <Container className="py-24 sm:py-28">
+        <h2 className="font-serif text-[32px] sm:text-[40px] leading-[1.15] max-w-2xl text-balance">
+          {t('mk.sheet.title', 'Start from the spreadsheet you already keep')}
+        </h2>
+        <p className="text-[16px] leading-[1.7] text-fg-mid mt-4 max-w-xl">
+          {t('mk.sheet.sub', 'No rebuilding from scratch and no retyping. Your rows come with you.')}
+        </p>
+        <ol className="grid md:grid-cols-3 gap-12 md:gap-10 mt-14">
+          {steps.map((s, i) => (
+            <li key={s.title}>
+              <span className="flex items-center gap-3 text-fg [&_svg]:size-6 [&_svg]:stroke-[1.5]">
+                {s.icon}
+                <span className="font-mono text-[12px] text-fg-dim">0{i + 1}</span>
+              </span>
+              <h3 className="text-[18px] font-medium mt-5">{s.title}</h3>
+              <p className="text-[15.5px] leading-[1.75] text-fg-mid mt-2.5">{s.body}</p>
+            </li>
+          ))}
+        </ol>
+      </Container>
+    </section>
   )
 }
 
