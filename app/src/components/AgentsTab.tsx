@@ -1061,8 +1061,10 @@ function ChangesCard({ tools, onFocus }: { tools: ToolUIPart[]; onFocus?: (pane:
     ? t('chat.work.changed1', 'Changed 1 file')
     : t('chat.work.changed', 'Changed {n} files').replace('{n}', String(files.length))
   return (
-    <Collapsible className="mt-1 rounded-xl border border-edge bg-panel">
-      <CollapsibleTrigger className="group/changes flex h-9 w-full items-center gap-2 rounded-xl px-3 text-left cursor-pointer hover:bg-fg/[0.06]">
+    // Padded, so every hover inside is an inset block with its own corners: a header that filled the
+    // card edge to edge kept its rounded bottom once the list opened under it, and notched the card.
+    <Collapsible className="mt-1 rounded-xl border border-edge bg-panel p-1">
+      <CollapsibleTrigger className="group/changes flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left cursor-pointer hover:bg-fg/[0.06]">
         <FileDiff className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />
         <span className="text-[12.5px] font-medium text-fg">{title}</span>
         <Lines added={added} removed={removed} />
@@ -1070,7 +1072,8 @@ function ChangesCard({ tools, onFocus }: { tools: ToolUIPart[]; onFocus?: (pane:
         <ChevronDown className="size-3.5 shrink-0 text-fg-dim transition-transform group-data-[panel-open]/changes:rotate-180" />
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="border-t border-edge p-1">
+        <div className="mx-1.5 my-1 h-px bg-edge" />
+        <div>
           {files.slice(0, CHANGES_SHOWN).map((f) => {
             const at = f.path.lastIndexOf('/')
             return (
