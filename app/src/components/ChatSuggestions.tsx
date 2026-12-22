@@ -1,19 +1,17 @@
-import { ChartColumn, Database, FileSpreadsheet, LayoutDashboard, Paintbrush, Sparkles, Table2, Users } from 'lucide-react'
-import { useT } from '../lib/i18n'
+import { ChartColumn, Database, FileSpreadsheet, LayoutDashboard, Lightbulb, Sparkles, type LucideIcon } from 'lucide-react'
+import { startersFor, type TeamId } from '@lovbase/core/teams'
+import { useI18n } from '../lib/i18n'
 import { Logo } from './Logo'
 
 const insert = (text: string) => window.dispatchEvent(new CustomEvent('lovbase:insert', { detail: { text } }))
 
-export function ChatSuggestions() {
-  const t = useT()
-  const groups = [
+/** An empty chat: first apps for this kind of team, then what else the chat can do. */
+export function ChatSuggestions({ kind }: { kind: TeamId | null }) {
+  const { locale, t } = useI18n()
+  const groups: { title: string; items: { icon: LucideIcon; text: string; prompt?: string }[] }[] = [
     {
-      title: t('chat.suggestions.create', 'Create or modify an app'),
-      items: [
-        { icon: Users, text: t('chat.suggestions.crm', 'Help me build a CRM for customers and follow-ups') },
-        { icon: Table2, text: t('chat.suggestions.inventory', 'Create an inventory app for products and stock movements') },
-        { icon: Paintbrush, text: t('chat.suggestions.design', 'Give my app a clean, modern interface') },
-      ],
+      title: t('chat.suggestions.create', 'Good first apps for your team'),
+      items: startersFor(kind).map((s) => ({ icon: Lightbulb, text: s.title[locale], prompt: s.prompt[locale] })),
     },
     {
       title: t('chat.suggestions.data', 'Manage and explore data'),
@@ -43,8 +41,8 @@ export function ChatSuggestions() {
           <div key={group.title}>
             <h3 className="mb-1.5 px-2 text-xs font-medium text-fg-dim">{group.title}</h3>
             <div className="space-y-0.5">
-              {group.items.map(({ icon: Icon, text }) => (
-                <button key={text} type="button" onClick={() => insert(text)}
+              {group.items.map(({ icon: Icon, text, prompt }) => (
+                <button key={text} type="button" onClick={() => insert(prompt ?? text)}
                   className="flex w-full cursor-pointer items-start gap-3 rounded-lg px-2 py-2 text-left text-[13.5px] leading-5 text-fg transition-colors hover:bg-panel-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                   <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-fg-dim" strokeWidth={1.75} />
                   <span>{text}</span>

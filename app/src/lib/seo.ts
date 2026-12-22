@@ -1,5 +1,7 @@
 import { createIsomorphicFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
+import { PLANS } from '@lovbase/core/plans'
+import { teamKinds, type TeamKind } from '@lovbase/core/teams'
 import { listedTemplates, type Template } from '@lovbase/core/templates'
 import type { Locale } from './i18n'
 import { localeFromCookie, localeFromValue } from './i18n'
@@ -15,35 +17,35 @@ type SeoCopy = { title: string; description: string }
 const COPY: Record<SeoPage, Record<Locale, SeoCopy>> = {
   home: {
     en: {
-      title: 'Lovbase · Turn your spreadsheet into a system your team runs on',
+      title: 'Lovbase · AI app builder for small teams and startups',
       description:
-        'Bring a spreadsheet or describe your business. Lovbase builds a real database and the app around it, keeps every row when you change it, and does not charge per seat.',
+        'Turn a sentence or a spreadsheet into the CRM, inventory, booking or internal tool your team runs on. Free to start, no per-seat pricing.',
     },
     zh: {
-      title: 'Lovbase · 把表格变成团队每天在用的系统',
-      description: '上传表格或用一句话描述业务，Lovbase 建好真实的数据库和应用。需求怎么改数据都不丢，也不按人头收费。',
+      title: 'Lovbase · 给小团队和创业公司的 AI 应用搭建工具',
+      description: '一句话或一张表格，就能做出团队每天在用的 CRM、库存、预约和内部工具。免费开始，不按人头收费。',
     },
   },
   pricing: {
     en: {
-      title: 'Pricing · Lovbase',
+      title: `Pricing: free, or $${PLANS.pro.price} a month for the whole team · Lovbase`,
       description:
-        'Priced per usage, not per seat. The free plan already builds a real database, with its own data API.',
+        `Build apps for your small team from $0. Pro is $${PLANS.pro.price} a month with no per-seat fees, and top-ups need no subscription: one credit is one cent.`,
     },
     zh: {
-      title: '价格 · Lovbase',
-      description: '按实际用量计费，不按座位收费。免费版即可构建真实的数据库，并附带数据 API。',
+      title: `价格：免费开始，Pro 每月 $${PLANS.pro.price}，整个团队可用 · Lovbase`,
+      description: `小团队 $0 起步，Pro 每月 $${PLANS.pro.price}，不按人头收费。不订阅也能单独充值，1 额度就是 1 美分。`,
     },
   },
   templates: {
     en: {
-      title: 'Templates · Lovbase',
+      title: 'App templates for small teams: CRM, inventory, bookings · Lovbase',
       description:
-        'Start with a ready-made Lovbase app template, then make it your own with a real database.',
+        'Working CRM, inventory, booking, helpdesk, hiring and project apps for small teams. Try one with sample data, then make it yours.',
     },
     zh: {
-      title: '应用模板 · Lovbase',
-      description: '从 Lovbase 应用模板开始，连接真实的数据库，再按你的需求继续修改。',
+      title: '小团队应用模板：CRM、库存、预约 · Lovbase',
+      description: '给小团队用的 CRM、库存、预约、工单、招聘和项目应用。带示例数据，先试用，再改成你自己的。',
     },
   },
 }
@@ -53,6 +55,9 @@ const PATHS: Record<SeoPage, string> = {
   pricing: '/pricing',
   templates: '/templates',
 }
+
+/** One page per kind of team (core/src/teams.ts). */
+export const teamPath = (id: string) => `/for/${id}`
 
 /** Every built-in template has a page of its own, so each one can be linked, shared and indexed. */
 export const templatePath = (id: string) => `/templates/${id}`
@@ -146,7 +151,28 @@ function siteGraph({ locale, urlLocale, origin }: GraphContext) {
       operatingSystem: 'Web',
       url,
       description: COPY.home[locale].description,
+      // Straight from the plan table, so a price change cannot leave a stale one in search results.
+      offers: Object.values(PLANS).map((plan) => ({ '@type': 'Offer', name: plan.name, price: String(plan.price), priceCurrency: 'USD' })),
     },
+  ]
+}
+
+export const teamCopy = (kind: TeamKind, locale: Locale): SeoCopy => ({
+  title: `${kind.headline[locale]} · Lovbase`,
+  description: kind.summary[locale],
+})
+
+export function teamGraph(kind: TeamKind, { locale, urlLocale, origin }: GraphContext) {
+  const page = canonicalUrl(teamPath(kind.id), urlLocale, origin)
+  return [
+    {
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Lovbase', item: canonicalUrl('/', urlLocale, origin) },
+        { '@type': 'ListItem', position: 2, name: kind.name[locale], item: page },
+      ],
+    },
+    { '@type': 'WebPage', name: kind.headline[locale], description: kind.summary[locale], url: page, inLanguage: locale === 'zh' ? 'zh-CN' : 'en' },
   ]
 }
 
@@ -269,11 +295,15 @@ export function templateHead(template: Template) {
   })
 }
 
+export function teamHead(kind: TeamKind) {
+  return headFor({ path: teamPath(kind.id), copy: (locale) => teamCopy(kind, locale), graph: (context) => teamGraph(kind, context) })
+}
+
 export function seoNoIndex(title: string) {
   return { meta: [{ title }, { name: 'robots', content: 'noindex,nofollow' }] }
 }
 
 export function publicSitemapPaths(origin: string): string[] {
-  const paths = [...Object.values(PATHS), ...listedTemplates.map((template) => templatePath(template.id))]
+  const paths = [...Object.values(PATHS), ...teamKinds.map((kind) => teamPath(kind.id)), ...listedTemplates.map((template) => templatePath(template.id))]
   return paths.flatMap((path) => [canonicalUrl(path, 'en', origin), canonicalUrl(path, 'zh', origin)])
 }

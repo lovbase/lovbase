@@ -4,10 +4,13 @@
 
 **English** · [简体中文](./README.zh-CN.md)
 
-Describe what you need in a sentence, get a real database with a working app on top —
+The apps a small team or an early startup runs on: customers, stock, bookings, projects, hiring.
+Describe what you need or bring the spreadsheet, get a real database with a working app on top —
 then change your mind, and keep every row you already had.
 
-> In development, validating the MVP. AGPL-3.0, with the engine in [`core/`](./core/README.md) under MIT.
+> In development, validating the MVP. Lovbase is a hosted service at [lovbase.dev](https://lovbase.dev);
+> **self-hosting is not supported at the moment.** The source is public to read and contribute to:
+> AGPL-3.0, with the engine in [`core/`](./core/README.md) under MIT.
 
 Generation results appear in the sidebar notification inbox. Browser notifications are opt-in in
 the inbox or account settings and require a signed-in Lovbase tab to remain open. The sidebar's
@@ -55,7 +58,8 @@ project database.
 
 | Route | What it is |
 |---|---|
-| `/` | Home: a prompt box that starts building, plus your projects (per-plan project caps live in `core/src/plans.ts`) |
+| `/` | The public site, with one page per kind of team at `/for/:id` (`core/src/teams.ts`) |
+| `/home` | A prompt box that starts building, first apps suggested for your kind of team, plus your projects (per-plan caps live in `core/src/plans.ts`) |
 | `/p/:id` | Builder: Agents / Preview / Database / Code |
 | `/s/:token` | Share link: no sign-in, can read and enter data, cannot change the schema |
 | `/settings` | BYOK: your own OpenAI-compatible endpoint and key (stored AES-GCM encrypted) |
@@ -273,8 +277,8 @@ Missing usage is flagged for review without an estimated model charge. BYOK turn
 platform sandbox time is still charged. Credits are granted per plan per period, and an admin can hand out extra
 from /admin. Plans, prices, credits and caps are defined exactly once, in `core/src/plans.ts`.
 
-Pro costs $25/month or $240/year. Both grant 500 credits each month; annual billing does not grant a full year of credits upfront.
-Credit packs are 200/$10, 1,000/$45 and 5,000/$200, stored in a wallet that does not reset with the subscription period.
+One credit is one US cent. Pro costs $9/month or $96/year. Both grant 600 credits each month; annual billing does not grant a full year of credits upfront.
+Credit packs are 1,000/$10, 2,500/$25 and 10,000/$100, open to every plan including Free, and stored in a wallet that does not reset with the subscription period.
 Business remains contact-only. Pro and pack purchases show an unavailable state when payments are not configured.
 
 Free provides 2 projects, 200 MB account storage and 1 published app; Pro provides 25 projects, 5 GB and 25 published apps.

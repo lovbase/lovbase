@@ -3,9 +3,12 @@ import { CheckoutNotice } from '../components/CheckoutNotice'
 import { useEffect, useState } from 'react'
 import { createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
-import { getProjects, newProject } from '../functions'
+import { PLANS } from '@lovbase/core/plans'
+import { templatesFor, type TeamId } from '@lovbase/core/teams'
+import { getProjects, newProject, saveTeam } from '../functions'
 import { TemplatesGallery } from '../components/TemplatesGallery'
-import { LANDING_DRAFT } from '../components/marketing/HeroPrompt'
+import { TeamStart } from '../components/TeamStart'
+import { takeLandingDraft } from '../lib/landing-draft'
 import { Sidebar } from '../components/Sidebar'
 import { Logo } from '../components/Logo'
 import { Composer, useTier, type ComposerMessage } from '../components/Composer'
@@ -37,13 +40,14 @@ export const Route = createFileRoute('/home')({
 })
 
 function HomeRoute() {
-  const { user, projects, folders, limit, credits, tiers } = Route.useLoaderData()
-  return AppHomeBody({ user, projects, folders, limit, credits, tiers })
+  const { user, projects, folders, limit, credits, tiers, team } = Route.useLoaderData()
+  return AppHomeBody({ user, projects, folders, limit, credits, tiers, team })
 }
 
-function AppHomeBody({ user, projects, folders, limit, credits, tiers }: Awaited<ReturnType<typeof getProjects>>) {
+function AppHomeBody({ user, projects, folders, limit, credits, tiers, team }: Awaited<ReturnType<typeof getProjects>>) {
   const router = useRouter()
   const create = useServerFn(newProject)
+  const save = useServerFn(saveTeam)
   const t = useT()
   const [tier, pickTier] = useTier(tiers)
   const [busy, setBusy] = useState(false)
@@ -51,11 +55,18 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers }: Awaited
   // What someone typed on the landing page before signing up. Read after mount: sessionStorage
   // does not exist on the server, and the box remounts with it via its key.
   const [draft, setDraft] = useState('')
+  const [kind, setKind] = useState<TeamId | null>(team.kind)
+  /** Shown at once and saved behind it. A failed save only means being asked again next time. */
+  function pickKind(next: TeamId | null) {
+    setKind(next)
+    if (next) void save({ data: { kind: next } }).catch(() => {})
+  }
   useEffect(() => {
-    try {
-      const d = sessionStorage.getItem(LANDING_DRAFT)
-      if (d) { setDraft(d); sessionStorage.removeItem(LANDING_DRAFT) }
-    } catch {}
+    const landing = takeLandingDraft()
+    if (landing.prompt) setDraft(landing.prompt)
+    if (landing.team && !team.kind) pickKind(landing.team)
+    // Once, on arrival: the draft is gone after the first read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   async function start(msg: ComposerMessage) {
@@ -69,7 +80,7 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers }: Awaited
       // with the new project at the top: it is not on the server's list until it has a name.
       stashStart({
         projectId: id, prompt: p, files: msg.files, state,
-        shell: { user, projects: [{ id, folderId: null, starred: false, name: '', entities: 0, tables: [], shared: false, cover: null, updated_at: new Date().toISOString() }, ...projects], folders, limit, credits, tiers },
+        shell: { user, projects: [{ id, folderId: null, starred: false, name: '', entities: 0, tables: [], shared: false, cover: null, updated_at: new Date().toISOString() }, ...projects], folders, limit, credits, tiers, team: { ...team, kind } },
       })
       router.navigate({ to: '/projects/$projectId', params: { projectId: id } })
     } catch (e) {
@@ -101,16 +112,18 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers }: Awaited
             />
           </div>
 
+          <TeamStart kind={kind} onKind={pickKind} />
+
           {limitHit && (
             <div className="w-full max-w-[42rem] mt-4 flex items-center gap-4 text-left border border-accent/30 bg-accent/5 rounded-2xl px-4 py-3">
-              <p className="text-[13px] text-fg-mid flex-1">{t('home.limit.hint', 'Your plan allows {limit} projects. Pro includes 25 projects and full database export.').replace('{limit}', String(limit))}</p>
+              <p className="text-[13px] text-fg-mid flex-1">{t('home.limit.hint', 'Your plan allows {limit} projects. Pro includes {pro}.').replace('{limit}', String(limit)).replace('{pro}', String(PLANS.pro.projects))}</p>
               <UpgradeButton plan={user.plan} source="home" className="px-3.5 py-1.5 bg-accent text-on-accent rounded-lg text-[12.5px] font-medium cursor-pointer shrink-0" />
             </div>
           )}
 
         </section>
         <CheckoutNotice sessionId={Route.useSearch().checkout} canceled={Route.useSearch().canceled} />
-        <TemplatesGallery signedIn compact />
+        <TemplatesGallery signedIn compact recommended={templatesFor(kind)} />
         <div className="dot-field absolute inset-x-0 bottom-0 h-64 pointer-events-none" aria-hidden />
       </main>
     </div>

@@ -80,6 +80,8 @@ const Env = z.object({
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
   STRIPE_PRICE_PRO_MONTHLY: z.string().optional(),
   STRIPE_PRICE_PRO_YEARLY: z.string().optional(),
+  /** Earlier Pro prices, comma separated: no longer sold, still honoured for whoever subscribed at them. */
+  STRIPE_PRICE_PRO_LEGACY: z.string().default(''),
   STRIPE_PRICE_CREDITS_SMALL: z.string().optional(),
   STRIPE_PRICE_CREDITS_MEDIUM: z.string().optional(),
   STRIPE_PRICE_CREDITS_LARGE: z.string().optional(),
@@ -257,6 +259,11 @@ export class ConfigService {
   stripePriceId(plan: string, yearly: boolean): string {
     if (plan !== 'pro') return ''
     return (yearly ? this.env.STRIPE_PRICE_PRO_YEARLY : this.env.STRIPE_PRICE_PRO_MONTHLY) ?? ''
+  }
+
+  /** Every price that entitles its subscriber to Pro: the two on sale and the retired ones. */
+  get stripeProPriceIds(): string[] {
+    return [this.stripePriceId('pro', false), this.stripePriceId('pro', true), ...this.env.STRIPE_PRICE_PRO_LEGACY.split(',').map((id) => id.trim())].filter(Boolean)
   }
 
   /** One-off credit packs: STRIPE_PRICE_CREDITS_SMALL and friends, one per pack id. */

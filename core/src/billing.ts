@@ -38,8 +38,22 @@ export function creditPeriod(anchor: string | Date | null, now = new Date()): { 
 // tokens at a model's price, seconds of container time — into that unit, and to make the plan
 // allowances checkable against revenue instead of chosen by feel.
 
-/** One credit buys this much underlying cost. Changing it re-prices every plan; see `planMargin`. */
+/**
+ * What a credit is worth to the person spending it: one cent of usage. Packs sell credits at exactly
+ * this price, so "how much did that cost" never needs a conversion table. Changing it re-prices
+ * every plan; see `planMargin`.
+ */
 export const CREDIT_USD = 0.01
+
+/**
+ * The one markup, on everything metered. Card fees, retries and the usage no provider reports come
+ * out of it. Internal: the product shows prices, not how they are made up, so keep this number and
+ * the reasoning behind it out of user-facing copy.
+ */
+export const SERVICE_MARGIN = 1.2
+
+/** What a credit costs the platform once spent. The rest of `CREDIT_USD` is the markup. */
+export const CREDIT_COST_USD = CREDIT_USD / SERVICE_MARGIN
 
 export type Tier = 'fast' | 'standard' | 'advanced'
 
@@ -69,16 +83,14 @@ export const TIER_LABEL: Record<Tier, { zh: string; en: string }> = {
 }
 
 /**
- * Markup applied on top of measured cost, per tier.
- *
- * This is the knob to turn when margin is wrong — it never makes the platform less safe, because
- * it only ever charges the user *more* credits than the spend they caused. Headroom for the things
- * that are not metered: retries, the request that failed after burning tokens, egress.
+ * Markup on measured cost, per tier. The same everywhere: a better model costs more because its
+ * provider charges more, never because we take a bigger cut of it. Kept per tier because an admin
+ * can still override one at runtime (Admin → Billing).
  */
 export const TIER_MARGIN: Record<Tier, number> = {
-  fast: 1.3,
-  standard: 1.5,
-  advanced: 1.8,
+  fast: SERVICE_MARGIN,
+  standard: SERVICE_MARGIN,
+  advanced: SERVICE_MARGIN,
 }
 
 /** List price of a model, per million tokens, before the tier markup. */
@@ -194,6 +206,18 @@ export const dataApiCostUsd = (a: DataApiAllowance) =>
 
 export type DataApiUsage = DataApiAllowance
 
+/**
+ * Credits owed for database work past the monthly allowance, at cost plus the one markup. Each unit
+ * is billed only for its own excess: unused requests do not pay for extra rows. Rounded up over the
+ * month, not per call, so a caller bills the difference against what it has already charged.
+ */
+export function dataApiOverageCredits(used: DataApiUsage, allowed: DataApiAllowance): number {
+  const over = (k: keyof DataApiAllowance) => Math.max(0, used[k] - allowed[k])
+  const cost = dataApiCostUsd({ requests: over('requests'), rowsRead: over('rowsRead'), rowsWritten: over('rowsWritten') })
+  // The epsilon keeps floating point from rounding to one credit more than it is.
+  return Math.max(0, Math.ceil((cost * SERVICE_MARGIN) / CREDIT_USD - 1e-9))
+}
+
 /** Which part of the allowance is used up, or null while there is room in all three. */
 export function dataApiExceeded(used: DataApiUsage, allowed: DataApiAllowance): keyof DataApiAllowance | null {
   for (const k of ['requests', 'rowsRead', 'rowsWritten'] as const) if (used[k] >= allowed[k]) return k
@@ -275,11 +299,17 @@ export function creditsForPreview(tier: Tier = 'standard', margin?: number): num
 // feeling. A plan's whole allowance, spent at the worst rate, is its cost ceiling; compare that
 // against what the plan actually earns and the answer is arithmetic.
 
-/** Card fees come off the top before any of it is ours. */
+/** Card fees come off the top before any of it is ours: a share of the payment, plus a fixed part. */
 export const PAYMENT_FEE_RATE = 0.035
+export const PAYMENT_FEE_FIXED_USD = 0.3
 
-/** The most of a paid plan's revenue that may go to model and container cost. */
-export const MAX_COGS_RATIO = 0.35
+/**
+ * The band a price must land in when its buyer uses everything they paid for. Below the floor we
+ * lose money; above the ceiling it is no longer the cheap option for a small business, which is the
+ * position. Both ends are guarded by the tests, so neither can drift unnoticed.
+ */
+export const MIN_MARGIN = 0.1
+export const MAX_MARGIN = 0.3
 
 /** A free user is an acquisition cost, so it is capped in absolute terms rather than as a ratio. */
 export const FREE_COGS_CEILING_USD = 0.5
@@ -310,17 +340,21 @@ export const planStandingUsd = (p: PlanSpec) =>
   dataApiCostUsd(p.dataApi)
 
 /** Worst-case monthly cost of a plan: every credit spent, on top of everything standing. */
-export const planCogsUsd = (p: PlanSpec) => p.credits * CREDIT_USD + planStandingUsd(p)
+export const planCogsUsd = (p: PlanSpec) => p.credits * CREDIT_COST_USD + planStandingUsd(p)
 
-/** Monthly revenue at the *yearly* price, which is the lower of the two and therefore the one to test against. */
-export const planRevenueUsd = (p: PlanSpec) => (p.yearlyPrice || p.price) * (1 - PAYMENT_FEE_RATE)
+/** Monthly revenue after fees, at the *yearly* price unless told otherwise: the lower of the two, so the one to test against. */
+export const planRevenueUsd = (p: PlanSpec, billing: 'monthly' | 'yearly' = 'yearly') => {
+  const yearly = billing === 'yearly' && p.yearlyPrice > 0
+  const price = yearly ? p.yearlyPrice : p.price
+  return price <= 0 ? 0 : price * (1 - PAYMENT_FEE_RATE) - PAYMENT_FEE_FIXED_USD / (yearly ? 12 : 1)
+}
 
 /**
  * Gross margin on a plan whose user burns every credit they were given.
  * `null` for free plans, where there is no revenue to take a ratio of.
  */
-export function planMargin(p: PlanSpec): number | null {
-  const revenue = planRevenueUsd(p)
+export function planMargin(p: PlanSpec, billing: 'monthly' | 'yearly' = 'yearly'): number | null {
+  const revenue = planRevenueUsd(p, billing)
   if (revenue <= 0) return null
   return (revenue - planCogsUsd(p)) / revenue
 }
@@ -333,11 +367,14 @@ export function planBudgetError(p: PlanSpec): string | null {
     return cogs <= FREE_COGS_CEILING_USD
       ? null
       : `${p.id}: ${p.credits} credits cost $${cogs.toFixed(2)} a month, over the $${FREE_COGS_CEILING_USD} free ceiling`
-  const allowed = revenue * MAX_COGS_RATIO
-  return cogs <= allowed
-    ? null
-    : `${p.id}: ${p.credits} credits cost $${cogs.toFixed(2)} against $${revenue.toFixed(2)} of revenue — ` +
-      `over the ${Math.round(MAX_COGS_RATIO * 100)}% ceiling of $${allowed.toFixed(2)}`
+  return bandError(p.id, p.credits, cogs, revenue) ?? bandError(`${p.id} (monthly)`, p.credits, cogs, planRevenueUsd(p, 'monthly'))
+}
+
+function bandError(what: string, credits: number, cogs: number, revenue: number): string | null {
+  const margin = (revenue - cogs) / revenue
+  if (margin >= MIN_MARGIN && margin <= MAX_MARGIN) return null
+  return `${what}: ${credits} credits cost $${cogs.toFixed(2)} against $${revenue.toFixed(2)} of revenue — ` +
+    `a ${(margin * 100).toFixed(1)}% margin, outside ${MIN_MARGIN * 100}–${MAX_MARGIN * 100}%`
 }
 
 /**
@@ -346,8 +383,8 @@ export function planBudgetError(p: PlanSpec): string | null {
  */
 export function maxCreditsFor(p: PlanSpec): number {
   const revenue = planRevenueUsd(p)
-  const budget = revenue <= 0 ? FREE_COGS_CEILING_USD : revenue * MAX_COGS_RATIO
-  return Math.floor((budget - planStandingUsd(p)) / CREDIT_USD)
+  const budget = revenue <= 0 ? FREE_COGS_CEILING_USD : revenue * (1 - MIN_MARGIN)
+  return Math.floor((budget - planStandingUsd(p)) / CREDIT_COST_USD)
 }
 
 /**
@@ -368,25 +405,18 @@ export const walletSpend = (usedAfter: number, included: number, charge: number)
 // A pack has no standing cost — it buys credits, not storage or published apps — so its budget is
 // the same question with one term: what the credits can cost, against what the pack earns.
 
-export const packCogsUsd = (p: CreditPack) => p.credits * CREDIT_USD
-export const packRevenueUsd = (p: CreditPack) => p.price * (1 - PAYMENT_FEE_RATE)
+export const packCogsUsd = (p: CreditPack) => p.credits * CREDIT_COST_USD
+export const packRevenueUsd = (p: CreditPack) => p.price * (1 - PAYMENT_FEE_RATE) - PAYMENT_FEE_FIXED_USD
 
 /** Gross margin on a pack whose every credit is burned. */
 export const packMargin = (p: CreditPack) => (packRevenueUsd(p) - packCogsUsd(p)) / packRevenueUsd(p)
 
 /** Why a pack fails its budget, or null when it clears. Guarded by the same test as the plans. */
-export function packBudgetError(p: CreditPack): string | null {
-  const cogs = packCogsUsd(p)
-  const revenue = packRevenueUsd(p)
-  const allowed = revenue * MAX_COGS_RATIO
-  return cogs <= allowed
-    ? null
-    : `pack ${p.id}: ${p.credits} credits cost $${cogs.toFixed(2)} against $${revenue.toFixed(2)} of revenue — ` +
-      `over the ${Math.round(MAX_COGS_RATIO * 100)}% ceiling of $${allowed.toFixed(2)}`
-}
+export const packBudgetError = (p: CreditPack): string | null =>
+  bandError(`pack ${p.id}`, p.credits, packCogsUsd(p), packRevenueUsd(p))
 
 /** The most credits a pack could carry at its price and still clear its budget. */
-export const maxPackCreditsFor = (p: CreditPack) => Math.floor((packRevenueUsd(p) * MAX_COGS_RATIO) / CREDIT_USD)
+export const maxPackCreditsFor = (p: CreditPack) => Math.floor((packRevenueUsd(p) * (1 - MIN_MARGIN)) / CREDIT_COST_USD)
 
 export const packReport = () =>
   CREDIT_PACKS.map((p) => ({

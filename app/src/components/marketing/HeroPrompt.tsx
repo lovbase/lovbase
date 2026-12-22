@@ -2,10 +2,8 @@ import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowUp } from 'lucide-react'
 import { useT } from '../../lib/i18n'
+import { saveLandingDraft } from '../../lib/landing-draft'
 import { track } from '../../lib/posthog'
-
-/** Where the landing page leaves what someone typed; the home page picks it up after sign-up. */
-export const LANDING_DRAFT = 'lovbase.landing-draft'
 
 /**
  * The hero's call to action is the product's own first step: describe the app. Sending it goes
@@ -16,15 +14,15 @@ export function HeroPrompt({ signedIn = false }: { signedIn?: boolean }) {
   const navigate = useNavigate()
   const [text, setText] = useState('')
   const examples = [
-    t('mk.example.crm', 'A small CRM for customers and follow-ups'),
-    t('mk.example.stock', 'Track stock in and out of the warehouse'),
-    t('mk.example.booking', 'Clinic appointments by doctor'),
-    t('mk.example.tickets', 'Support tickets with owners'),
+    t('mk.example.crm', 'Track our early customers and follow-ups'),
+    t('mk.example.stock', 'Stock and reorder points for our online store'),
+    t('mk.example.booking', 'Client projects, hours and budgets'),
+    t('mk.example.tickets', 'A support inbox with owners'),
   ]
 
   function go() {
     const prompt = text.trim()
-    try { if (prompt) sessionStorage.setItem(LANDING_DRAFT, prompt) } catch {}
+    saveLandingDraft(prompt)
     track('landing_prompt_submitted', { length: prompt.length })
     void navigate({ to: signedIn ? '/home' : '/signup' })
   }

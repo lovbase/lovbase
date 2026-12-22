@@ -7,6 +7,7 @@ import { CryptoService } from './modules/crypto/crypto.service'
 import { AccessService } from './modules/auth/access.service'
 import { AccountsService } from './modules/accounts/accounts.service'
 import { SettingsService } from './modules/accounts/settings.service'
+import { TeamProfileService } from './modules/accounts/team-profile.service'
 import { UserSettingsService } from './modules/accounts/user-settings.service'
 import { ProjectsService } from './modules/projects/projects.service'
 import { FoldersService } from './modules/projects/folders.service'
@@ -67,7 +68,7 @@ import { ProjectDataService } from './modules/projectdb/project-data.service'
  */
 export const WEB_PROVIDERS: Token[] = [
   ConfigService, PoolCloser, SchemaService, EventsService, CryptoService, ProjectDbService, ProjectDataService,
-  AccessService, AccountsService, SettingsService, UserSettingsService,
+  AccessService, AccountsService, SettingsService, UserSettingsService, TeamProfileService,
   ProjectsService, FoldersService, ConversationService, RunChunkStore, RunStreamService,
   AppsService, InterestService, LimitsService, DataUsageService, AppMembersService,
   ExportsService, LlmService,

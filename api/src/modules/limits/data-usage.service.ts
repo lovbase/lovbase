@@ -1,5 +1,5 @@
-import { Injectable, type OnApplicationShutdown } from '../../di'
-import { dataApiExceeded, dataApiPeriod, effectivePlan, type DataApiUsage } from '@lovbase/core/billing'
+import { Injectable, Optional, type OnApplicationShutdown } from '../../di'
+import { CREDIT_COST_USD, dataApiExceeded, dataApiOverageCredits, dataApiPeriod, effectivePlan, type DataApiUsage } from '@lovbase/core/billing'
 import { planOf, type DataApiAllowance } from '@lovbase/core/plans'
 import type { RowUsage } from '@lovbase/core/projectdb'
 import { ConfigService } from '../../config/config.service'
@@ -8,6 +8,7 @@ import { NOW } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { NotFound, PlanLimit } from '../../common/errors'
 import { Logger } from '../../common/logger'
+import { CreditsService } from '../credits/credits.service'
 
 const log = new Logger('data-usage')
 
@@ -38,8 +39,13 @@ const LABEL: Record<keyof DataApiAllowance, string> = {
  * soft by up to a minute of traffic per process, and an isolate that dies takes its last unsaved
  * seconds with it — both in the tenant's favour, neither enough to matter against a month.
  *
- * Enforced on the hosted product only (`DATA=cloudflare`). A self-hosted install pays for its own
- * machines, so it counts but never refuses.
+ * Past the allowance the owner's credits pay for the excess, so a shop's busiest month is not the
+ * month its system stops. What is owed is worked out for the whole month and charged as the
+ * difference to what was charged before, whenever the verdict is re-read: at most one ledger row
+ * per account every thirty seconds, never one per visitor. Calls are refused only once the credits
+ * are gone. Credits are prepaid, so there is no bill at the end that nobody saw coming.
+ *
+ * Enforced on the hosted product only (`DATA=cloudflare`). Local development counts but never refuses.
  */
 @Injectable()
 export class DataUsageService implements OnApplicationShutdown {
@@ -52,26 +58,57 @@ export class DataUsageService implements OnApplicationShutdown {
     @InjectPool() private readonly pool: Pool,
     private readonly cfg: ConfigService,
     private readonly schema: SchemaService,
+    @Optional() private readonly credits?: CreditsService,
   ) {}
 
   get enforced() {
     return this.cfg.data === 'cloudflare'
   }
 
-  /** Refuses the call when the owner's apps have used this month's allowance. */
+  /** Refuses the call when the month's allowance is used up and no credits are left to pay past it. */
   async assertWithin(userId: string, now = new Date()) {
     if (!this.enforced) return
     const period = dataApiPeriod(now)
     let v = this.verdicts.get(userId)
     if (!v || v.period !== period || now.getTime() - v.at > CHECK_MS) {
-      const { used, allowed } = await this.month(userId, period)
-      v = { at: now.getTime(), period, refused: dataApiExceeded(used, allowed) }
+      const month = await this.month(userId, period)
+      const exceeded = dataApiExceeded(month.used, month.allowed)
+      const refused = exceeded && !(await this.payOverage(userId, period, month)) ? exceeded : null
+      v = { at: now.getTime(), period, refused }
       this.verdicts.delete(userId)
       this.verdicts.set(userId, v)
       if (this.verdicts.size > MAX_VERDICTS) this.verdicts.delete(this.verdicts.keys().next().value!)
     }
     if (v.refused)
-      throw new PlanLimit(`This app's monthly data API allowance (${LABEL[v.refused]}) is used up. The owner can upgrade, or it resets next month.`)
+      throw new PlanLimit(`This app's monthly data API allowance (${LABEL[v.refused]}) is used up. The owner can add credits or upgrade; it resets next month.`)
+  }
+
+  /**
+   * Charges what the month owes past its allowance and has not been charged yet. True while the
+   * account can keep going: it has credits left to pay with. The last charge may take the balance
+   * a little below zero, like an agent turn does, bounded by one verdict's worth of traffic.
+   */
+  private async payOverage(userId: string, period: string, month: { used: DataApiUsage; allowed: DataApiAllowance; billed: number }) {
+    if (!this.credits || (await this.credits.balanceOf(userId)).left <= 0) return false
+    const owed = dataApiOverageCredits(month.used, month.allowed)
+    if (owed <= month.billed) return true
+    // Compare and set: of two processes that read the same month, one charges the difference. The
+    // row may not exist yet when all of the month's use is still in this process's memory.
+    await this.flush()
+    const claimed = await this.pool.query(
+      'UPDATE lb_data_usage SET billed_credits = $3 WHERE user_id = $1 AND period = $2 AND billed_credits = $4 RETURNING user_id',
+      [userId, period, owed, month.billed])
+    if (!claimed.rowCount) return true
+    const charged = await this.credits.charge(userId, {
+      kind: 'data_api', credits: owed - month.billed, idempotencyKey: `data:${userId}:${period}:${owed}`, note: period,
+      costUsd: (owed - month.billed) * CREDIT_COST_USD,
+    })
+    if (!charged) {
+      // Not in the ledger: give the claim back so the next verdict charges it.
+      await this.pool.query('UPDATE lb_data_usage SET billed_credits = $3 WHERE user_id = $1 AND period = $2 AND billed_credits = $4',
+        [userId, period, month.billed, owed])
+    }
+    return true
   }
 
   /** One call, and the rows it touched. A call that failed still counts as a request. */
@@ -135,7 +172,7 @@ export class DataUsageService implements OnApplicationShutdown {
     await this.schema.ready()
     const r = await this.pool.query(
       `SELECT u.plan, u.stripe_subscription_id, u.stripe_paid_until, u.stripe_paid_start,
-              d.requests, d.rows_read, d.rows_written
+              d.requests, d.rows_read, d.rows_written, d.billed_credits
          FROM "user" u LEFT JOIN lb_data_usage d ON d.user_id = u.id AND d.period = $2
         WHERE u.id = $1`,
       [userId, period],
@@ -146,6 +183,6 @@ export class DataUsageService implements OnApplicationShutdown {
       requests: Number(row.requests ?? 0), rowsRead: Number(row.rows_read ?? 0), rowsWritten: Number(row.rows_written ?? 0),
     }
     const unsaved = this.pending.get(`${userId} ${period}`)?.usage ?? ZERO
-    return { used: add(stored, unsaved), allowed: planOf(effectivePlan(row)).dataApi }
+    return { used: add(stored, unsaved), allowed: planOf(effectivePlan(row)).dataApi, billed: Number(row.billed_credits ?? 0) }
   }
 }

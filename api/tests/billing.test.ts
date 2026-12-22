@@ -18,6 +18,7 @@ const cfg = ConfigService.of({
   STRIPE_MODE: 'test', STRIPE_ACCOUNT_ID: 'acct_fixture', STRIPE_PORTAL_CONFIGURATION: 'bpc_fixture',
   STRIPE_SECRET_KEY: 'sk_test_fixture', STRIPE_WEBHOOK_SECRET: 'whsec_fixture', BETTER_AUTH_URL: 'http://localhost:3008',
   STRIPE_PRICE_PRO_MONTHLY: 'price_month', STRIPE_PRICE_PRO_YEARLY: 'price_year',
+  STRIPE_PRICE_PRO_LEGACY: 'price_month_v1, price_year_v1',
   STRIPE_PRICE_CREDITS_SMALL: 'price_small', STRIPE_PRICE_CREDITS_MEDIUM: 'price_medium', STRIPE_PRICE_CREDITS_LARGE: 'price_large',
 })
 let sequence = 0
@@ -34,7 +35,7 @@ async function fixture() {
   const fake = {
     accounts: { retrieve: async () => ({ id: 'acct_fixture', charges_enabled: true }) },
     customers: { create: async () => { customers++; return { id: customer } } },
-    prices: { retrieve: async (price: string) => ({ id: price, livemode: false, active: true, currency: 'usd', tax_behavior: 'exclusive', unit_amount: { price_month: 2500, price_year: 24000, price_small: 1000, price_medium: 4500, price_large: 20000 }[price], recurring: price === 'price_year' ? { interval: 'year', interval_count: 1 } : price === 'price_month' ? { interval: 'month', interval_count: 1 } : null }) },
+    prices: { retrieve: async (price: string) => ({ id: price, livemode: false, active: true, currency: 'usd', tax_behavior: 'exclusive', unit_amount: { price_month: 900, price_year: 9600, price_small: 1000, price_medium: 2500, price_large: 10000 }[price], recurring: price === 'price_year' ? { interval: 'year', interval_count: 1 } : price === 'price_month' ? { interval: 'month', interval_count: 1 } : null }) },
     paymentIntents: { retrieve: async (pi: string) => ({ customer, latest_charge: `ch_${pi}` }) },
     charges: { retrieve: async (charge: string) => {
       const session = [...sessions.values()].find(s => `ch_${s.payment_intent}` === charge)
@@ -50,7 +51,7 @@ async function fixture() {
       list: async () => ({ data: [...sessions.values()].filter(s => s.status === 'open'), has_more: false }),
       create: async (params: any) => {
         created++
-        const amount = { price_small: 1000, price_medium: 4500, price_large: 20000 }[params.line_items[0].price as string]
+        const amount = { price_small: 1000, price_medium: 2500, price_large: 10000 }[params.line_items[0].price as string]
         const session = { id: `cs_test_${id}_${created}`, payment_intent: `pi_${id}_${created}`, amount_total: amount, customer, status: 'open', payment_status: 'unpaid', currency: 'usd', url: `https://checkout.stripe.com/test_${id}_${created}`, ...params }
         sessions.set(session.id, session)
         return session
@@ -197,7 +198,7 @@ describe('Stripe checkout and account ownership', () => {
 })
 
 describe('webhooks grant paid rights once, in a database transaction', () => {
-  for (const [pack, amount] of [['small', 200], ['medium', 1000], ['large', 5000]] as const) {
+  for (const [pack, amount] of [['small', 1000], ['medium', 2500], ['large', 10000]] as const) {
     test(`${pack} pack: unpaid does not grant; paid and duplicate events grant exactly once`, async () => {
       const f = await fixture()
       await f.service.creditCheckoutUrl(f.user, pack)
@@ -228,7 +229,7 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
     expect((await credits.balanceOf(f.id)).bonus).toBe(0)
     session.line_items[0].price = 'price_small'
     await f.service.apply(event)
-    expect((await credits.balanceOf(f.id)).bonus).toBe(200)
+    expect((await credits.balanceOf(f.id)).bonus).toBe(1000)
   })
   test('an async failure or expired checkout is shown as failed without granting', async () => {
     const f = await fixture()
@@ -250,7 +251,7 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
     await f.service.apply(f.event('customer.subscription.updated', sub))
     const after = await credits.balanceOf(f.id)
     expect(after.used).toBe(123)
-    expect(after.included).toBe(500)
+    expect(after.included).toBe(600)
     expect(after.bonus).toBe(200)
     expect(after.periodStart).toBe(before.periodStart)
     const status = await f.service.subscriptionOf(f.id)
@@ -258,6 +259,16 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
     expect(status.paidUntil).toBe(new Date(end * 1000).toISOString())
     expect(new Date(after.periodStart).getTime()).toBe(start * 1000)
     expect(status.cancelAtPeriodEnd).toBe(true)
+  })
+  test('a subscriber on a retired Pro price keeps Pro; a price we never sold grants nothing', async () => {
+    for (const [price, plan] of [['price_month_v1', 'pro'], ['price_unknown', 'free']] as const) {
+      const f = await fixture()
+      const { sub } = f.paidSubscription()
+      sub.items.data[0].price.id = price
+      f.invoices.get(sub.id).lines[0].pricing.price_details.price = price
+      await f.service.apply(f.event('invoice.paid', { id: 'in_test', customer: f.customer }))
+      expect((await credits.balanceOf(f.id)).plan).toBe(plan)
+    }
   })
   test('monthly credits use exact paid invoice boundaries after a short month', async () => {
     const f = await fixture()

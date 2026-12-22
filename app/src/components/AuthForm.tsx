@@ -78,7 +78,7 @@ export function AuthForm({ mode, options, oauthError, returnTo }: { mode: 'login
             {isLogin ? t('auth.login.title', 'Log in') : t('auth.signup.title', 'Create an account')}
           </h1>
           <p className="text-[13px] text-fg-dim mb-5">
-            {isLogin ? t('auth.login.sub', 'Keep building your app') : t('auth.signup.sub', 'One sentence in, a real database out')}
+            {isLogin ? t('auth.login.sub', 'Keep building your app') : t('auth.signup.sub', 'Build the first app your team needs')}
           </p>
 
           {(social.github || social.google) && (

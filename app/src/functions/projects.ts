@@ -3,7 +3,7 @@ import { planOf } from '@lovbase/core/plans'
 import {
   AnalyticsService, AppsService, AttachmentsService, ConversationService, CoversService,
   CreditsService, EdgeAnalyticsService, FILES_PREFIX, FoldersService, JobRepository, LlmService, ProjectsService,
-  ProjectDataService, SandboxLeaseService, SandboxService, svc,
+  ProjectDataService, SandboxLeaseService, SandboxService, TeamProfileService, svc,
 } from '@lovbase/api'
 import { ConfigService, type ProjectCtx } from '@lovbase/api'
 import { requireProject, requireUser } from './_ctx'
@@ -14,17 +14,19 @@ export const limitFor = (plan: string) => planOf(plan).projects
 
 export const getProjects = createServerFn().handler(async () => {
   const { user } = await requireUser()
-  const [projects, folders, credits, tiers] = await Promise.all([
+  const [projects, folders, credits, tiers, team] = await Promise.all([
     svc(ProjectsService).then((s) => s.listFor(user.id)),
     svc(FoldersService).then((s) => s.list(user.id)),
     svc(CreditsService).then((s) => s.balanceOf(user.id)),
     svc(LlmService).then((l) => l.tierOptions(planOf(user.plan).maxTier)),
+    svc(TeamProfileService).then((s) => s.get(user.id)),
   ])
   return {
     user,
     credits,
     // The home composer offers the same tiers as the project chat.
     tiers,
+    team,
     limit: limitFor(user.plan),
     folders: folders.map((f) => ({ id: f.id, name: f.name })),
     projects: projects.map((p) => ({
@@ -117,16 +119,19 @@ async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project']) {
     const llm = await svc(LlmService)
     const cfg = await llm.configFor(user.id)
     const cfgSvc = await svc(ConfigService)
-    const [log, apps, chat, job, legacyLive] = await Promise.all([
+    const [log, apps, chat, job, legacyLive, team] = await Promise.all([
       projects.history(project.id),
       svc(AppsService).then((s) => s.list(project.id)),
       svc(ConversationService).then((s) => s.getChat(project.id)),
       svc(JobRepository).then((s) => s.stateForProject(project.id)),
       svc(ConversationService).then((s) => s.liveRun(project.id)),
+      svc(TeamProfileService).then((s) => s.get(user.id)),
     ])
     const jobRunning = !!job && ['queued', 'waiting_capacity', 'starting', 'running', 'finalizing', 'cancelling'].includes(job.status)
     return {
       user: { plan: user.plan },
+      /** Which starters an empty chat offers. */
+      teamKind: team.kind,
       project: { id: project.id, name: project.name, shareToken: project.share_token, apiToken: project.api_token },
       ir: project.ir,
       // Read back from the database after every schema change, never generated from the IR.

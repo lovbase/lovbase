@@ -45,7 +45,7 @@ describe('skill import format', () => {
 describe('project skills and personal preferences', () => {
   test('built-ins start enabled, core skills are fixed and catalogue excludes instructions', async () => {
     const ctx = await fixture(), catalogue = await service.catalogue(ctx)
-    expect(catalogue).toHaveLength(4)
+    expect(catalogue).toHaveLength(5)
     expect(catalogue.every(s => s.enabled && s.source === 'builtin')).toBe(true)
     expect(catalogue.filter(s => s.alwaysEnabled).map(s => s.name).toSorted()).toEqual(['build-ui', 'modeling-checklist'])
     expect(catalogue.every(s => !('body' in s))).toBe(true)

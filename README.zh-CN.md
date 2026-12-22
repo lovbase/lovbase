@@ -4,9 +4,11 @@
 
 [English](./README.md) · **简体中文**
 
-一句话生成真实的数据库和可用的应用,改需求时已有数据一行不丢。
+给小团队和早期创业公司用的应用搭建工具:客户、库存、预约、项目、招聘。
+说一句话或带上现有的表格,得到真实的数据库和可用的应用,改需求时已有数据一行不丢。
 
-> MVP 验证中。AGPL-3.0,引擎部分 [`core/`](./core/README.md) 用 MIT。
+> MVP 验证中。Lovbase 是托管服务([lovbase.dev](https://lovbase.dev)),**目前不支持自部署。**
+> 源码公开,可以阅读和贡献:AGPL-3.0,引擎部分 [`core/`](./core/README.md) 用 MIT。
 
 ## 这个项目真正在解的问题
 
@@ -44,7 +46,8 @@ Lovbase 展示给你的结构(`lb_projects.ir` / `ddl`)只是缓存,由 `core/sr
 
 | 路由 | 说明 |
 |---|---|
-| `/` | 首页:提示框直接开建 + 项目列表(每个套餐的项目数上限在 `core/src/plans.ts`) |
+| `/` | 公开官网,每类团队各有一页 `/for/:id`(`core/src/teams.ts`) |
+| `/home` | 提示框直接开建 + 按团队类型推荐的起步应用 + 项目列表(每个套餐的项目数上限在 `core/src/plans.ts`) |
 | `/p/:id` | Builder:Agents / Preview / Database / Code 四个 tab |
 | `/s/:token` | 分享链接:无需登录,可查看和录入数据,不能改结构 |
 | `/settings` | BYOK:自己的 OpenAI 兼容端点 + key(AES-GCM 加密存储) |
@@ -213,7 +216,7 @@ app/                  TanStack Start:界面 + SSR
 sandbox/src/app.ts    沙箱 HTTP API(Hono,两种后端共用)
 sandbox/src/backend.ts SandboxBackend 接口
 sandbox/src/index.ts  Cloudflare 后端(Containers + R2),以及存放数据的 Durable Object
-sandbox/runner/       Docker 后端(本地开发 / 私有化)
+sandbox/runner/       Docker 后端(仅本地开发)
 ```
 
 ### 边界是被强制的,不是靠自觉
@@ -246,8 +249,8 @@ Agent 对话按实际输入/输出 token 和模型档位计量,最低消耗 1 �
 但平台沙箱运行时间仍会收费。额度按套餐每期发放,管理员可在 /admin 单独赠送。套餐、价格、额度与上限只在
 `core/src/plans.ts` 里定义一次。
 
-Pro 支持 $25/月或 $240/年，两种方式均每月提供 500 额度，年付不会一次发放全年额度。
-额度包为 200/$10、1,000/$45、5,000/$200，购买额度进入钱包，不随订阅周期清零。
+1 额度等于 1 美分。Pro 支持 $9/月或 $96/年，两种方式均每月提供 600 额度，年付不会一次发放全年额度。
+额度包为 1,000/$10、2,500/$25、10,000/$100，所有套餐（包括免费版）都能购买，购买额度进入钱包，不随订阅周期清零。
 Business 继续登记联系意向。未配置支付时，Pro 和额度包购买入口显示暂未开放。
 
 Free 为 2 个项目、账号总存储 200 MB、1 个发布应用；Pro 为 25 个项目、5 GB、25 个发布应用。

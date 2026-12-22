@@ -26,7 +26,7 @@ type Row = { label: string; note?: string; values: Record<Plan, Cell> }
 const compareRows = (t: T): Row[] => [
   {
     label: t('pricing.compare.credits', 'Agent credits per month'),
-    values: rec((p) => t('pricing.compare.credits.value', '{n} credits').replace('{n}', String(PLANS[p].credits))),
+    values: rec((p) => t('pricing.compare.credits.value', '{n} credits').replace('{n}', PLANS[p].credits.toLocaleString('en-US'))),
   },
   {
     label: t('pricing.compare.projects', 'Projects'),
@@ -34,18 +34,18 @@ const compareRows = (t: T): Row[] => [
   },
   { label: t('pricing.compare.storage', 'Data storage'), values: rec((p) => fmtStorage(PLANS[p].storageMb)) },
   {
-    label: t('pricing.compare.dataApi', 'Data API calls from your apps, per month'),
+    label: t('pricing.compare.dataApi', 'App traffic included, per month'),
     note: t(
       'pricing.compare.dataApi.note',
-      'Also counted: rows written and rows read. Building with the agent never counts. Past the allowance, app calls pause until next month.',
+      'Requests from your apps, and the rows they read and write. Past the allowance your apps keep running and use credits instead.',
     ),
     values: rec((p) =>
-      t('pricing.compare.dataApi.value', '{requests} calls · {writes} row writes')
+      t('pricing.compare.dataApi.value', '{requests} requests · {writes} row writes')
         .replace('{requests}', fmtCount(PLANS[p].dataApi.requests))
         .replace('{writes}', fmtCount(PLANS[p].dataApi.rowsWritten)),
     ),
   },
-  { label: t('pricing.compare.tables', 'Real database tables'), values: { free: true, pro: true, business: true } },
+  { label: t('pricing.compare.tables', 'A database of its own for each project'), values: { free: true, pro: true, business: true } },
   { label: t('pricing.compare.api', 'Data API (REST)'), values: { free: true, pro: true, business: true } },
   { label: t('pricing.compare.share', 'Public share links'), values: { free: true, pro: true, business: true } },
   {
@@ -57,15 +57,15 @@ const compareRows = (t: T): Row[] => [
     values: rec((p) => tierNames(t, PLANS[p].maxTier)),
   },
   {
-    label: t('pricing.compare.byok', 'BYOK: your own model and key'),
+    label: t('pricing.compare.byok', 'Bring your own AI model key'),
     values: { free: false, pro: PLANS.pro.byok, business: PLANS.business.byok },
   },
   {
-    label: t('pricing.compare.export', 'Export SQL and project source'),
+    label: t('pricing.compare.export', 'Download your database and source code'),
     values: { free: false, pro: true, business: true },
   },
   {
-    label: t('pricing.compare.domain', 'Publish on a custom domain'),
+    label: t('pricing.compare.domain', 'Choose your app’s web address'),
     values: { free: false, pro: true, business: true },
   },
   {
@@ -73,7 +73,7 @@ const compareRows = (t: T): Row[] => [
     values: rec((p) => PLANS[p].appMembers === null ? t('pricing.compare.members.unlimited', 'Unlimited') : String(PLANS[p].appMembers)),
   },
   {
-    label: t('pricing.compare.queue', 'Priority generation queue'),
+    label: t('pricing.compare.queue', 'Priority building queue'),
     values: { free: false, pro: true, business: true },
   },
   {
@@ -103,14 +103,14 @@ const faq = (t: T): { q: string; a: string }[] => [
     q: t('pricing.faq.credit.q', 'What exactly is one credit?'),
     a: t(
       'pricing.faq.credit.a',
-      'Credits are metered against real usage: what a turn costs depends on the model tier and the tokens it actually spent. A short question costs a few; having the agent read through your code and change three tables costs more. Every charge is itemised under Settings → Usage, down to which model and how many tokens. Turns on your own key (BYOK) cost nothing.',
+      'One credit is one cent of usage. A request costs what it uses: a short question a credit or two, building a whole app a good deal more, and a more capable model more than a fast one. Each answer shows what it cost.',
     ),
   },
   {
     q: t('pricing.faq.outOfCredits.q', 'What happens when I run out of credits?'),
     a: t(
       'pricing.faq.outOfCredits.a',
-      'The databases, tables and data you have already built are untouched, apps keep serving, and the data API keeps reading and writing. Credits only gate putting the agent back to work; what your apps ask of their databases has its own monthly allowance, listed above. Credits reset at the start of each billing period: {free} a month on Free, {pro} on Pro and {business} on Business. Upgrade to keep going, or wait for the next period.',
+      'Your data stays where it is and your published apps keep running on the traffic your plan includes. Building pauses until you top up, upgrade, or the next month starts: {free} credits on Free, {pro} on Pro and {business} on Business. Only an app that is past its monthly traffic needs credits to carry on.',
     )
       .replace('{free}', String(PLANS.free.credits))
       .replace('{pro}', String(PLANS.pro.credits))
@@ -120,21 +120,42 @@ const faq = (t: T): { q: string; a: string }[] => [
     q: t('pricing.faq.ownership.q', 'Who actually owns the data?'),
     a: t(
       'pricing.faq.ownership.a',
-      'You do. Every project has its own SQLite database. Your own frontend can read and write it through the data API, and paid plans can export the whole thing as SQL at any time and rebuild it with sqlite3. We also never train models on your business data.',
+      'You do. Every project has a database of its own, and paid plans can download all of it, together with the app’s source code, at any time.',
     ),
   },
   {
-    q: t('pricing.faq.safety.q', 'Can the AI drop my tables?'),
+    q: t('pricing.faq.safety.q', 'What if the AI breaks something?'),
     a: t(
       'pricing.faq.safety.a',
-      'It can get a change wrong, and every schema change can be taken back. The agent writes SQL one statement at a time, through a scanner that rejects PRAGMA, ATTACH and the like; generated apps can only touch rows, never the schema. Before every schema change Lovbase takes a bookmark, so you can undo it from the chat and the database returns to exactly how it was, including any rows written since.',
+      'It can get a change wrong, so before every change to the structure Lovbase saves a restore point. Undo it from the chat and the data goes back to that moment; anything entered since then goes back too, so undo soon after you notice.',
+    ),
+  },
+  {
+    q: t('pricing.faq.seats.q', 'Do you charge per person?'),
+    a: t(
+      'pricing.faq.seats.a',
+      'No. On Pro and Business as many people as you like can sign in to your apps for the same price. Free includes {n} sign-ins per app.',
+    ).replace('{n}', String(PLANS.free.appMembers)),
+  },
+  {
+    q: t('pricing.faq.subscription.q', 'Do I need a subscription?'),
+    a: t(
+      'pricing.faq.subscription.a',
+      'No. You can stay on Free and buy credits when you need them, from ${price}. They do not expire.',
+    ).replace('{price}', String(CREDIT_PACKS[0].price)),
+  },
+  {
+    q: t('pricing.faq.selfhost.q', 'Can I host Lovbase myself?'),
+    a: t(
+      'pricing.faq.selfhost.a',
+      'Not at the moment. Lovbase is a hosted service: we run the apps, the databases and the updates, so a small team has no servers to look after.',
     ),
   },
   {
     q: t('pricing.faq.byok.q', 'Can I use my own model key?'),
     a: t(
       'pricing.faq.byok.a',
-      'Yes, on Pro and above. Put any OpenAI-compatible endpoint and key on the account page; the key is stored AES-GCM encrypted, and inference then runs on your own model and your own bill, including a model you host on your own network. Free uses the model the platform configures. Note that credits still count: we are still running the sandbox and the database.',
+      'Yes, on Pro and Business. Add any OpenAI-compatible endpoint and key in Settings; the key is stored encrypted, and AI usage is then billed by your provider instead of in credits. The time it takes to build and run your app still uses a few credits.',
     ),
   },
   {
@@ -178,12 +199,12 @@ export function PricingView({
         <Container className="pt-16 sm:pt-20 pb-14 text-center">
           <p className="eyebrow uppercase tracking-[.14em]">{t('nav.pricing', 'Pricing')}</p>
           <h1 className="font-display text-[34px] sm:text-[46px] font-semibold leading-[1.1] tracking-tight text-balance mt-3">
-            {t('pricing.hero.title', 'Pay for what you use, not per head')}
+            {t('pricing.hero.title', 'Priced for a small team')}
           </h1>
           <p className="text-[15px] leading-relaxed text-fg-mid mt-4 max-w-xl mx-auto text-balance">
             {t(
               'pricing.hero.sub',
-              'Credits are metered against what each turn actually costs. Your databases, tables and finished apps keep running even when credits run out.',
+              'Free to start. One price for everyone on Pro. One credit is one cent, and you can top up without a subscription.',
             )}
           </p>
           <div className="mt-8 flex justify-center">
@@ -216,37 +237,39 @@ export function PricingView({
         <Container>
           <SectionHead
             eyebrow={t('pricing.credits.eyebrow', 'Credits')}
-            title={t('pricing.credits.title', 'Every charge, itemised')}
+            title={t('pricing.credits.title', 'One credit is one cent')}
             sub={t(
               'pricing.credits.sub',
-              'Priced against real cost, not against a vague unit like a "premium request". Every charge shows the model and the tokens behind it.',
+              'No conversion table and no “premium requests”. Each answer shows what it used.',
             )}
             className="mx-auto text-center max-w-2xl [&>p]:mx-auto"
           />
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-10">
             <CreditCard
               value={t('pricing.credits.metered', 'Metered')}
-              title={t('pricing.credits.turn.title', 'One agent turn')}
+              title={t('pricing.credits.turn.title', 'Asking for a change')}
               body={t(
                 'pricing.credits.turn.body',
-                'Charged on the tokens the turn actually spent and the tier of the model behind it, itemised afterwards.',
+                'By how much work the AI does and which model does it. Small changes cost a few cents.',
               )}
             />
             <CreditCard
               value={t('pricing.credits.metered', 'Metered')}
-              title={t('pricing.credits.build.title', 'One generated interface')}
+              title={t('pricing.credits.build.title', 'Building an app')}
               body={t(
                 'pricing.credits.build.body',
-                'Boris writes and runs the whole frontend inside a container, and the container time counts too, so it costs more.',
+                'The largest job, because it writes and runs the whole app. New accounts get {n} extra credits for their first one.',
+              ).replace(
+                '{n}',
+                String(FREE_WELCOME_CREDITS),
               )}
             />
             <CreditCard
-              value="0"
-              unit={t('pricing.credits.unit', 'credits')}
+              value={t('pricing.credits.included', 'Included')}
               title={t('pricing.credits.free.title', 'Using what you already built')}
               body={t(
                 'pricing.credits.free.body',
-                'Reading and writing data, opening the app, connecting to the database and calling the data API all cost nothing.',
+                'Your team opening the app and entering data is covered by the traffic in your plan. A very busy month uses credits instead of stopping.',
               )}
             />
           </div>
@@ -266,11 +289,11 @@ export function PricingView({
               {CREDIT_PACKS.map((p) => (
                 <div key={p.id} className="rounded-xl border border-edge px-5 py-4">
                   <p className="text-[22px] font-semibold tabular-nums leading-none">
-                    {p.credits}
+                    {p.credits.toLocaleString('en-US')}
                     <span className="text-[12px] text-fg-dim font-normal"> {t('pricing.credits.unit', 'credits')}</span>
                   </p>
                   <p className="text-[12.5px] text-fg-dim mt-2 tabular-nums">
-                    ${p.price} · ${(p.price / p.credits).toFixed(3)} / credit
+                    ${p.price}
                   </p>
                 </div>
               ))}
@@ -375,12 +398,12 @@ export function PricingView({
       <section className="border-t border-edge bg-panel-2">
         <Container className="py-20 text-center">
           <h2 className="font-display text-[26px] sm:text-[32px] font-semibold leading-tight text-balance">
-            {t('pricing.cta.title', 'The free plan already builds a real database')}
+            {t('pricing.cta.title', 'Build the first one free')}
           </h2>
           <p className="text-[14px] text-fg-mid mt-4">
-            {t('pricing.cta.sub', 'Spend the {n} free credits getting the idea built, then decide.').replace(
+            {t('pricing.cta.sub', 'You start with {n} credits. Get one thing your team needs working, then decide.').replace(
               '{n}',
-              String(PLANS.free.credits),
+              String(PLANS.free.credits + FREE_WELCOME_CREDITS),
             )}
           </p>
           <div className="mt-8 flex justify-center">

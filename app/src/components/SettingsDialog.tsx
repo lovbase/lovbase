@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
-import { Cpu, CreditCard, Link2, SlidersHorizontal, User, X } from 'lucide-react'
+import { Cpu, CreditCard, Link2, SlidersHorizontal, User, Users, X } from 'lucide-react'
 import { accountStorage, billingPortal, buyCredits, getSettings, myCredits } from '../functions'
 import { CREDIT_PACKS, planOf, type CreditPack } from '@lovbase/core/plans'
 import { Button } from '@/components/ui/button'
@@ -19,10 +19,11 @@ import { McpAuthorizedClients } from './McpAuthorizedClients'
 import { McpDialog } from './McpDialog'
 import { UpgradeButton } from './UpgradeButton'
 import { ByokSettings } from './ByokSettings'
+import { TeamPanel } from './TeamSettings'
 import { Group, Item } from './settings-rows'
 import { fmtCount } from './marketing/PricingCards'
 
-export const SETTINGS_TABS = ['account', 'preferences', 'billing', 'model', 'integrations'] as const
+export const SETTINGS_TABS = ['account', 'team', 'preferences', 'billing', 'model', 'integrations'] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
 
 const OPEN_EVENT = 'lovbase:settings'
@@ -79,6 +80,7 @@ export function SettingsDialog({ used, limit }: { used: number; limit: number })
 
   const nav: { id: SettingsTab; label: string; icon: ReactNode }[] = [
     { id: 'account', label: t('settings.tab.account', 'Account'), icon: <User /> },
+    { id: 'team', label: t('settings.tab.team', 'Your team'), icon: <Users /> },
     { id: 'preferences', label: t('settings.tab.preferences', 'Preferences'), icon: <SlidersHorizontal /> },
     { id: 'billing', label: t('settings.tab.billing', 'Plan & credits'), icon: <CreditCard /> },
     { id: 'model', label: t('settings.tab.model', 'Model'), icon: <Cpu /> },
@@ -105,6 +107,7 @@ export function SettingsDialog({ used, limit }: { used: number; limit: number })
               <h2 className="text-[22px] font-semibold tracking-tight mb-8">{current.label}</h2>
               {!data ? <p className="text-[14px] text-fg-dim">{t('common.loading', 'Loading…')}</p>
                 : tab === 'account' ? <AccountPanel data={data} used={used} limit={limit} />
+                : tab === 'team' ? <TeamPanel />
                 : tab === 'preferences' ? <PreferencesPanel />
                 : tab === 'billing' ? <BillingPanel data={data} onChange={load} close={() => setOpen(false)} />
                 : tab === 'model' ? <ByokSettings llm={data.llm} onUpgrade={() => setOpen(false)} onChange={load} compact />
@@ -206,7 +209,7 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => v
               {subscription.paidUntil && <> · {subscription.cancelAtPeriodEnd || subscription.status === 'canceled' ? t('billing.endsOn', 'Available until') : t('billing.paidUntil', 'Paid through')} {subscription.paidUntil.slice(0, 10)}</>}</>
             : t('account.creditsPerMonth', '{n} credits a month').replace('{n}', String(spec.credits))}>
           <span className="flex items-center gap-4">
-            <Link to="/pricing" search={{ billing: 'monthly' }} onClick={close} className="text-[13px] text-fg-mid hover:text-fg">{t('account.comparePlans', 'Compare plans')}</Link>
+            <Link to="/pricing" onClick={close} className="text-[13px] text-fg-mid hover:text-fg">{t('account.comparePlans', 'Compare plans')}</Link>
             {billing.enabled && subscription.hasCustomer
               ? <Button variant="outline" size="sm" onClick={() => portal().then((r) => { location.href = r.url }).catch(fail)}>{t('account.manage', 'Manage subscription')}</Button>
               : user.plan !== 'business' && <UpgradeButton plan={user.plan} source="settings" className="inline-flex items-center h-8 px-3.5 rounded-lg bg-accent text-on-accent text-[13px] font-medium">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton>}
@@ -226,7 +229,7 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => v
             {t('account.planLeft', 'Plan remaining')} {b.includedLeft} / {b.included}
             {b.bonus > 0 && <> · {t('account.wallet', 'Wallet')} {b.bonus}</>}
             {Object.entries(byKind).map(([k, v]) => (
-              <span key={k}> · {k === 'build_app' ? t('account.kind.build', 'Interface builds') : k === 'composio' ? t('account.kind.composio', 'Composio usage') : t('account.kind.chat', 'Chat')} {v.credits}</span>
+              <span key={k}> · {k === 'build_app' ? t('account.kind.build', 'Interface builds') : k === 'composio' ? t('account.kind.composio', 'Composio usage') : k === 'data_api' ? t('account.kind.dataApi', 'App traffic') : t('account.kind.chat', 'Chat')} {v.credits}</span>
             ))}
           </p>
           {b.debt > 0 && <output className="block text-[13px] text-amber-600 dark:text-amber-400">
@@ -239,7 +242,7 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => v
           from needing a bigger plan. */}
       <Group title={t('account.packs.title', 'Buy credits')}>
         {CREDIT_PACKS.map((p) => (
-          <Item key={p.id} title={<span className="tabular-nums">{p.credits} {t('account.creditsUnit', 'credits')}</span>} hint={<span className="tabular-nums">${p.price}</span>}>
+          <Item key={p.id} title={<span className="tabular-nums">{p.credits.toLocaleString('en-US')} {t('account.creditsUnit', 'credits')}</span>} hint={<span className="tabular-nums">${p.price}</span>}>
             <Button variant="outline" size="sm" onClick={() => buyPack(p.id)} disabled={busy || !billing.packs.includes(p.id)}>
               {!billing.packs.includes(p.id) ? t('billing.unavailable', 'Payments coming soon') : t('account.buy', 'Buy')}
             </Button>
@@ -261,7 +264,7 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => v
         </div>
       </Group>
 
-      <Group title={t('dataApi.title', 'App data API this month')}>
+      <Group title={t('dataApi.title', 'App traffic this month')}>
         {DATA_API_ROWS.map(({ key, label, fallback }) => {
           const { used, allowed } = data.storage.dataApi
           return (
@@ -275,7 +278,7 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => v
           )
         })}
         <p className="py-3 text-[13px] text-fg-dim">
-          {t('dataApi.note', 'Calls your apps, share links and outside agents make to their databases. Building with the agent does not count. Past the allowance, app calls pause until next month.')}
+          {t('dataApi.note', 'Calls your apps, share links and outside agents make to their databases. Building with the agent does not count. Past the allowance your apps keep running and use credits; they pause only if the credits run out.')}
         </p>
       </Group>
     </>

@@ -1,6 +1,16 @@
 # Stripe Live cutover
 
-Prices: Pro $25/month or $240/year; credit packs 200/$10, 1,000/$45, 5,000/$200. Business remains registration only. Tax and initiation of money refunds are handled manually; Stripe Tax is not enabled. Refund results automatically reconcile credits and Pro after the refund worker release and webhook event list are deployed; see [refund operations](stripe-refunds.md).
+Prices: Pro $9/month or $96/year; credit packs 1,000/$10, 2,500/$25, 10,000/$100. Business remains registration only. Tax and initiation of money refunds are handled manually; Stripe Tax is not enabled. Refund results automatically reconcile credits and Pro after the refund worker release and webhook event list are deployed; see [refund operations](stripe-refunds.md).
+
+## Changing prices
+
+The catalog is versioned: `STRIPE_CATALOG_VERSION` in `stripe-contract.ts` is part of every price lookup key and pack product, so raising it makes setup create new prices beside the old ones instead of failing on them. Checkout and preflight compare the configured price IDs with `core/src/plans.ts`, so new code with old price IDs refuses every purchase. In order:
+
+1. Run `bun run stripe:setup:live` from the new code to create the new prices. It creates no charges.
+2. Set `STRIPE_MODE=disabled`, then expire Checkout Sessions still open at the old prices.
+3. Deploy, set the five new `STRIPE_PRICE_*` IDs, and put the previous Pro price IDs in `STRIPE_PRICE_PRO_LEGACY` (comma separated). Without it, existing subscribers stop being recognised as Pro at their next sync.
+4. Run `bun run stripe:preflight`, then set `STRIPE_MODE` back.
+5. Existing subscriptions keep billing at their old price until each is moved in Stripe. Settings shows the current Pro price, so move them promptly; keep the legacy IDs until none are left.
 
 ## Release hold
 
@@ -35,7 +45,7 @@ Regress hosted Test monthly/yearly/pack payments, declined cards, cancellation r
 
 After preflight and maintenance verification, set `STRIPE_MODE=live` on the app Worker. Verify Live Checkout amounts, return paths, Portal cancellation policy, signed delivery and server-confirmed rights. Never use test cards in Live.
 
-The owner performs one real 200-credit/$10 purchase. Verify exactly one grant, receipt and balance, then refund in Stripe Dashboard. Verify the automatic reversal/debt ledger and durable action completion in Admin; do not also subtract the same credits manually. Record refund ID, purchase reference, USD amount and consumed/unconsumed credits.
+The owner performs one real 1,000-credit/$10 purchase. Verify exactly one grant, receipt and balance, then refund in Stripe Dashboard. Verify the automatic reversal/debt ledger and durable action completion in Admin; do not also subtract the same credits manually. Record refund ID, purchase reference, USD amount and consumed/unconsumed credits.
 
 ## Manual operations
 

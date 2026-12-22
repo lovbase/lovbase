@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { listedTemplates, templateById, templates } from '@lovbase/core/templates'
+import { teamKinds } from '@lovbase/core/teams'
 import {
   canonicalUrl,
   localeFromUrl,
   publicSitemapPaths,
+  teamCopy,
+  teamGraph,
   templateCopy,
   templateGraph,
   templateImage,
@@ -36,7 +39,7 @@ describe('canonicalUrl', () => {
 })
 
 describe('publicSitemapPaths', () => {
-  test('lists the bilingual public pages, then a page per built-in template', () => {
+  test('lists the bilingual public pages, a page per kind of team, then one per built-in template', () => {
     const urls = publicSitemapPaths(origin)
     expect(urls.slice(0, 6)).toEqual([
       'https://lovbase.dev/',
@@ -46,11 +49,31 @@ describe('publicSitemapPaths', () => {
       'https://lovbase.dev/templates',
       'https://lovbase.dev/templates?lang=zh',
     ])
-    expect(urls).toHaveLength(6 + listedTemplates.length * 2)
+    expect(urls).toHaveLength(6 + teamKinds.length * 2 + listedTemplates.length * 2)
+    expect(urls).toContain('https://lovbase.dev/for/startups')
+    expect(urls).toContain('https://lovbase.dev/for/startups?lang=zh')
     expect(urls).not.toContain('https://lovbase.dev/templates/inkwave')
     expect(urls).toContain('https://lovbase.dev/templates/crm')
     expect(urls).toContain('https://lovbase.dev/templates/crm?lang=zh')
     expect(new Set(urls).size).toBe(urls.length)
+  })
+})
+
+describe('team pages', () => {
+  test('each has a title and description of its own that fit a search result', () => {
+    const titles = new Set<string>()
+    for (const kind of teamKinds) for (const locale of ['en', 'zh'] as const) {
+      const copy = teamCopy(kind, locale)
+      titles.add(copy.title)
+      expect(copy.title).toEndWith('· Lovbase')
+      expect(copy.description.length).toBeLessThanOrEqual(160)
+    }
+    expect(titles.size).toBe(teamKinds.length * 2)
+  })
+
+  test('breadcrumbs point at the canonical page', () => {
+    const [crumbs] = teamGraph(teamKinds[0], { locale: 'zh', urlLocale: 'zh', origin }) as [{ itemListElement: { item: string }[] }]
+    expect(crumbs.itemListElement.map((c) => c.item)).toEqual(['https://lovbase.dev/?lang=zh', 'https://lovbase.dev/for/startups?lang=zh'])
   })
 })
 

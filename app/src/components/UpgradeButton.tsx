@@ -7,7 +7,7 @@ export function useUpgrade(plan: string) {
   const router = useRouter()
   return {
     open: () => {
-      if (plan !== 'business') void router.navigate({ to: '/pricing', search: { billing: 'monthly' } })
+      if (plan !== 'business') void router.navigate({ to: '/pricing' })
     },
   }
 }
@@ -26,7 +26,7 @@ export function UpgradeButton({
   const t = useT()
   if (plan === 'business') return null
   return (
-    <Link to="/pricing" search={{ billing: 'monthly' }} data-upgrade-source={source} className={className}>
+    <Link to="/pricing" data-upgrade-source={source} className={className}>
       {children ?? t('nav.upgrade', 'Upgrade')}
     </Link>
   )

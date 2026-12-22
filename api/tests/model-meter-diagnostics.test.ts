@@ -30,10 +30,10 @@ test('turn ledger includes delegated models and container costs exactly once, wi
 test('pricing diagnostics distinguish fallback and configured cache rates without changing prices', async () => {
   const rates = new RatesService({ get: async () => ({ models: { configured: { tier: 'standard', inPer1M: 3, outPer1M: 15, cachedInPer1M: 0.3 } } }) } as any)
   const configured = await rates.pricerFor('configured')
-  expect(configured.pricing).toEqual({ fallback: false, margin: 1.5, rate: { tier: 'standard', inPer1M: 3, outPer1M: 15, cachedInPer1M: 0.3 } })
-  expect(configured.charge({ inTokens: 1000000, outTokens: 0, cachedTokens: 1000000 }, false)).toMatchObject({ tier: 'standard', credits: 45, costUsd: 0.3 })
+  expect(configured.pricing).toEqual({ fallback: false, margin: 1.2, rate: { tier: 'standard', inPer1M: 3, outPer1M: 15, cachedInPer1M: 0.3 } })
+  expect(configured.charge({ inTokens: 1000000, outTokens: 0, cachedTokens: 1000000 }, false)).toMatchObject({ tier: 'standard', credits: 36, costUsd: 0.3 })
   const fallback = await rates.pricerFor('unknown', 'standard')
-  expect(fallback.pricing).toMatchObject({ fallback: true, margin: 1.5, rate: { inPer1M: 15, outPer1M: 75 } })
+  expect(fallback.pricing).toMatchObject({ fallback: true, margin: 1.2, rate: { inPer1M: 15, outPer1M: 75 } })
   expect(fallback.charge({ inTokens: 1000000, outTokens: 0, cachedTokens: 1000000 }, false).costUsd).toBe(15)
 })
 
@@ -46,7 +46,7 @@ test('deployed GPT models resolve cache-aware defaults while custom gateway pric
   }
   const astra = await defaults.pricerFor('gpt-6-astra', 'advanced')
   expect(astra.charge({ inTokens: 48_530, outTokens: 624, cachedTokens: 48_256 }, false)).toMatchObject({
-    tier: 'advanced', credits: 15, costUsd: 0.082196,
+    tier: 'advanced', credits: 10, costUsd: 0.082196,
   })
   expect(astra.charge({ inTokens: 48_530, outTokens: 624, cachedTokens: 48_256 }, true).credits).toBe(0)
 

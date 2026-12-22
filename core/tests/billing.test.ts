@@ -6,6 +6,7 @@ import {
   CONTAINER_USD_PER_MIN, CREDIT_USD, FREE_WELCOME_CEILING_USD, rawCreditsForTokens, runCredits, tierFor, welcomeBudgetError, DEFAULT_MODEL_RATES, dataApiCostUsd, dataApiExceeded, dataApiPeriod, planStandingUsd, FALLBACK_RATE, TIER_MARGIN, creditPeriod, effectivePlan,
   budgetReport, containerCostUsd, creditsForContainer, creditsForTokens,
   maxCreditsFor, maxPackCreditsFor, packBudgetError, packMargin, packReport,
+  CREDIT_COST_USD, MAX_MARGIN, MIN_MARGIN, SERVICE_MARGIN, dataApiOverageCredits, packCogsUsd,
   planBudgetError, planMargin, rateFor, tokenCostUsd, walletSpend,
 } from '../src/billing'
 
@@ -43,12 +44,20 @@ describe('every plan can afford its own allowance', () => {
     })
   }
 
-  test('paid plans keep a real margin even when every credit is burned', () => {
-    for (const id of planIds) {
-      const margin = planMargin(PLANS[id])
+  test('paid plans stay inside the margin band, at either billing period, with every credit burned', () => {
+    for (const id of planIds) for (const billing of ['monthly', 'yearly'] as const) {
+      const margin = planMargin(PLANS[id], billing)
       if (margin === null) continue // free plan: capped in absolute terms instead
-      expect(margin).toBeGreaterThanOrEqual(0.6)
+      expect(margin).toBeGreaterThanOrEqual(MIN_MARGIN)
+      expect(margin).toBeLessThanOrEqual(MAX_MARGIN)
     }
+  })
+
+  test('the guard fails a plan that is too dear as well as one that loses money', () => {
+    expect(planBudgetError({ ...PLANS.pro, price: 25, yearlyPrice: 20 })).toContain('outside')
+    expect(planBudgetError({ ...PLANS.pro, price: 5, yearlyPrice: 4 })).toContain('outside')
+    // The monthly price is checked on its own: a fair yearly price must not hide it.
+    expect(planBudgetError({ ...PLANS.pro, price: 25 })).toContain('monthly')
   })
 
   test('the report names the headroom, so raising a plan is a lookup not a guess', () => {
@@ -66,20 +75,19 @@ describe('every credit pack can afford its own credits', () => {
       const error = packBudgetError(pack)
       const hint = error ? `${error}\n  → credits must be ${maxPackCreditsFor(pack)} or fewer` : ''
       expect(hint).toBe('')
-      expect(packMargin(pack)).toBeGreaterThanOrEqual(0.6)
+      expect(packMargin(pack)).toBeGreaterThanOrEqual(MIN_MARGIN)
+      expect(packMargin(pack)).toBeLessThanOrEqual(MAX_MARGIN)
     })
   }
 
-  test('buying more is cheaper per credit, or the ladder has no reason to exist', () => {
-    const perCredit = CREDIT_PACKS.map((p) => p.price / p.credits)
-    for (let i = 1; i < perCredit.length; i++) expect(perCredit[i]).toBeLessThan(perCredit[i - 1])
+  test('a credit is one cent in every pack, so the price needs no conversion table', () => {
+    for (const pack of CREDIT_PACKS) expect(pack.price / pack.credits).toBeCloseTo(CREDIT_USD, 10)
   })
 
-  test('a pack never undercuts a subscription, or the plans are the worse deal', () => {
-    // The best per-credit rate anyone can subscribe to, which is a paid plan billed yearly.
-    const bestPlanRate = Math.min(
-      ...planIds.map((id) => PLANS[id]).filter((p) => p.price).map((p) => (p.yearlyPrice || p.price) / p.credits))
-    for (const pack of CREDIT_PACKS) expect(pack.price / pack.credits).toBeGreaterThanOrEqual(bestPlanRate)
+  test('the markup is the same on every tier, and is what a credit earns over its cost', () => {
+    for (const margin of Object.values(TIER_MARGIN)) expect(margin).toBe(SERVICE_MARGIN)
+    expect(CREDIT_USD / CREDIT_COST_USD).toBeCloseTo(1.2, 10)
+    expect(packCogsUsd(CREDIT_PACKS[0])).toBeCloseTo(CREDIT_PACKS[0].price / 1.2, 10)
   })
 
   test('the report names the headroom, and an unknown pack is not a pack', () => {
@@ -172,8 +180,10 @@ describe('GPT Standard API pricing', () => {
     const rate = rateFor('gpt-6-astra')
     // What the container was charged at the time, at the standard-1 rate; see the test below.
     const container = 2
-    const previous = requests.reduce((n, u) => n + creditsForTokens(u, FALLBACK_RATE), container)
-    const corrected = requests.reduce((n, u) => n + creditsForTokens(u, rate), container)
+    // The markup on the advanced tier at the time; it is SERVICE_MARGIN now.
+    const margin = 1.8
+    const previous = requests.reduce((n, u) => n + creditsForTokens(u, FALLBACK_RATE, { margin }), container)
+    const corrected = requests.reduce((n, u) => n + creditsForTokens(u, rate, { margin }), container)
     expect(previous).toBe(2070)
     expect(corrected).toBe(403)
     expect(requests.reduce((n, u) => n + tokenCostUsd(u, rate), 0)).toBeCloseTo(2.178454, 8)
@@ -189,8 +199,8 @@ describe('containers are priced as the instance the sandbox runs', () => {
     expect(CONTAINER_USD_PER_MIN).toBeCloseTo((6 * 0.0000025 + 12 * 0.00000007 + 0.00002) * 60, 4)
   })
 
-  test('the 2026-10-30 turn would now pay 3 credits for its container, not 2', () => {
-    expect(creditsForContainer(400.866)).toBe(3)
+  test('the 2026-10-30 turn pays 2 credits for its container', () => {
+    expect(creditsForContainer(400.866)).toBe(2)
   })
 })
 
@@ -222,6 +232,14 @@ describe('the data API allowance is a standing cost every plan pays for', () => 
     expect(dataApiExceeded({ requests: 10, rowsRead: 100, rowsWritten: 0 }, allowed)).toBe('requests')
   })
 
+  test('past the allowance, only the excess is billed, at cost plus the markup', () => {
+    const allowed = { requests: 1_000_000, rowsRead: 1_000_000, rowsWritten: 1_000_000 }
+    expect(dataApiOverageCredits(allowed, allowed)).toBe(0)
+    // A million extra writes cost $1.00: 120 credits. Unused requests do not offset them.
+    expect(dataApiOverageCredits({ requests: 0, rowsRead: 0, rowsWritten: 2_000_000 }, allowed)).toBe(120)
+    expect(dataApiOverageCredits({ requests: 1_000_001, rowsRead: 0, rowsWritten: 0 }, allowed)).toBe(1)
+  })
+
   test('counts by calendar month in UTC', () => {
     expect(dataApiPeriod(new Date('2026-12-31T23:59:59Z'))).toBe('2026-12')
     expect(dataApiPeriod(new Date('2027-01-01T00:00:00Z'))).toBe('2027-01')
@@ -251,7 +269,7 @@ describe('a free account can build something and cannot cost much', () => {
       [48080,68,46720], [48276,71,48000], [48372,80,48256], [48530,624,48256],
     ].map(([inTokens, outTokens, cachedTokens]) => ({ inTokens, outTokens, cachedTokens }))
     const raw = requests.reduce((n, u) => n + rawCreditsForTokens(u, rateFor('gpt-6.1-sol')), 0)
-    // About 57 credits; the first month has 100.
+    // About 46 credits; the first month has 100.
     expect(Math.ceil(raw)).toBeLessThan(PLANS.free.credits + FREE_WELCOME_CREDITS)
     expect(Math.ceil(raw)).toBeGreaterThan(PLANS.free.credits)
   })

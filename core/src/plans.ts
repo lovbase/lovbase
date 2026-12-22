@@ -37,7 +37,9 @@ export type PlanSpec = {
    * What the account's apps may ask of their databases each month, through the public data API
    * (generated apps, share links, template endpoints, anything holding a workspace token).
    * Standing cost: visitors spend it, not the owner, and credits never reach it — so it needs its
-   * own ceiling or the plan has no worst case. Over it, those calls are refused until next month.
+   * own ceiling or the plan has no worst case. Past it, calls draw on the owner's credits at cost
+   * plus the usual markup (`dataApiOverageCredits`), so a busy month never switches a business
+   * off; they are refused only when the credits have run out too.
    */
   dataApi: DataApiAllowance
   exports: boolean
@@ -70,7 +72,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
   free: {
     id: 'free',
     name: 'Free',
-    tagline: 'Try it and see what it builds',
+    tagline: 'Get your first system working',
     price: 0,
     yearlyPrice: 0,
     credits: 30,
@@ -85,20 +87,20 @@ export const PLANS: Record<Plan, PlanSpec> = {
     customSubdomain: false,
     features: [
       '30 credits a month, plus 70 once to build your first app',
-      'Fast and Standard models',
+      '1 live app, 3 team sign-ins',
+      'Import a CSV or Google Sheet',
+      'Undo a change that went wrong',
       '2 projects, 200 MB of data',
-      'Its own SQLite database per project, with a data API',
-      'Public share links',
-      'Up to 3 sign-in members per app',
+      'Top up any time, no subscription needed',
     ],
   },
   pro: {
     id: 'pro',
     name: 'Pro',
-    tagline: 'For people shipping something real',
-    price: 25,
-    yearlyPrice: 20,
-    credits: 500,
+    tagline: 'For a team that runs on it every day',
+    price: 9,
+    yearlyPrice: 8,
+    credits: 600,
     projects: 25,
     storageMb: 5000,
     publishedApps: 25,
@@ -110,23 +112,22 @@ export const PLANS: Record<Plan, PlanSpec> = {
     customSubdomain: true,
     featured: true,
     features: [
-      '500 credits a month, metered by actual model usage',
+      '600 credits a month',
+      'The whole team signs in, never priced per seat',
+      '25 live apps, on a web address you choose',
       '25 projects, 5 GB of data',
-      'Every model tier, Advanced included',
-      'BYOK: your own model and key',
-      'Publish on a subdomain you choose',
-      'Export the database (SQL) and project source',
-      'Priority generation queue',
-      'Unlimited app members, never priced per seat',
+      'Download your database and source code any time',
+      'The most capable AI models, or bring your own key',
+      'Priority building queue',
     ],
   },
   business: {
     id: 'business',
     name: 'Business',
-    tagline: 'Teams and production workloads',
-    price: 99,
-    yearlyPrice: 82,
-    credits: 2000,
+    tagline: 'For several teams or busier apps',
+    price: 39,
+    yearlyPrice: 35,
+    credits: 2500,
     projects: 200,
     storageMb: 20000,
     publishedApps: 200,
@@ -137,12 +138,11 @@ export const PLANS: Record<Plan, PlanSpec> = {
     byok: true,
     customSubdomain: true,
     features: [
-      '2000 credits a month, metered by actual model usage',
+      '2,500 credits a month',
+      'Everything in Pro',
       '200 projects, 20 GB of data',
-      'BYOK: your own model and key',
-      'Higher data API allowance for published apps',
+      'Four times the included app traffic',
       'Dedicated support',
-      'Unlimited app members, never priced per seat',
     ],
   },
 }
@@ -162,14 +162,15 @@ export const planOf = (p?: string | null): PlanSpec => PLANS[(p as Plan) ?? 'fre
 // ── Credits ──
 // A credit is a fixed amount of underlying cost, and what a turn costs is measured rather than
 // declared — see core/src/billing.ts. These kinds are what the ledger groups by, not a price list.
-export const CREDIT_KINDS = ['message', 'build_app', 'composio'] as const
+export const CREDIT_KINDS = ['message', 'build_app', 'composio', 'data_api'] as const
 export type CreditKind = (typeof CREDIT_KINDS)[number]
 
 // ── Top-ups ──
 // A plan's allowance is what the subscription buys every month; a pack is what someone buys when
 // that runs out in week three. Bought credits sit in a wallet that the meter only reaches once the
 // month's allowance is gone, and they do not expire with the period — see CreditsService.
-// Priced per credit below the plans, in the usual direction: buying more is cheaper per credit.
+// Every pack sells a credit for the same cent (`CREDIT_USD`): the size is about how often you want to
+// pay, not a discount to chase. Nothing here needs a subscription.
 
 export type CreditPack = {
   id: 'small' | 'medium' | 'large'
@@ -180,9 +181,9 @@ export type CreditPack = {
 }
 
 export const CREDIT_PACKS: CreditPack[] = [
-  { id: 'small', credits: 200, price: 10 },
-  { id: 'medium', credits: 1000, price: 45 },
-  { id: 'large', credits: 5000, price: 200 },
+  { id: 'small', credits: 1000, price: 10 },
+  { id: 'medium', credits: 2500, price: 25 },
+  { id: 'large', credits: 10_000, price: 100 },
 ]
 
 export const packOf = (id?: string | null): CreditPack | null => CREDIT_PACKS.find((p) => p.id === id) ?? null
@@ -191,4 +192,5 @@ export const CREDIT_LABEL: Record<CreditKind, string> = {
   message: 'Chat',
   build_app: 'Generate interface',
   composio: 'Composio usage',
+  data_api: 'App traffic past the allowance',
 }

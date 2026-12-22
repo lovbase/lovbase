@@ -378,7 +378,7 @@ export class BillingService {
     const subscriptions = await this.stripe.subscriptions.list({ customer: row.stripe_customer_id, status: 'all', limit: 100 })
     if (subscriptions.has_more) throw new DomainError('Too many subscriptions; contact support')
     const revoked = new Set(revokedList)
-    const supported = subscriptions.data.filter(s => !revoked.has(s.id) && s.items.data.length === 1 && [this.cfg.stripePriceId('pro', false), this.cfg.stripePriceId('pro', true)].includes(s.items.data[0].price.id))
+    const supported = subscriptions.data.filter(s => !revoked.has(s.id) && s.items.data.length === 1 && this.cfg.stripeProPriceIds.includes(s.items.data[0].price.id))
     const candidates = supported.toSorted((a, b) => b.created - a.created)
     let sub = candidates[0]
     if (!sub) return { revoked: revokedList, sub: undefined, start: null, end: null }
