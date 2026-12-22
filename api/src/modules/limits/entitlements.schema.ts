@@ -43,4 +43,6 @@ export const entitlementsSchema = [
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, period TEXT NOT NULL,
     requests INTEGER NOT NULL DEFAULT 0, rows_read INTEGER NOT NULL DEFAULT 0, rows_written INTEGER NOT NULL DEFAULT 0,
     updated_at ${CREATED}, PRIMARY KEY (user_id, period))`,
+  // Credits already charged for this month's use past the allowance.
+  `ALTER TABLE lb_data_usage ADD COLUMN billed_credits INTEGER NOT NULL DEFAULT 0`,
 ]

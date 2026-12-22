@@ -13,7 +13,7 @@ describe('plan entitlements and payment return paths', () => {
       priority: false,
     })
     expect(PLANS.pro).toMatchObject({
-      credits: 500,
+      credits: 600,
       projects: 25,
       storageMb: 5000,
       publishedApps: 25,

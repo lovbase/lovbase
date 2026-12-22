@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync, chmodSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { CREDIT_PACKS, PLANS } from '../../core/src/plans'
+import { stripeCatalog } from '../src/modules/billing/stripe-contract'
 
 // CLI login uses the user's OAuth session; neither API keys nor signing secrets are printed.
 function stripe(args: string[]) {
@@ -19,19 +19,14 @@ updates.STRIPE_ACCOUNT_ID = stripe(['get', '/v1/account']).id
 function setEnv(key: string, value: string) {
   updates[key] = value
 }
-const catalog = [
-  { key: 'pro_monthly', name: 'Lovbase Pro', amount: PLANS.pro.price * 100, interval: 'month', env: 'STRIPE_PRICE_PRO_MONTHLY' },
-  { key: 'pro_yearly', name: 'Lovbase Pro', amount: PLANS.pro.yearlyPrice * 12 * 100, interval: 'year', env: 'STRIPE_PRICE_PRO_YEARLY' },
-  ...CREDIT_PACKS.map(p => ({ key: `credits_${p.id}`, name: `Lovbase ${p.credits} credits`, amount: p.price * 100, interval: '', env: `STRIPE_PRICE_CREDITS_${p.id.toUpperCase()}` })),
-]
 const products = stripe(['products', 'list', '--limit', '100'])
 if (products.has_more) throw new Error('Too many products for automatic setup')
-for (const item of catalog) {
-  const lookup = `lovbase_${item.key}_v1`
+for (const item of stripeCatalog) {
+  const lookup = item.lookup
   const found = stripe(['prices', 'list', '-d', `lookup_keys[]=${lookup}`, '--limit', '2'])
   let price = found.data[0]
   if (!price) {
-    const productKey = item.key.startsWith('pro_') ? 'pro' : item.key
+    const productKey = item.product.key
     let product = products.data.find((p: { metadata?: Record<string, string> }) => p.metadata?.lovbase_product === productKey)
     if (!product) {
       product = stripe(['products', 'create', '-d', `name=${item.name}`, '-d', `metadata[lovbase_product]=${productKey}`, '--idempotency', `lovbase-test-product-${productKey}`])
@@ -41,7 +36,7 @@ for (const item of catalog) {
     if (item.interval) args.push('-d', `recurring[interval]=${item.interval}`)
     price = stripe(args)
   }
-  if (!price.active || price.currency !== 'usd' || price.unit_amount !== item.amount || (price.recurring?.interval ?? '') !== item.interval || (price.recurring && price.recurring.interval_count !== 1))
+  if (!price.active || price.currency !== 'usd' || price.unit_amount !== item.amount || price.recurring?.interval !== item.interval || (price.recurring && price.recurring.interval_count !== 1))
     throw new Error(`Existing price ${lookup} differs from plans.ts`)
   setEnv(item.env, price.id)
   console.log(`${item.key}: $${(item.amount / 100).toFixed(2)}${item.interval ? `/${item.interval}` : ''} (${price.id})`)

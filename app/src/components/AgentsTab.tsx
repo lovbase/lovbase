@@ -325,7 +325,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
             ground now (see MessageActions), so the spacing can be what reading wants. */}
         <ConversationContent className="w-full px-4 py-5 gap-5 min-h-full justify-start">
           {messages.length === 0 && !streaming ? (
-            <ChatSuggestions />
+            <ChatSuggestions kind={state.teamKind} />
           ) : null}
           {/* `gap-1` overrides the `gap-2` `Message` ships with. That gap falls between the name
               and what it introduces, and with a margin of the header's own on top of it, it read

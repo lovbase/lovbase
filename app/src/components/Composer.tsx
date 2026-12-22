@@ -69,6 +69,14 @@ export function Composer({ onSubmit, status = 'ready', onStop, tiers, tier, onTi
 /** The "+" menu, with "attach" wired to this composer's file dialog. */
 function AttachButton({ size }: { size: 'sm' | 'lg' }) {
   const ctx = usePromptInputAttachments()
+  // `lovbase:attach` opens the file dialog from outside the box ("Bring a spreadsheet"). It must be
+  // dispatched from a click: browsers only open a file dialog on a user's action.
+  const openRef = useRef(ctx.openFileDialog); openRef.current = ctx.openFileDialog
+  useEffect(() => {
+    const onAttach = () => openRef.current()
+    window.addEventListener('lovbase:attach', onAttach)
+    return () => window.removeEventListener('lovbase:attach', onAttach)
+  }, [])
   return <PlusMenu size={size} onAttach={() => ctx.openFileDialog()} />
 }
 

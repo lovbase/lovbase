@@ -99,6 +99,7 @@ export function TemplatesGallery({
   initialRemix = false,
   initialCommunity,
   openSignal = 0,
+  recommended = [],
 }: {
   signedIn: boolean
   compact?: boolean
@@ -109,6 +110,8 @@ export function TemplatesGallery({
   initialCommunity?: string
   /** Bumped by the template page's own button to open `initialTemplate` again. */
   openSignal?: number
+  /** Template ids to put first, the best fit first. */
+  recommended?: readonly string[]
 }) {
   const { locale, setLocale } = useI18n()
   const t = (key: keyof typeof labels) => labels[key][locale === 'zh' ? 0 : 1]
@@ -177,7 +180,8 @@ export function TemplatesGallery({
       (!category || (category === 'featured' ? c.featured : c.categoryId === category)) &&
       `${c.name} ${c.description} ${c.author}`.toLowerCase().includes(query.toLowerCase()),
   )
-  const featuredCards = cards.filter((c) => c.featured).slice(0, 6)
+  const rank = (id: string) => { const i = recommended.indexOf(id); return i < 0 ? recommended.length : i }
+  const featuredCards = cards.filter((c) => c.featured).toSorted((a, b) => rank(a.id) - rank(b.id)).slice(0, 6)
   const demoClient = useMemo<InventoryClient>(
     () => ({
       read: async () => {

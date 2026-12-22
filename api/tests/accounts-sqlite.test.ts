@@ -7,6 +7,7 @@ import { SchemaService } from '../src/database/schema.service'
 import { AccountsService } from '../src/modules/accounts/accounts.service'
 import { SettingsService } from '../src/modules/accounts/settings.service'
 import { UserSettingsService } from '../src/modules/accounts/user-settings.service'
+import { TeamProfileService } from '../src/modules/accounts/team-profile.service'
 import { InterestService } from '../src/modules/interest/interest.service'
 import { AnalyticsService } from '../src/modules/analytics/analytics.service'
 import { PushService } from '../src/modules/push/push.service'
@@ -40,6 +41,18 @@ test('accounts: admin flag reads back as a boolean, plan and usage in the list',
   const list = await accounts.list()
   const u1 = list.find((a) => a.id === 'u1')!
   expect(u1).toMatchObject({ isAdmin: false, plan: 'free', projects: 1, used: 7, bonus: 0 })
+})
+
+test('team profile: empty by default, partial saves keep the rest, bad values are refused', async () => {
+  const teams = new TeamProfileService(pool, schema)
+  expect(await teams.get('u2')).toEqual({ name: '', kind: null, currency: null, about: '' })
+  await teams.save('u2', { name: ' Acme \n Labs ', currency: 'EUR' })
+  await teams.save('u2', { kind: 'startups' })
+  expect(await teams.get('u2')).toEqual({ name: 'Acme Labs', kind: 'startups', currency: 'EUR', about: '' })
+  await expect(teams.save('u2', { about: 'x'.repeat(501) })).rejects.toThrow()
+  await expect(teams.save('u2', { kind: 'nope' as any })).rejects.toThrow()
+  await pool.query("UPDATE lb_team_profiles SET kind='retired' WHERE user_id='u2'")
+  expect(await teams.get('u2')).toMatchObject({ name: 'Acme Labs', kind: null })
 })
 
 test('settings: JSON values round-trip; user settings upsert', async () => {

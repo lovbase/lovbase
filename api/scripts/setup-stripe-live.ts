@@ -21,13 +21,12 @@ try {
   const updates = { ...saved, STRIPE_ACCOUNT_ID: account.id, STRIPE_MODE: 'live' } as Record<string, string>
   const save = () => { writeFileSync(output, JSON.stringify(updates, null, 2) + '\n', { mode: 0o600 }); chmodSync(output, 0o600) }
   for (const item of stripeCatalog) {
-    const lookup = `lovbase_${item.key}_v1`
+    const lookup = item.lookup
     const found = await stripe.prices.list({ lookup_keys: [lookup], limit: 2 })
     let price = found.data[0]
     if (!price) {
-      const productKey = item.key.startsWith('pro_') ? 'pro' : item.key
       // Stable product IDs make creation reusable beyond Stripe's 24-hour idempotency window.
-      const productId = `lovbase_${productKey}_v1`
+      const { key: productKey, id: productId } = item.product
       let product: Stripe.Product
       try { product = await stripe.products.retrieve(productId) as Stripe.Product }
       catch (error) {

@@ -4,7 +4,8 @@ import { ArrowLeft, ArrowUpRight, Menu, X } from 'lucide-react'
 import { Logo } from '../Logo'
 import { ThemeToggle } from '../ThemeToggle'
 import { LocaleToggle } from '../LocaleToggle'
-import { useT } from '../../lib/i18n'
+import { teamKinds } from '@lovbase/core/teams'
+import { useI18n, useT } from '../../lib/i18n'
 
 /** Repo URL. One place, so swapping the org/name later is a single edit. */
 // The repo is not published yet. Set VITE_GITHUB_URL to switch every GitHub link on;
@@ -73,12 +74,10 @@ export function MarketingHeader({ signedIn = false, showBack = false, onBack }: 
         )}
 
         <nav className="hidden md:flex items-center gap-6" aria-label={t('nav.aria.main', 'Main navigation')}>
+          <Link to="/" hash="teams" className={NAV_LINK}>{t('nav.teams', 'Who it is for')}</Link>
           <Link to="/" hash="features" className={NAV_LINK}>{t('nav.features', 'Features')}</Link>
           <Link to="/templates" className={NAV_LINK}>{t('nav.templates', 'Templates')}</Link>
           <Link to="/pricing" className={NAV_LINK}>{t('nav.pricing', 'Pricing')}</Link>
-          {hasGithub && (<a href={GITHUB_URL} target="_blank" rel="noreferrer" className={`${NAV_LINK} inline-flex items-center gap-0.5`}>
-            GitHub <ArrowUpRight className="size-3" />
-          </a>)}
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
@@ -110,12 +109,10 @@ export function MarketingHeader({ signedIn = false, showBack = false, onBack }: 
       {open && (
         <div className="md:hidden border-t border-edge bg-panel">
           <Container className="py-3 flex flex-col gap-1">
+            <Link to="/" hash="teams" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.teams', 'Who it is for')}</Link>
             <Link to="/" hash="features" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.features', 'Features')}</Link>
             <Link to="/templates" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.templates', 'Templates')}</Link>
             <Link to="/pricing" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.pricing', 'Pricing')}</Link>
-            {hasGithub && (<a href={GITHUB_URL} target="_blank" rel="noreferrer" className="py-2 text-[14px] text-fg-mid hover:text-fg inline-flex items-center gap-1">
-              GitHub <ArrowUpRight className="size-3.5" />
-            </a>)}
             <Link to="/login" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.login', 'Log in')}</Link>
             <LocaleToggle className="sm:hidden self-start mt-1" seoUrl />
           </Container>
@@ -126,7 +123,7 @@ export function MarketingHeader({ signedIn = false, showBack = false, onBack }: 
 }
 
 export function MarketingFooter() {
-  const t = useT()
+  const { locale, t } = useI18n()
   return (
     <footer className="border-t border-edge">
       <Container className="py-12">
@@ -137,7 +134,7 @@ export function MarketingFooter() {
               <span className="font-mono text-[15px] font-medium tracking-tight">lovbase</span>
             </div>
             <p className="text-[13px] leading-relaxed text-fg-dim mt-3">
-              {t('footer.blurb', 'Describe an app in a sentence and get a real database and a working interface. Change the requirements later, and every schema change can be undone.')}
+              {t('footer.blurb', 'The apps your small team runs on, built from a sentence or a spreadsheet and changed whenever the work does.')}
             </p>
           </div>
 
@@ -150,20 +147,23 @@ export function MarketingFooter() {
             <FooterCol title={t('footer.getStarted', 'Get started')}>
               <FooterTo to="/signup">{t('footer.signup', 'Sign up')}</FooterTo>
               <FooterTo to="/login">{t('nav.login', 'Log in')}</FooterTo>
-            </FooterCol>
-            <FooterCol title={t('footer.openSource', 'Open source')}>
-              <li>
-                {hasGithub && (<a href={GITHUB_URL} target="_blank" rel="noreferrer" className="text-fg-mid hover:text-fg transition-colors inline-flex items-center gap-1">
+              {hasGithub && (
+                <li><a href={GITHUB_URL} target="_blank" rel="noreferrer" className="text-fg-mid hover:text-fg transition-colors inline-flex items-center gap-1">
                   GitHub <ArrowUpRight className="size-3" />
-                </a>)}
-              </li>
+                </a></li>
+              )}
+            </FooterCol>
+            <FooterCol title={t('nav.teams', 'Who it is for')}>
+              {teamKinds.map((kind) => (
+                <li key={kind.id}><Link to="/for/$teamId" params={{ teamId: kind.id }} className="text-fg-mid hover:text-fg transition-colors">{kind.name[locale]}</Link></li>
+              ))}
             </FooterCol>
           </div>
         </div>
 
         <div className="mt-10 pt-6 border-t border-edge flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
           <p className="text-[12px] text-fg-dim">© {new Date().getFullYear()} Lovbase</p>
-          <p className="text-[12px] text-fg-dim">{t('mk.footer.tag', 'Open source · SQLite per project')}</p>
+          <p className="text-[12px] text-fg-dim">{t('mk.footer.tag', 'Made for small teams')}</p>
         </div>
       </Container>
     </footer>

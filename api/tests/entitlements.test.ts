@@ -356,7 +356,7 @@ describe('account entitlements on the platform database', () => {
     const charge = {
       kind: 'build_app' as const,
       idempotencyKey: 'test:' + randomUUID(),
-      credits: 550,
+      credits: 650,
       projectId: ctx.project.id,
     }
     await Promise.all([credits.charge(ctx.user.id, charge), credits.charge(ctx.user.id, charge)])

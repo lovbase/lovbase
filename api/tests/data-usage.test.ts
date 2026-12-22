@@ -11,6 +11,7 @@ import { ConfigService } from '../src/config/config.service'
 import { SchemaService } from '../src/database/schema.service'
 import { PlanLimit } from '../src/common/errors'
 import { LimitsService } from '../src/modules/limits/limits.service'
+import { CreditsService } from '../src/modules/credits/credits.service'
 import { DataUsageService } from '../src/modules/limits/data-usage.service'
 import { ProjectDbService } from '../src/modules/projectdb/project-db.service'
 import { ProjectDataService } from '../src/modules/projectdb/project-data.service'
@@ -79,7 +80,60 @@ describe('the data API allowance', () => {
     await expect(data.query(project, 'SELECT 1', [], 'app', { metered: true })).resolves.toBeDefined()
   })
 
-  test('self-hosted installs count but never refuse', async () => {
+  describe('with credits left', () => {
+    const credits = new CreditsService(pool, schema)
+    /** Another process each time: nothing cached, nothing unsaved. */
+    const fresh = () => new DataUsageService(pool, hosted, schema, credits)
+    const over = async (userId: string, writes: number) => {
+      await pool.query(
+        `INSERT INTO lb_data_usage(user_id, period, rows_written) VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, period) DO UPDATE SET rows_written = excluded.rows_written`,
+        [userId, dataApiPeriod(), PLANS.free.dataApi.rowsWritten + writes])
+    }
+    const billed = async (userId: string) => (await pool.query(
+      `SELECT credits, cost_usd FROM lb_credits WHERE user_id=$1 AND kind='data_api' ORDER BY id`, [userId])).rows
+
+    test('the app keeps running and the excess is charged once, then only the difference', async () => {
+      const { userId } = await account()
+      await credits.grant(userId, 1000, { source: 'purchase' })
+      await over(userId, 1_000_000)
+      await Promise.all([fresh().assertWithin(userId), fresh().assertWithin(userId)])
+      await fresh().assertWithin(userId)
+      expect((await billed(userId)).map((r) => r.credits)).toEqual([120])
+      expect(Number((await billed(userId))[0].cost_usd)).toBeCloseTo(1, 6)
+      await over(userId, 1_500_000)
+      await fresh().assertWithin(userId)
+      expect((await billed(userId)).map((r) => r.credits)).toEqual([120, 60])
+    })
+
+    test('inside the allowance nothing is charged', async () => {
+      const { userId } = await account()
+      await over(userId, -1)
+      await fresh().assertWithin(userId)
+      expect(await billed(userId)).toEqual([])
+    })
+
+    test('once the credits are gone the calls are refused, and a top-up brings them back', async () => {
+      const { userId } = await account()
+      await credits.charge(userId, { kind: 'message', credits: PLANS.free.credits })
+      await over(userId, 1_000_000)
+      await expect(fresh().assertWithin(userId)).rejects.toBeInstanceOf(PlanLimit)
+      expect(await billed(userId)).toEqual([])
+      await credits.grant(userId, 1000, { source: 'purchase' })
+      await expect(fresh().assertWithin(userId)).resolves.toBeUndefined()
+    })
+
+    test('use that is still in memory is charged too, with no stored month yet', async () => {
+      const { userId } = await account()
+      await credits.grant(userId, 1000, { source: 'purchase' })
+      const service = fresh()
+      await service.record(userId, { rowsRead: 0, rowsWritten: PLANS.free.dataApi.rowsWritten + 1_000_000 })
+      await service.assertWithin(userId)
+      expect((await billed(userId)).map((r) => r.credits)).toEqual([120])
+    })
+  })
+
+  test('local development counts but never refuses', async () => {
     const { userId } = await account()
     await pool.query(
       'INSERT INTO lb_data_usage(user_id, period, requests) VALUES ($1, $2, $3)',

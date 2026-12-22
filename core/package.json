@@ -47,6 +47,10 @@
       "types": "./src/templates.ts",
       "default": "./src/templates.ts"
     },
+    "./teams": {
+      "types": "./src/teams.ts",
+      "default": "./src/teams.ts"
+    },
     "./inventory": {
       "types": "./src/inventory.ts",
       "default": "./src/inventory.ts"

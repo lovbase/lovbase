@@ -53,7 +53,7 @@ export function ByokSettings({ llm, onUpgrade, onChange, compact }: { llm: Await
           <p className="text-[14px]">{t('account.byok.title', 'Bring your own model')}</p>
           <p className="text-[13px] leading-5 text-fg-dim mt-0.5">{t('account.byok.lockedShort', 'Use your own key and model. Pro and above.')}</p>
         </div>
-        <Link to="/pricing" search={{ billing: 'monthly' }} onClick={onUpgrade} className="shrink-0 inline-flex items-center h-8 px-3.5 rounded-lg bg-fg text-ink text-[13px] font-medium">{t('account.byok.unlock', 'Upgrade to unlock')}</Link>
+        <Link to="/pricing" onClick={onUpgrade} className="shrink-0 inline-flex items-center h-8 px-3.5 rounded-lg bg-fg text-ink text-[13px] font-medium">{t('account.byok.unlock', 'Upgrade to unlock')}</Link>
       </section>
     )
 

@@ -96,7 +96,7 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
 
       <div className="flex items-baseline justify-between">
         <h3 className="font-display text-[17px] font-semibold">{plan.name}</h3>
-        <span className="font-mono text-[11px] text-fg-dim">{t('pricing.card.creditsPerMonth', '{n} credits / mo').replace('{n}', String(plan.credits))}</span>
+        <span className="font-mono text-[11px] text-fg-dim">{t('pricing.card.creditsPerMonth', '{n} credits / mo').replace('{n}', plan.credits.toLocaleString('en-US'))}</span>
       </div>
       <p className="text-[13px] text-fg-dim mt-1.5">{tagline}</p>
 
@@ -117,7 +117,7 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
         const cls = `mt-5 inline-flex items-center justify-center py-2.5 rounded-lg text-[13.5px] font-medium transition-colors ${
           featured ? 'bg-fg text-panel hover:opacity-85' : 'border border-edge text-fg-mid hover:text-fg hover:border-edge-strong'}`
         if (compact && plan.id !== 'free' && plan.id !== viewer?.plan)
-          return <Link to="/pricing" search={{ billing: 'monthly' }} className={cls} onClick={() => plan.id === 'pro' && track('billing_option_clicked', { ...props, stage: 'pricing_redirect' })}>{plan.id === 'business' ? t('billing.contact', 'Contact us') : `${t('pricing.card.choose', 'Choose')} ${plan.name}`}</Link>
+          return <Link to="/pricing" className={cls} onClick={() => plan.id === 'pro' && track('billing_option_clicked', { ...props, stage: 'pricing_redirect' })}>{plan.id === 'business' ? t('billing.contact', 'Contact us') : `${t('pricing.card.choose', 'Choose')} ${plan.name}`}</Link>
         if (!viewer?.signedIn) {
           return <Link to="/signup" search={plan.id === 'pro' ? { returnTo: `/pricing?plan=pro&billing=${billing}` } : {}} className={cls} onClick={() => plan.id === 'pro' && track('billing_option_clicked', { ...props, stage: 'signup_redirect' })}>{plan.id === 'free' ? t('cta.startFree', 'Start free') : plan.id === 'business' ? t('billing.contact', 'Contact us') : `${t('pricing.card.choose', 'Choose')} ${plan.name}`}</Link>
         }

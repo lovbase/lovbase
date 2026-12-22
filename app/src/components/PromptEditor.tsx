@@ -111,7 +111,13 @@ export function PromptEditor({ placeholder, listFiles, className, onActivity }: 
   const [popup, setPopup] = useState<{ items: Item[]; rect: DOMRect | null; command: (i: Item) => void; selected: number } | null>(null)
   const popupRef = useRef(popup); popupRef.current = popup
 
+  // The draft the box opens with (`initialText`: what someone typed on the landing page before they
+  // had an account). Built as nodes, not as an HTML string, so what they typed stays literal.
+  const [initial] = useState(() => textInput.value
+    ? { type: 'doc', content: textInput.value.split('\n').map((text) => ({ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] })) }
+    : undefined)
   const editor = useEditor({
+    content: initial,
     extensions: [
       Document, Paragraph, Text, HardBreak, UndoRedo,
       Placeholder.configure({ placeholder }),

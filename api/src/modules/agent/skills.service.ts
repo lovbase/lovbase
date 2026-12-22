@@ -10,6 +10,7 @@ import { parseSkill, type Skill } from './skill-format'
 import modeling from './skills/modeling-checklist.md'
 import importSheet from './skills/import-spreadsheet.md'
 import crm from './skills/crm-patterns.md'
+import operations from './skills/small-team-operations.md'
 import buildUi from './skills/build-ui.md'
 
 export type { Skill } from './skill-format'
@@ -18,7 +19,7 @@ const INLINED = new Set(['modeling-checklist', 'build-ui'])
 
 @Injectable()
 export class SkillsService {
-  readonly all: StoredSkill[] = [modeling, importSheet, crm, buildUi].map(raw => {
+  readonly all: StoredSkill[] = [modeling, importSheet, crm, operations, buildUi].map(raw => {
     const skill = parseSkill(raw)
     return { id: `builtin:${skill.name}`, source: 'builtin', name: skill.name, description: skill.description, body: skill.body }
   })

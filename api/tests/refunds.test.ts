@@ -7,6 +7,7 @@ import { ConfigService } from '../src/config/config.service'
 import { SchemaService } from '../src/database/schema.service'
 import { BillingService } from '../src/modules/billing/billing.service'
 import { RefundsService } from '../src/modules/billing/refunds.service'
+import { addWalletGrant, walletReady } from '../src/modules/credits/wallet'
 import { CreditsService } from '../src/modules/credits/credits.service'
 
 const pool = localPool(':memory:')
@@ -84,6 +85,15 @@ async function pack(userId: string, beforePaid?: (c: any) => void | Promise<void
   await billing.apply({ ...event('checkout.session.completed', s.id), data: { object: s } } as any)
   return c
 }
+/** A pack bought at the first price list: 200 credits for $10, so a refund does not divide evenly. */
+async function legacyPack(userId: string) {
+  const c = charge(userId)
+  const r = await pool.query(`INSERT INTO lb_credit_grants(user_id,credits,source,amount_usd,ref,stripe_payment_intent_id,stripe_charge_id,stripe_account_id,stripe_mode)
+    VALUES($1,200,'purchase',10,$2,$3,$4,'acct_refunds','test') RETURNING id`, [userId, `cs_${randomUUID()}`, c.payment_intent, c.id])
+  const db = await pool.connect()
+  try { await walletReady(db, userId); await addWalletGrant(db, userId, r.rows[0].id, 200, 'purchase') } finally { db.release() }
+  return c
+}
 function refund(c: any, amount: number, status = 'succeeded') {
   const r = { id: `re_${randomUUID()}`, charge: c.id, payment_intent: c.payment_intent, currency: 'usd', amount, status, created: Math.floor(Date.now() / 1000) }
   refundMap.set(r.id, r)
@@ -110,8 +120,8 @@ test('full pack refund revokes all unspent credits without rewriting the grant',
   const u = await user(), c = await pack(u)
   await deliver(refund(c, 1000))
   expect(await credits.balanceOf(u)).toMatchObject({ bonus: 0, debt: 0, lockedPurchased: 0 })
-  expect((await pool.query('SELECT credits FROM lb_credit_grants WHERE user_id=$1', [u])).rows[0].credits).toBe(200)
-  expect((await pool.query('SELECT revoked_unused_credits FROM lb_credit_reversals WHERE user_id=$1', [u])).rows[0].revoked_unused_credits).toBe(200)
+  expect((await pool.query('SELECT credits FROM lb_credit_grants WHERE user_id=$1', [u])).rows[0].credits).toBe(1000)
+  expect((await pool.query('SELECT revoked_unused_credits FROM lb_credit_reversals WHERE user_id=$1', [u])).rows[0].revoked_unused_credits).toBe(1000)
 })
 
 test('used purchase becomes debt; gifts are protected, and later purchases settle debt first', async () => {
@@ -123,13 +133,13 @@ test('used purchase becomes debt; gifts are protected, and later purchases settl
   await credits.grant(u, 25, { source: 'admin' })
   expect((await credits.balanceOf(u)).debt).toBe(75)
   const second = await pack(u)
-  expect(await credits.balanceOf(u)).toMatchObject({ bonus: 200, debt: 0 }) // 75 gifts + 125 purchased
+  expect(await credits.balanceOf(u)).toMatchObject({ bonus: 1000, debt: 0 }) // 75 gifts + 925 purchased
   await deliver(refund(second, 1000))
   expect(await credits.balanceOf(u)).toMatchObject({ bonus: 75, debt: 75 }) // refund also reverses debt settlement
 })
 
 test('cumulative partial refunds use floor and do not double count repeated/older deliveries', async () => {
-  const u = await user(), c = await pack(u)
+  const u = await user(), c = await legacyPack(u)
   const first = refund(c, 333); await deliver(first)
   expect((await credits.balanceOf(u)).bonus).toBe(134)
   const second = refund(c, 167); await deliver(second)
@@ -147,9 +157,9 @@ test('refunds pending or failed never revoke; pagination accounts for every succ
   const u = await user(), c = await pack(u)
   await deliver(refund(c, 100, 'pending'))
   await deliver(refund(c, 100, 'failed'))
-  expect((await credits.balanceOf(u)).bonus).toBe(200)
+  expect((await credits.balanceOf(u)).bonus).toBe(1000)
   refund(c, 100); refund(c, 200); await deliver(refund(c, 200))
-  expect((await credits.balanceOf(u)).bonus).toBe(100)
+  expect((await credits.balanceOf(u)).bonus).toBe(500)
 })
 
 test('late paid Checkout reconciles an already refunded payment before exposing credits', async () => {
@@ -174,15 +184,15 @@ test('a refund delivered before the paid webhook automatically recovers after th
 
 test('purchased credits freeze while debt exists; gifts can still fund work', async () => {
   const u = await user(), first = await pack(u)
-  await pack(u); await spend(u, 200)
+  await pack(u); await spend(u, 1000)
   await deliver(refund(first, 1000))
-  expect(await credits.balanceOf(u)).toMatchObject({ bonus: 200, debt: 200, lockedPurchased: 200, left: 0 })
+  expect(await credits.balanceOf(u)).toMatchObject({ bonus: 1000, debt: 1000, lockedPurchased: 1000, left: 0 })
   await expect(credits.assert(u, 'message')).rejects.toThrow('Credits used up')
   await credits.grant(u, 20)
   await credits.charge(u, { kind: 'message', credits: 10, idempotencyKey: randomUUID() })
-  expect(await credits.balanceOf(u)).toMatchObject({ bonus: 210, debt: 200, lockedPurchased: 200, left: 10 })
+  expect(await credits.balanceOf(u)).toMatchObject({ bonus: 1010, debt: 1000, lockedPurchased: 1000, left: 10 })
   await pack(u)
-  expect(await credits.balanceOf(u)).toMatchObject({ bonus: 210, debt: 0, lockedPurchased: 0 })
+  expect(await credits.balanceOf(u)).toMatchObject({ bonus: 1010, debt: 0, lockedPurchased: 0 })
 })
 
 test('Refund API failures persist retryable work and duplicate webhook cannot duplicate debt', async () => {
@@ -191,7 +201,7 @@ test('Refund API failures persist retryable work and duplicate webhook cannot du
   refundApiFails = 1
   expect(await billing.apply(evt)).toBe(true)
   await refunds.retry()
-  expect((await credits.balanceOf(u)).bonus).toBe(125)
+  expect((await credits.balanceOf(u)).bonus).toBe(925)
   expect((await pool.query('SELECT status,attempts FROM lb_billing_actions WHERE action_key=$1', [`event:${evt.id}`])).rows[0]).toMatchObject({ status: 'pending', attempts: 1 })
   expect(await billing.apply(evt)).toBe(false)
   await due()
@@ -207,7 +217,7 @@ test('a failed reversal transaction keeps wallet intact, persists refund facts a
     FOR EACH ROW WHEN NEW.user_id='${u}' BEGIN SELECT RAISE(ABORT, 'simulated reversal storage failure'); END`)
   try {
     await deliver(r)
-    expect((await credits.balanceOf(u)).bonus).toBe(200)
+    expect((await credits.balanceOf(u)).bonus).toBe(1000)
     expect((await pool.query('SELECT * FROM lb_billing_refunds WHERE stripe_refund_id=$1', [r.id])).rowCount).toBe(1)
     expect((await pool.query('SELECT * FROM lb_credit_reversals WHERE user_id=$1', [u])).rowCount).toBe(0)
   } finally {
@@ -234,7 +244,7 @@ test('maintenance pause accepts the refund inbox but holds wallet mutations unti
   await pool.query('UPDATE lb_billing_control SET paused=1 WHERE id=1')
   try {
     await deliver(r)
-    expect((await credits.balanceOf(u)).bonus).toBe(200)
+    expect((await credits.balanceOf(u)).bonus).toBe(1000)
   } finally { await pool.query('UPDATE lb_billing_control SET paused=0 WHERE id=1') }
   await refunds.retry()
   expect((await credits.balanceOf(u)).bonus).toBe(0)
@@ -330,7 +340,7 @@ test('wrong-mode refund events and customer mismatches never change a wallet', a
   await expect(billing.apply({ ...event('refund.created', r.id), livemode: true })).rejects.toThrow('mode mismatch')
   c.customer = 'cus_foreign'
   await deliver(r)
-  expect((await credits.balanceOf(u)).bonus).toBe(200)
+  expect((await credits.balanceOf(u)).bonus).toBe(1000)
 })
 
 test('concurrent spending and refunds serialize without negative balances or duplicated reversal', async () => {

@@ -11,6 +11,7 @@ import { NOW } from './sql'
 import { feedbackSchema } from '../modules/feedback/schema'
 import { runtimeSchema } from '../modules/jobs/runtime.schema'
 import { leaseSchema } from '../modules/sandbox/lease.schema'
+import { teamProfileSchema } from '../modules/accounts/team-profile.schema'
 import { membersSchema } from '../modules/members/members.schema'
 
 // Column shapes for the platform database's SQLite dialect (see docs/platform-sqlite.md):
@@ -52,7 +53,7 @@ export class SchemaService implements OnModuleInit {
   }
 
   private async migrate() {
-    const statements = [...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...integrationSchema, ...mcpServerSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema]
+    const statements = [...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...integrationSchema, ...mcpServerSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema, ...teamProfileSchema]
     // Every statement is a round trip to the database, which on Cloudflare is another machine; a
     // fresh isolate re-running a couple of hundred of them took half a minute. The set of
     // statements is fingerprinted, and an unchanged schema costs one query.
