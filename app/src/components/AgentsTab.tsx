@@ -20,7 +20,7 @@ import { Database, FileCode, FileDiff, FilePen, FolderTree, Lightbulb, Sparkles,
 import { Conversation, ConversationContent, ConversationScrollButton } from './ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from './ai-elements/message'
 import { Attachment, AttachmentPreview, Attachments } from './ai-elements/attachments'
-import { LOGO_COLORS, logoCells } from './Logo'
+import { LOGO_COLORS, logoPieces } from './Logo'
 import { useSse } from '../lib/sse'
 import { activeJob, chatErrorKind, jobStatusLabel, recoveryMessage } from '../lib/chat-recovery'
 import { Card, CardContent } from './ui/card'
@@ -1039,7 +1039,7 @@ function LiveLine({ status, since }: { status: string; since?: number }) {
   return (
     <output className="flex min-h-7 items-center gap-2 text-[13px]">
       <svg width={14} height={14} viewBox="0 0 32 32" aria-hidden className="lb-working shrink-0">
-        {logoCells((i) => ({ fill: LOGO_COLORS[i] }), true)}
+        {logoPieces((i) => ({ fill: LOGO_COLORS[i] }))}
       </svg>
       <span className="lb-shimmer min-w-0 truncate">{status}</span>
       <Elapsed since={since} />

@@ -1,15 +1,15 @@
-import { Logo, LOGO_COLORS, logoCells } from './Logo'
+import { Logo, LOGO_COLORS, logoPieces } from './Logo'
 
 // The preview pane spends real time in non-content states: a container cold-starting, a sandbox
 // that went to sleep, a project with no schema yet. Each one gets a composed frame rather than a
 // spinner or, worse, the sandbox's raw JSON error showing through the iframe.
 
-/** The mark, building itself: four outlined cells fill in one after another, then start over. */
+/** The mark, building itself: the base fills in, then the block on it, then it starts over. */
 export function LogoLoader({ size = 64 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
-      {logoCells((i) => ({ fill: 'none', stroke: LOGO_COLORS[i], strokeWidth: 1.8 }))}
-      {logoCells((i) => ({ fill: LOGO_COLORS[i], className: 'lb-fill', style: { animationDelay: `${i * 150}ms` } }))}
+      {logoPieces((i) => ({ fill: 'none', stroke: LOGO_COLORS[i], strokeWidth: 1.8 }))}
+      {logoPieces((i) => ({ fill: LOGO_COLORS[i], className: 'lb-fill', style: { animationDelay: `${i * 300}ms` } }))}
     </svg>
   )
 }
@@ -31,7 +31,7 @@ export function PreviewFrame({ art, title, action, error }: {
   )
 }
 
-/** A dormant sandbox: the grid is there, dimmed, waiting to be woken. */
+/** A dormant sandbox: the mark is there, dimmed, waiting to be woken. */
 export function SleepingArt() {
   return (
     <div className="relative">
@@ -47,11 +47,11 @@ export function SleepingArt() {
   )
 }
 
-/** No tables yet: an empty grid, nothing to render. */
+/** No tables yet: the base with nothing on it yet. */
 export function EmptyArt() {
   return (
     <svg width={64} height={64} viewBox="0 0 32 32" aria-hidden className="text-edge-strong">
-      {logoCells((i) => ({ fill: 'none', stroke: 'currentColor', strokeWidth: 2.1, strokeDasharray: i ? '2.7 3.3' : undefined }))}
+      {logoPieces((i) => ({ fill: 'none', stroke: 'currentColor', strokeWidth: 2.1, strokeDasharray: i ? '2.7 3.3' : undefined }))}
     </svg>
   )
 }
