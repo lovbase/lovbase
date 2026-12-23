@@ -124,7 +124,7 @@ describe('PWA service worker', () => {
 
   test('auth, RPC, streams, POST, cross-origin previews and iframes bypass the worker', async () => {
     const w = workerHarness()
-    for (const path of ['/api/auth/session', '/api/chat', '/_serverFn/abc', '/ingest/event', '/mcp']) {
+    for (const path of ['/api/auth/session', '/api/chat', '/_serverFn/abc', '/ingest/event']) {
       expect(await w.request(path, { mode: 'navigate', destination: 'document' })).toBeUndefined()
     }
     expect(await w.request('/home', { method: 'POST' })).toBeUndefined()

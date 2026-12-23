@@ -92,7 +92,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
     features: [
       '$0.30 of usage a month, plus $0.70 once to build your first app',
       '1 live app, 3 team sign-ins',
-      'Import a CSV or Google Sheet',
+      'Import a CSV',
       'Undo a change that went wrong',
       '10 projects, 200 MB of data',
       'No card needed, and never a bill',
@@ -177,7 +177,7 @@ export const planOf = (p?: string | null): PlanSpec => PLANS[(p as Plan) ?? 'fre
 // ── Credits ──
 // A credit is a fixed amount of underlying cost, and what a turn costs is measured rather than
 // declared — see core/src/billing.ts. These kinds are what the ledger groups by, not a price list.
-export const CREDIT_KINDS = ['message', 'build_app', 'composio', 'data_api', 'storage'] as const
+export const CREDIT_KINDS = ['message', 'build_app', 'data_api', 'storage'] as const
 export type CreditKind = (typeof CREDIT_KINDS)[number]
 
 // ── Usage past the plan ──
@@ -227,7 +227,6 @@ export const packOf = (id?: string | null): CreditPack | null => CREDIT_PACKS.fi
 export const CREDIT_LABEL: Record<CreditKind, string> = {
   message: 'Chat',
   build_app: 'Generate interface',
-  composio: 'Composio usage',
   data_api: 'App traffic past the allowance',
   storage: 'Storage past the allowance',
 }

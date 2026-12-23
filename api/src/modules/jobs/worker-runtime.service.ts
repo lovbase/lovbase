@@ -3,8 +3,6 @@ import { GenerationService } from '../agent/generation.service'
 import { AppOperationsService } from '../development/app-operations.service'
 import { ConversationService } from '../projects/conversation.service'
 import { AccountsService } from '../accounts/accounts.service'
-import { SheetImportsService } from '../integrations/sheet-imports.service'
-import { ComposioService } from '../integrations/composio.service'
 import { Inject, Injectable, Optional, type OnApplicationShutdown, type OnModuleInit } from '../../di'
 import { Logger } from '../../common/logger'
 import { ConfigService } from '../../config/config.service'
@@ -69,8 +67,6 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     private readonly conversation: ConversationService,
     private readonly operations: AppOperationsService,
     private readonly accounts: AccountsService,
-    private readonly sheetImports: SheetImportsService,
-    private readonly composio: ComposioService,
     private readonly generation: GenerationService,
     private readonly storageReconciler: StorageReconciler,
     private readonly billing: BillingService,
@@ -148,7 +144,6 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     await this.refunds.retry()
     await this.billing.retrySync()
     await this.generation.reconcile()
-    await this.composio.reconcileUsage()
   }
 
   /** Usage past the plan. On its own, so that nothing above can hold back a bill or an alert. */
@@ -198,10 +193,6 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
       ])
       if (project.owner_id !== row.user_id) throw new Error('Project not found')
       if (!cfg && !row.input.operation && !row.input.computerId) throw new Error('No model configured')
-      if (row.input.importId) {
-        await this.sheetImports.execute(row.user_id, row.project_id, row.app_id, row.input.importId, row.id)
-        Object.assign(project, await this.projects.get(row.project_id))
-      }
       await this.jobs.markWaitingCapacity(row.id, this.workerId)
       while (!lease) {
         if (await this.jobs.cancelRequested(row.id)) {
@@ -278,7 +269,6 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
         }
         await this.jobs.finish(row.id, 'succeeded', undefined, {
           appGenerated: live.touched,
-          ...(row.input.fingerprint ? { messages: await this.conversation.getChat(row.project_id) } : {}),
         })
       }
     } catch (error) {

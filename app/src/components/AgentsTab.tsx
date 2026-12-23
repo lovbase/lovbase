@@ -1,9 +1,8 @@
 import { openSettings } from './SettingsDialog'
 import { UpgradeButton } from './UpgradeButton'
-import { SheetsWorkspace } from './SheetsIntegration'
 import { useEffect, useRef, useState } from 'react'
 import { useChat } from '@ai-sdk/react'
-import { DefaultChatTransport, isStaticToolUIPart, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses, type FileUIPart, type ToolUIPart, type UIMessage } from 'ai'
+import { DefaultChatTransport, isStaticToolUIPart, isToolUIPart, type FileUIPart, type ToolUIPart, type UIMessage } from 'ai'
 import { useServerFn } from '@tanstack/react-start'
 import { useRouter } from '@tanstack/react-router'
 import { looksLikeCode } from '@lovbase/core/prose'
@@ -37,8 +36,6 @@ type T = ReturnType<typeof useT>
 /** The label a tool step wears; resolved at render time so it follows the locale. */
 const toolLabel = (t: T, type: string): string => {
   switch (type) {
-    case 'tool-read_google_sheet': return t('sheets.readTool', 'Read Google Sheets')
-    case 'tool-prepare_sheet_import': return t('sheets.preview', 'Preview import')
     case 'tool-get_schema': return t('chat.tool.getSchema', 'Read schema')
     case 'tool-query': return t('chat.tool.query', 'Run SQL')
     case 'tool-propose_schema': return t('chat.tool.proposeSchema', 'Change schema')
@@ -116,7 +113,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
     prepareReconnectToStreamRequest: () => ({ api: `/api/chat/${projectId}/stream` }),
   }))
 
-  const { messages, setMessages, sendMessage, regenerate, status, stop, error, addToolApprovalResponse } = useChat({
+  const { messages, setMessages, sendMessage, regenerate, status, stop, error } = useChat({
     id: projectId,
     messages: state.chat as UIMessage[],
     transport,
@@ -133,7 +130,6 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
      * as before.
      */
     throttle: 40,
-    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onFinish: () => router.invalidate(),
     /**
      * The whole error, not the sentence the UI shows.
@@ -318,9 +314,6 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
   useEffect(() => { onBuilding?.(buildRunning) }, [buildRunning])
   useEffect(() => { onWorking?.(streaming || resuming) }, [streaming, resuming])
 
-  const sheetPart = messages.flatMap(m => m.parts).findLast(p =>
-    isStaticToolUIPart(p) && (p.type === 'tool-read_google_sheet' || p.type === 'tool-prepare_sheet_import'))
-  const sheetInput = sheetPart && isStaticToolUIPart(sheetPart) ? sheetPart.input as { url?: string } | undefined : undefined
 
   return (
     <div className="h-full flex flex-col">
@@ -363,7 +356,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                   <AssistantTurn message={m} live={isLast && lastLive} answered={!isLast} streaming={streaming}
                     open={!!openWork[m.id]} onToggle={() => setOpenWork((o) => ({ ...o, [m.id]: !o[m.id] }))}
                     status={liveStatus(m)} since={turnStartedAt || runStartedAt || undefined}
-                    undo={{ done: undone, busy: undoing || streaming, run: doUndo }} onFocus={onFocus} onApproval={addToolApprovalResponse}
+                    undo={{ done: undone, busy: undoing || streaming, run: doUndo }} onFocus={onFocus}
                     build={isLast ? { projectId, appId } : undefined}
                     onAnswer={(text) => sendMessage({ text })}
                     onRetry={isLast ? () => regenerate() : undefined} />
@@ -469,9 +462,6 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
               <span className="flex-1 whitespace-pre-wrap break-words text-fg-mid">{computerError(t, error.message) ?? error.message}</span>
             </div>
           )}
-          <SheetsWorkspace projectId={projectId} appId={appId} seed={sheetInput?.url}
-            seedKey={sheetPart && isStaticToolUIPart(sheetPart) ? sheetPart.toolCallId : undefined}
-            disabled={streaming || resuming} onQueued={() => { setResuming(true); void router.invalidate() }} />
         </ConversationContent>
         <ConversationScrollButton />
       </Conversation>
@@ -697,9 +687,8 @@ function mergedResults(parts: ToolUIPart[]): ToolUIPart[] {
 }
 
 /** One run of tool calls: a text progress line, expandable into plain text steps; results as text below. */
-function ToolRun({ parts, undo, onFocus, onApproval, live, showResults = true }: {
+function ToolRun({ parts, undo, onFocus, live, showResults = true }: {
   parts: ToolUIPart[]; undo: Undo
-  onApproval: (response: { id: string; approved: boolean }) => void
   onFocus?: (pane: Pane, file?: string) => void
   /** Where a running build shows its work; only the turn on screen has one. */
   live?: { projectId: string; appId: string }
@@ -730,7 +719,7 @@ function ToolRun({ parts, undo, onFocus, onApproval, live, showResults = true }:
     <div className="space-y-2 w-full">
       <div>
         {parts.map((p) => (
-          <ToolStep key={p.toolCallId} part={p} onFocus={onFocus} live={live} onApproval={onApproval}
+          <ToolStep key={p.toolCallId} part={p} onFocus={onFocus} live={live}
             open={openId === p.toolCallId}
             onToggle={() => setPick({ id: openId === p.toolCallId ? undefined : p.toolCallId, against: runningId })} />
         ))}
@@ -783,9 +772,8 @@ function focusFor(part: ToolUIPart): { pane: Pane; file?: string } | null {
  * The line is the same whether it is running or finished, so the timeline does not reflow as steps
  * complete. What changes is the icon, and whether the detail beneath it is showing.
  */
-function ToolStep({ part, onFocus, onApproval, open, onToggle, live }: {
+function ToolStep({ part, onFocus, open, onToggle, live }: {
   part: ToolUIPart; onFocus?: (pane: Pane, file?: string) => void
-  onApproval: (response: { id: string; approved: boolean }) => void
   open: boolean; onToggle: () => void
   live?: { projectId: string; appId: string }
 }) {
@@ -833,17 +821,6 @@ function ToolStep({ part, onFocus, onApproval, open, onToggle, live }: {
       </div>
       {open && boris && (
         <BorisPanel projectId={live!.projectId} appId={live!.appId} onFocus={onFocus} />
-      )}
-      {part.state === 'approval-requested' && part.approval && (
-        <div className="mt-2 ml-5 rounded-lg border border-amber-300/70 bg-amber-50/70 p-3 text-[12px] text-amber-950 dark:bg-amber-950/20 dark:text-amber-100">
-          <p className="font-medium">{t('mcp.approval.title', 'Approve external MCP action?')}</p>
-          <p className="mt-1 break-words text-amber-900/80 dark:text-amber-100/80">{part.approval.requestReason ?? t('mcp.approval.reason', 'This tool may change data or contact an external service.')}</p>
-          <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap break-words rounded bg-black/5 p-2 text-[11px]">{JSON.stringify(part.input, null, 2)}</pre>
-          <div className="mt-2 flex gap-2">
-            <button type="button" onClick={() => onApproval({ id: part.approval!.id, approved: true })} className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-700 cursor-pointer">{t('mcp.approval.approve', 'Approve')}</button>
-            <button type="button" onClick={() => onApproval({ id: part.approval!.id, approved: false })} className="rounded-md border border-amber-300 px-2.5 py-1 text-[11px] text-amber-900 hover:bg-amber-100 cursor-pointer dark:text-amber-100">{t('mcp.approval.deny', 'Deny')}</button>
-          </div>
-        </div>
       )}
       {open && !boris && hasDetail && (
         <div className="mt-1 mb-2 pl-5.5"><StepDetail part={part} /></div>
@@ -938,13 +915,12 @@ function Lines({ added, removed }: { added: number; removed: number }) {
  * took. While it is still being written it shows every step as it happens, and one live line at
  * the end saying what it is doing now and for how long — the only place that says so.
  */
-function AssistantTurn({ message, live, answered, streaming, open, onToggle, status, since, undo, onFocus, onApproval, build, onAnswer, onRetry }: {
+function AssistantTurn({ message, live, answered, streaming, open, onToggle, status, since, undo, onFocus, build, onAnswer, onRetry }: {
   message: UIMessage; live: boolean; answered: boolean; streaming: boolean
   open: boolean; onToggle: () => void
   status: string; since?: number
   undo: Undo
   onFocus?: (pane: Pane, file?: string) => void
-  onApproval: (response: { id: string; approved: boolean }) => void
   build?: { projectId: string; appId: string }
   onAnswer: (text: string) => void
   onRetry?: () => void
@@ -965,7 +941,7 @@ function AssistantTurn({ message, live, answered, streaming, open, onToggle, sta
         </Attachments>
       )
     if (g.kind === 'ask') return <AskCard key={i} part={g.part} answered={answered} disabled={streaming} onAnswer={onAnswer} />
-    return <ToolRun key={i} parts={g.parts} undo={undo} onFocus={onFocus} onApproval={onApproval} live={build} showResults={!foldable} />
+    return <ToolRun key={i} parts={g.parts} undo={undo} onFocus={onFocus} live={build} showResults={!foldable} />
   }
   const work = groups.flatMap((g, i) => (folded(g, i) ? [render(g, i)] : []))
   const rest = groups.flatMap((g, i) => (folded(g, i) ? [] : [render(g, i)]))

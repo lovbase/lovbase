@@ -7,12 +7,10 @@ import { Link, useRouter } from '@tanstack/react-router'
 import { usd } from '@lovbase/core/billing'
 import { useServerFn } from '@tanstack/react-start'
 import {
-  ChevronDown, ChevronRight, ChevronsUpDown, Folder, FolderPlus, Home, LayoutGrid, Link2, LogOut, Menu, MoreHorizontal,
-  PanelLeftClose, Plug, Search, ShieldCheck, Sparkles, Star, User, X, Zap,
+  ChevronDown, ChevronRight, ChevronsUpDown, Folder, FolderPlus, Home, LayoutGrid, LogOut, Menu, MoreHorizontal,
+  PanelLeftClose, Search, ShieldCheck, Sparkles, Star, User, X, Zap,
 } from 'lucide-react'
 import { CommandPalette, type PaletteProject } from './CommandPalette'
-import { McpDialog, type McpDialogTab } from './McpDialog'
-import { ConnectorsDialog } from './ConnectorsDialog'
 import { FeedbackDialog } from './FeedbackDialog'
 import { SettingsDialog, openSettings } from './SettingsDialog'
 import { BuildNotifications } from './BuildNotifications'
@@ -72,23 +70,7 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
   useEffect(() => { try { setMeterHidden(localStorage.getItem(METER_KEY) === '1') } catch {} }, [])
   const setMeter = (hidden: boolean) => { setMeterHidden(hidden); try { localStorage.setItem(METER_KEY, hidden ? '1' : '0') } catch {} }
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [connectorsOpen, setConnectorsOpen] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
-  const [mcpOpen, setMcpOpen] = useState(false)
-  const [mcpContext, setMcpContext] = useState<{ initialTab: McpDialogTab; returnTo: 'settings' | 'dialog' }>({ initialTab: 'clients', returnTo: 'dialog' })
-  useEffect(() => {
-    const handleReturn = () => {
-      const params = new URLSearchParams(window.location.hash.slice(1))
-      if (params.has('mcp')) {
-        setMcpContext({ initialTab: 'tools', returnTo: params.get('view') === 'settings' ? 'settings' : 'dialog' })
-        setMcpOpen(true)
-      }
-      if (params.has('connections') && params.get('view') === 'dialog') setConnectorsOpen(true)
-    }
-    handleReturn()
-    window.addEventListener('hashchange', handleReturn)
-    return () => window.removeEventListener('hashchange', handleReturn)
-  }, [])
   const router = useRouter()
   const t = useT()
   // The sidebar renders on every signed-in page, so it is where the session becomes a person.
@@ -151,8 +133,6 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
   return (
     <>
     <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} projects={projects} isAdmin={!!user.isAdmin} ownerName={user.name || user.email} />
-    <McpDialog open={mcpOpen} onOpenChange={setMcpOpen} projectId={projectId} {...mcpContext} />
-    <ConnectorsDialog open={connectorsOpen} onOpenChange={setConnectorsOpen} projectId={projectId} />
     <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} projectId={projectId} />
     <SettingsDialog used={used} limit={limit} />
     {/* The way back in. Fixed, because every page that has a sidebar scrolls its own content. */}
@@ -192,10 +172,6 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
         <Row on={active === 'home'} icon={<Home className="size-4 shrink-0" />} text={t('nav.home', 'Home')} to="/home" />
         <Row on={false} icon={<Search className="size-4 shrink-0" />} text={t('nav.search', 'Search')} onClick={() => setPaletteOpen(true)}
           right={<kbd className="text-[10.5px] text-fg-dim border border-edge rounded px-1.5 py-px bg-panel">⌘K</kbd>} />
-        <Row on={connectorsOpen} icon={<Link2 className="size-4 shrink-0" />} text={t('connectors.title', 'Connectors')}
-          onClick={() => { setDrawer(false); setConnectorsOpen(true) }} />
-        <Row on={mcpOpen} icon={<Plug className="size-4 shrink-0" />} text="MCP"
-          onClick={() => { setDrawer(false); setMcpContext({ initialTab: 'clients', returnTo: 'dialog' }); setMcpOpen(true) }} />
       </nav>
 
       <div className="px-2 mt-5 space-y-0.5 min-h-0 overflow-y-auto overflow-x-hidden">

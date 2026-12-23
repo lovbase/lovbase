@@ -24,7 +24,7 @@ export function ChatSuggestions({ kind }: { kind: TeamId | null }) {
       title: t('chat.suggestions.build', 'Build from your data'),
       items: [
         { icon: FileSpreadsheet, text: t('chat.suggestions.csv', 'Turn my CSV into a data management app') },
-        { icon: LayoutDashboard, text: t('chat.suggestions.dashboard', 'Build a dashboard from my Google Sheets data') },
+        { icon: LayoutDashboard, text: t('chat.suggestions.dashboard', 'Build a dashboard from my spreadsheet') },
       ],
     },
   ]
@@ -53,7 +53,7 @@ export function ChatSuggestions({ kind }: { kind: TeamId | null }) {
         ))}
       </div>
       <button type="button"
-        onClick={() => insert(t('chat.suggestions.capabilitiesPrompt', 'What can Lovbase help me build? Introduce its app creation, database editing, data analysis, CSV import, and Google Sheets capabilities, with examples.'))}
+        onClick={() => insert(t('chat.suggestions.capabilitiesPrompt', 'What can Lovbase help me build? Introduce its app creation, database editing, data analysis and CSV import capabilities, with examples.'))}
         className="mt-5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-edge bg-panel px-3 py-2.5 text-[13px] font-medium text-fg-mid transition-colors hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
         <Sparkles aria-hidden="true" className="size-4" />
         {t('chat.suggestions.capabilities', 'What can Lovbase do?')}

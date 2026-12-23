@@ -104,17 +104,11 @@ export { PG_POOL } from './database/pool.provider'
 // The Express ⇄ fetch bridge, shared with the web server so both speak the same dialect.
 export { requestHeaders, requestUrl, sendFetchResponse, toFetchRequest } from './common/http'
 
-export { ConnectionsService } from './modules/integrations/connections.service'
-export { SheetImportsService } from './modules/integrations/sheet-imports.service'
-export { McpService } from './modules/integrations/mcp.service'
-export type { McpRegistry, McpServer, McpTool } from './modules/integrations/mcp.service'
-
 export { TemplatesService, remixInput } from './modules/templates/templates.service'
 export { CommunityTemplatesService, publishTemplateInput, categoryInput } from './modules/templates/community.service'
 export type { CommunityTemplate, TemplateCategory, TemplateStatus } from './modules/templates/community.service'
 export { InventoryService } from './modules/templates/inventory.service'
 export { AppOperationsService } from './modules/development/app-operations.service'
-export { McpOAuthService } from './modules/mcp-server/oauth.service'
 
 
 export { GenerationService } from './modules/agent/generation.service'

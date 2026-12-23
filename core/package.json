@@ -27,21 +27,9 @@
       "types": "./src/time.ts",
       "default": "./src/time.ts"
     },
-    "./sheets": {
-      "types": "./src/sheets.ts",
-      "default": "./src/sheets.ts"
-    },
     "./skills": {
       "types": "./src/skills.ts",
       "default": "./src/skills.ts"
-    },
-    "./mcp": {
-      "types": "./src/mcp.ts",
-      "default": "./src/mcp.ts"
-    },
-    "./connections": {
-      "types": "./src/connections.ts",
-      "default": "./src/connections.ts"
     },
     "./templates": {
       "types": "./src/templates.ts",

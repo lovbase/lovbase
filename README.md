@@ -321,38 +321,9 @@ The app verifies raw-body signatures and deduplicates events in database transac
 Customer Portal supports payment methods, invoices and cancellation at period end, with plan switching disabled.
 Cancellation preserves paid coverage; failed renewals never extend it. Restart the app if restarting the listener changes its signing secret.
 
-Regression checks: `bun test api/tests/billing.test.ts api/tests/overage.test.ts core/tests/billing.test.ts app/tests/mcp-client.test.ts`.
+Regression checks: `bun test api/tests/billing.test.ts api/tests/overage.test.ts core/tests/billing.test.ts app/tests/auth-return.test.ts`.
 This setup is local sandbox only. Live payments need separate live prices, secrets and a publicly reachable HTTPS webhook.
 Refunds, disputes and automatic tax are outside the current implementation.
-
-## Google Sheets imports (optional)
-
-Set `COMPOSIO_API_KEY` from a Composio **Platform** project.
-Requires Node.js 22.22.3+. With no key, the connector catalog shows a configuration notice and connections are disabled. On first connection,
-Lovbase creates a managed OAuth auth config with `spreadsheets.readonly` scope. Optionally provide
-`COMPOSIO_SHEETS_AUTH_CONFIG_ID` for an existing read-only config. Set `BETTER_AUTH_URL` to the public
-application origin; the authorization callback is `/api/integrations/google/callback`.
-
-Composio usage is metered locally. Hobby defaults to Composio's published caps of 100,000 tool calls
-and 50,000 trigger events per month; free usage is tracked but does not consume Lovbase credits.
-Set `COMPOSIO_PLAN=pro` when the Platform project moves to Pro. Periodic maintenance then reconciles the
-Composio Usage API, applies the configured `$29` monthly usage credit, and records only chargeable
-tool, trigger and connection usage in the Lovbase credit ledger.
-
-Open **Connectors → Google Sheets → New connection** from the sidebar or the chat's **+** menu.
-Connect Google, explicitly enable the connection for the project, then paste
-a Sheets edit URL. Choose one worksheet, header row and optional bounded range (e.g. `A1:F500`).
-Preview and validate field mappings before confirming. A background job atomically creates a new table and
-imports the frozen snapshot, then generates the interface through the existing build queue.
-
-Imports are one-time copies: no sync or Google writes. Limits are 10,000 data rows, 10 MiB and 1,000
-columns, also subject to account storage quota. Keep the source stable during paged reads. Formula
-results are imported; ambiguous date strings remain text. Retrying a failed interface build preserves
-imported data and never inserts it again. Disconnecting a connection disables it across projects.
-
-Run `bun test api/tests/sheets.test.ts api/tests/sheet-imports.test.ts api/tests/composio.test.ts` for
-conversion, authorization, session restrictions and SQLite rollback tests. Before release,
-verify real OAuth and import with a test Google account, including revoked authorization.
 
 ## Chat skills
 
@@ -388,71 +359,6 @@ and use no Lovbase credits. The project itself stays in Lovbase, so preview, und
 - The connector is one file without dependencies, [`app/public/connect.mjs`](./app/public/connect.mjs). It only makes outgoing requests.
 - Claude Code is started with its built-in tools, settings, hooks and other MCP servers switched off. It works
   through Lovbase's own tools and cannot read files or run commands on the computer.
-- A turn may take 12 minutes. Connected MCP servers and `edit_app` are not available in these turns.
+- A turn may take 12 minutes. `edit_app` is not available in these turns.
 - The server side is `api/src/modules/computers`. Another agent needs only its own reducer to the events in `turn-events.ts`.
 
-### Remote MCP servers
-
-Enable `MCP_ENABLED=true`, then open **Connectors → Add MCP server**. Connections belong to the signed-in account. Adding from a project automatically enables that project after a successful connection; other projects opt in separately. Account-level Disable stops future calls from every project.
-
-Public HTTPS **Streamable HTTP** servers support OAuth (PKCE, dynamic registration, client metadata documents, or an optional pre-registered client), Bearer tokens, custom API-key headers, and anonymous access. Local processes, private networks and legacy SSE transports are not supported.
-
-Configure a publicly reachable HTTPS `BETTER_AUTH_URL`. Register `${BETTER_AUTH_URL}/api/integrations/mcp/callback` for pre-registered OAuth clients. Client metadata is served at `/api/integrations/mcp/client-metadata`. OAuth attempts expire after ten minutes and survive restarts. Tokens refresh automatically; failed refresh requires reconnecting. Credentials are encrypted with the existing `BETTER_AUTH_SECRET`, which must remain stable.
-
-The **Advanced: MCP registries** section retains directory discovery. Registry tokens authenticate only directory requests; configure authentication separately for each discovered server. Sync retains server IDs and project selections, marking removed entries unavailable. Agent write/destructive tools retain the existing approval flow. Existing MCP timeouts, result-size, project-server and per-turn call limits still apply. Outbound targets and DNS answers must be public; redirects are rejected, so enter the final endpoint URL.
-
-### Use Lovbase from Claude Code, Codex and Cursor
-
-Open **MCP** in the sidebar for copyable client instructions. Lovbase exposes its own
-Streamable HTTP server at `${BETTER_AUTH_URL}/mcp`; this is independent of the outbound
-MCP connectors above. `MCP_SERVER_ENABLED` defaults to `true`; set it to `false` to disable
-incoming MCP access. Production requires a canonical HTTPS `BETTER_AUTH_URL`; localhost
-HTTP is supported for development. No additional hostname or service is required.
-
-```sh
-claude mcp add --transport http lovbase https://YOUR_LOVBASE_HOST/mcp
-# In Claude Code: /mcp → lovbase → Authenticate
-codex mcp add lovbase --url https://YOUR_LOVBASE_HOST/mcp
-codex mcp login lovbase
-```
-
-For Cursor and other compatible clients:
-
-```json
-{ "mcpServers": { "lovbase": { "url": "https://YOUR_LOVBASE_HOST/mcp" } } }
-```
-
-VS Code uses `servers` instead of `mcpServers` and adds `"type": "http"` to the server.
-Clients must support Streamable HTTP, OAuth authorization code with PKCE S256, and dynamic
-registration as a public client (`token_endpoint_auth_method: none`). Discovery endpoints
-are `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server`;
-the authorization server exposes `/authorize`, `/token`, `/register`, and `/revoke`.
-
-The browser consent page grants access to **all projects owned by the signed-in account,
-including future projects**. Clients can create projects/apps, query and change data, change
-the schema, read/write source, invoke the Lovbase Agent, preview, build, and publish.
-Project/app deletion and unpublishing stay in the web app. `query_database` only reads (in a
-rolled-back transaction); `execute_database` writes rows or changes the schema, and every schema
-change returns a bookmark the owner can undo from the project chat.
-
-`start_agent_run`, `preview_app`, `build_app` and `publish_app` return `taskId`; poll `get_task`
-for progress/results. Supply a unique `requestId` and reuse it only for identical retries.
-Agent turns share the project's conversation and credit billing. Builds and publishing do not
-invoke a model. `cancel_task` cancels queued operations or running Agent turns; application
-operations cannot be cancelled after execution starts. A configured sandbox is required for these
-operations. Jobs are persisted, so they survive restarts and deploys; interrupted executions are
-reported rather than silently repeated.
-
-`read_file`/`list_files` return a source version; pass it as `expectedVersion` to `write_file`.
-Concurrent edits fail with a conflict instead of overwriting newer source. Source access rejects
-traversal, symlinks, internal instruction files and credential files.
-
-Manage authorized clients under **Account → Authorized MCP clients**. Revoking a grant
-immediately blocks new calls and refreshes; already accepted tasks continue and can be stopped
-in Lovbase. Access tokens last one hour, rotating refresh tokens 30 days, pending authorization
-requests ten minutes and authorization codes five minutes. Tokens are stored as hashes. A reused
-refresh token revokes its grant. Audit records contain identity, operation, target and outcome,
-not credentials, SQL bodies or file contents. Tables are created by the existing idempotent
-startup migrations. The feature does not configure local client installations automatically.
-
-When upgrading, disable incoming MCP temporarily, deploy, then enable it. Application operations and Agent turns are both jobs in `lb_jobs`, delivered and executed the same way (see [QUEUE-SCHEDULING.md](QUEUE-SCHEDULING.md)). OAuth endpoints use peer-based shared limits (30 registrations and 300 authorization/token/revocation requests per minute per peer); tools also enforce per-account limits.

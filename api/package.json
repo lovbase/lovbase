@@ -16,7 +16,6 @@
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3",
-    "@composio/core": "0.23.0",
     "@lovbase/core": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@types/web-push": "^3.6.4",

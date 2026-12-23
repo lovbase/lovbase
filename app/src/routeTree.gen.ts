@@ -11,7 +11,6 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
-import { Route as ConnectionCallbackRouteImport } from './routes/connection-callback'
 import { Route as HomeRouteImport } from './routes/home'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as PricingRouteImport } from './routes/pricing'
@@ -21,7 +20,6 @@ import { Route as SignupRouteImport } from './routes/signup'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TemplatesRouteImport } from './routes/templates'
 import { Route as ForTeamIdRouteImport } from './routes/for.$teamId'
-import { Route as McpAuthorizeRouteImport } from './routes/mcp.authorize'
 import { Route as ProjectsIndexRouteImport } from './routes/projects.index'
 import { Route as ProjectsProjectIdRouteImport } from './routes/projects.$projectId'
 import { Route as ShareTokenRouteImport } from './routes/share.$token'
@@ -35,11 +33,6 @@ const IndexRoute = IndexRouteImport.update({
 const AdminRoute = AdminRouteImport.update({
   id: '/admin',
   path: '/admin',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ConnectionCallbackRoute = ConnectionCallbackRouteImport.update({
-  id: '/connection-callback',
-  path: '/connection-callback',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HomeRoute = HomeRouteImport.update({
@@ -87,11 +80,6 @@ const ForTeamIdRoute = ForTeamIdRouteImport.update({
   path: '/for/$teamId',
   getParentRoute: () => rootRouteImport,
 } as any)
-const McpAuthorizeRoute = McpAuthorizeRouteImport.update({
-  id: '/mcp/authorize',
-  path: '/mcp/authorize',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ProjectsIndexRoute = ProjectsIndexRouteImport.update({
   id: '/projects/',
   path: '/projects/',
@@ -116,7 +104,6 @@ const TemplatesTemplateIdRoute = TemplatesTemplateIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
-  '/connection-callback': typeof ConnectionCallbackRoute
   '/home': typeof HomeRoute
   '/login': typeof LoginRoute
   '/pricing': typeof PricingRoute
@@ -126,7 +113,6 @@ export interface FileRoutesByFullPath {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/templates': typeof TemplatesRoute
   '/for/$teamId': typeof ForTeamIdRoute
-  '/mcp/authorize': typeof McpAuthorizeRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/share/$token': typeof ShareTokenRoute
   '/templates/$templateId': typeof TemplatesTemplateIdRoute
@@ -135,7 +121,6 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
-  '/connection-callback': typeof ConnectionCallbackRoute
   '/home': typeof HomeRoute
   '/login': typeof LoginRoute
   '/pricing': typeof PricingRoute
@@ -145,7 +130,6 @@ export interface FileRoutesByTo {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/templates': typeof TemplatesRoute
   '/for/$teamId': typeof ForTeamIdRoute
-  '/mcp/authorize': typeof McpAuthorizeRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/share/$token': typeof ShareTokenRoute
   '/templates/$templateId': typeof TemplatesTemplateIdRoute
@@ -155,7 +139,6 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
-  '/connection-callback': typeof ConnectionCallbackRoute
   '/home': typeof HomeRoute
   '/login': typeof LoginRoute
   '/pricing': typeof PricingRoute
@@ -165,7 +148,6 @@ export interface FileRoutesById {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/templates': typeof TemplatesRoute
   '/for/$teamId': typeof ForTeamIdRoute
-  '/mcp/authorize': typeof McpAuthorizeRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/share/$token': typeof ShareTokenRoute
   '/templates_/$templateId': typeof TemplatesTemplateIdRoute
@@ -176,7 +158,6 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/admin'
-    | '/connection-callback'
     | '/home'
     | '/login'
     | '/pricing'
@@ -186,7 +167,6 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/templates'
     | '/for/$teamId'
-    | '/mcp/authorize'
     | '/projects/$projectId'
     | '/share/$token'
     | '/templates/$templateId'
@@ -195,7 +175,6 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/admin'
-    | '/connection-callback'
     | '/home'
     | '/login'
     | '/pricing'
@@ -205,7 +184,6 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/templates'
     | '/for/$teamId'
-    | '/mcp/authorize'
     | '/projects/$projectId'
     | '/share/$token'
     | '/templates/$templateId'
@@ -214,7 +192,6 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/admin'
-    | '/connection-callback'
     | '/home'
     | '/login'
     | '/pricing'
@@ -224,7 +201,6 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/templates'
     | '/for/$teamId'
-    | '/mcp/authorize'
     | '/projects/$projectId'
     | '/share/$token'
     | '/templates_/$templateId'
@@ -234,7 +210,6 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
-  ConnectionCallbackRoute: typeof ConnectionCallbackRoute
   HomeRoute: typeof HomeRoute
   LoginRoute: typeof LoginRoute
   PricingRoute: typeof PricingRoute
@@ -244,7 +219,6 @@ export interface RootRouteChildren {
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   TemplatesRoute: typeof TemplatesRoute
   ForTeamIdRoute: typeof ForTeamIdRoute
-  McpAuthorizeRoute: typeof McpAuthorizeRoute
   ProjectsProjectIdRoute: typeof ProjectsProjectIdRoute
   ShareTokenRoute: typeof ShareTokenRoute
   TemplatesTemplateIdRoute: typeof TemplatesTemplateIdRoute
@@ -265,13 +239,6 @@ declare module '@tanstack/react-router' {
       path: '/admin'
       fullPath: '/admin'
       preLoaderRoute: typeof AdminRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/connection-callback': {
-      id: '/connection-callback'
-      path: '/connection-callback'
-      fullPath: '/connection-callback'
-      preLoaderRoute: typeof ConnectionCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/home': {
@@ -337,13 +304,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ForTeamIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/mcp/authorize': {
-      id: '/mcp/authorize'
-      path: '/mcp/authorize'
-      fullPath: '/mcp/authorize'
-      preLoaderRoute: typeof McpAuthorizeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/projects/': {
       id: '/projects/'
       path: '/projects'
@@ -378,7 +338,6 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
-  ConnectionCallbackRoute: ConnectionCallbackRoute,
   HomeRoute: HomeRoute,
   LoginRoute: LoginRoute,
   PricingRoute: PricingRoute,
@@ -388,7 +347,6 @@ const rootRouteChildren: RootRouteChildren = {
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   TemplatesRoute: TemplatesRoute,
   ForTeamIdRoute: ForTeamIdRoute,
-  McpAuthorizeRoute: McpAuthorizeRoute,
   ProjectsProjectIdRoute: ProjectsProjectIdRoute,
   ShareTokenRoute: ShareTokenRoute,
   TemplatesTemplateIdRoute: TemplatesTemplateIdRoute,

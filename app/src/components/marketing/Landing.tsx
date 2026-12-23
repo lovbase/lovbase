@@ -173,7 +173,7 @@ function FromSheet() {
     {
       icon: <FileSpreadsheet />,
       title: t('mk.sheet.bring.title', 'Bring the spreadsheet you have'),
-      body: t('mk.sheet.bring.body', 'Upload a CSV (Excel can save one) or connect Google Sheets. Lovbase works out what each column holds, imports every row, and checks that the count matches.'),
+      body: t('mk.sheet.bring.body', 'Upload a CSV (Excel and Google Sheets can both save one). Lovbase works out what each column holds, imports every row, and checks that the count matches.'),
     },
     {
       icon: <Database />,

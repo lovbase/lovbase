@@ -10,7 +10,7 @@ import { CryptoService } from '../crypto/crypto.service'
 import { AccountsService } from '../accounts/accounts.service'
 import { SettingsService } from '../accounts/settings.service'
 import { UserSettingsService } from '../accounts/user-settings.service'
-import { mcpFetch } from '../integrations/mcp-network'
+import { publicFetch } from '../../common/public-fetch'
 
 // One client for every provider: plain OpenAI protocol, no structured-output modes — those are
 // the least-supported part of compatible gateways.
@@ -252,7 +252,7 @@ export class LlmService {
 
   /**
    * A user's own model list (BYOK). Unlike the admin's, the URL is anyone's to type, so the request
-   * goes through the same guard as user-added MCP servers: HTTPS, a public address pinned to the
+   * goes through the public-address guard: HTTPS, a public address pinned to the
    * socket, no redirects — otherwise "fetch models" would be a way to probe the internal network.
    * An empty key means the one they saved.
    */
@@ -264,7 +264,7 @@ export class LlmService {
       if (enc && saved === null) throw new Error('KEY_UNREADABLE')
       apiKey = saved ?? 'none'
     }
-    const client = new OpenAI({ baseURL, apiKey, timeout: 20_000, maxRetries: 0, fetch: mcpFetch(20_000, 8_000_000) as unknown as typeof fetch })
+    const client = new OpenAI({ baseURL, apiKey, timeout: 20_000, maxRetries: 0, fetch: publicFetch(20_000, 8_000_000) as unknown as typeof fetch })
     const out: LlmCatalogEntry[] = []
     try {
       for await (const m of client.models.list()) out.push({ id: m.id, ...pricing(m) })

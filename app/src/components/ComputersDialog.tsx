@@ -4,7 +4,7 @@ import type { Computer } from '@lovbase/api'
 import { CircleCheck, Laptop, Loader2 } from 'lucide-react'
 import { createComputerCode, disconnectComputer } from '../functions'
 import { useT } from '../lib/i18n'
-import { CopyBlock, Step } from './McpClientPanel'
+import { CopyBlock, Step } from './CommandSteps'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
 
@@ -100,7 +100,7 @@ export function ComputersDialog({ open, onOpenChange, computers, refresh, onConn
             <Step number={1}><p>{t('computers.step1', 'Have Claude Code installed and signed in on a Mac or Linux computer.')}</p></Step>
             <Step number={2}>
               <p>{t('computers.step2', 'Run this in its terminal within ten minutes. It connects one computer.')}</p>
-              {command ? <CopyBlock text={command} wrap /> : !error && <div className="h-24 animate-pulse rounded-xl bg-panel-2" />}
+              {command ? <CopyBlock text={command} /> : !error && <div className="h-24 animate-pulse rounded-xl bg-panel-2" />}
             </Step>
             <Step number={3}><p>{t('computers.step3', 'Keep the terminal open while you build. If you close it, run the same command there to come back online.')}</p></Step>
             {command && <output className="flex items-center gap-2 text-xs text-fg-dim"><Loader2 className="size-3.5 animate-spin" />{t('computers.waiting', 'Waiting for your computer…')}</output>}

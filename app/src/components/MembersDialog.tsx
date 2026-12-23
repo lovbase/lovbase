@@ -189,7 +189,7 @@ export function MembersDialog({ projectId, open, onOpenChange, onAccessChange, o
             {changed && (
               <div className="rounded-lg bg-panel-2 px-3 py-2.5 text-[12.5px] leading-5 space-y-1">
                 <p>{t('members.republish', 'This takes effect when you publish again.')}</p>
-                {changed.rotated && <p className="text-fg-dim">{t('members.rotated', 'The workspace API token was replaced, so copies of the old public app stop working. Scripts or MCP clients using the old token need the new one.')}</p>}
+                {changed.rotated && <p className="text-fg-dim">{t('members.rotated', 'The workspace API token was replaced, so copies of the old public app stop working. Scripts using the old token need the new one.')}</p>}
                 {onRepublish && (
                   <Button size="sm" className="mt-1" onClick={() => { onOpenChange(false); onRepublish() }}>
                     {t('members.republishNow', 'Publish again now')}

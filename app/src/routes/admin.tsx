@@ -236,7 +236,7 @@ function Admin() {
                           <div className="flex flex-wrap gap-x-6 gap-y-1">
                             {rows.map((r, i) => (
                               <span key={i} className="text-[12.5px] text-fg-mid tabular-nums">
-                                {r.day} · {r.kind === 'build_app' ? t('account.kind.build', 'Interface builds') : r.kind === 'data_api' ? t('account.kind.dataApi', 'App traffic') : r.kind === 'storage' ? t('account.kind.storage', 'Extra storage') : r.kind === 'composio' ? t('account.kind.composio', 'Composio usage') : t('account.kind.chat', 'Chat')} {t('account.turns', '{n} turns').replace('{n}', String(r.turns))} · {t('account.creditsN', '{n} credits').replace('{n}', String(r.credits))}
+                                {r.day} · {r.kind === 'build_app' ? t('account.kind.build', 'Interface builds') : r.kind === 'data_api' ? t('account.kind.dataApi', 'App traffic') : r.kind === 'storage' ? t('account.kind.storage', 'Extra storage') : t('account.kind.chat', 'Chat')} {t('account.turns', '{n} turns').replace('{n}', String(r.turns))} · {t('account.creditsN', '{n} credits').replace('{n}', String(r.credits))}
                               </span>
                             ))}
                           </div>

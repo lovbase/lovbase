@@ -1,11 +1,9 @@
 import { entitlementsSchema } from '../modules/limits/entitlements.schema'
 import { computersSchema } from '../modules/computers/schema'
-import { mcpServerSchema } from '../modules/mcp-server/schema'
 import { Injectable, type OnModuleInit } from '../di'
 import { Logger } from '../common/logger'
 import { templateSchema } from '../modules/templates/schema'
 import { skillsSchema } from '../modules/agent/skills.schema'
-import { integrationSchema } from '../modules/integrations/schema'
 import { billingSchema, refundWalletSchema } from '../modules/billing/billing.schema'
 import { InjectPool, type Pool } from './pool.provider'
 import { NOW } from './sql'
@@ -362,8 +360,20 @@ const CORE: string[] = [
   `CREATE INDEX IF NOT EXISTS lb_push_subscriptions_user ON lb_push_subscriptions(user_id) WHERE enabled = 1`,
 ]
 
+/**
+ * Tables of the first MCP server, MCP connectors, Composio connections and Google Sheets imports,
+ * all removed on 2026-12-23. They held third-party credentials, so they are dropped rather than left
+ * behind. Children first. A new table must not take one of these names while it is listed here.
+ */
+const REMOVED = [
+  'lb_connection_attempts', 'lb_project_connection_accounts', 'lb_project_connection_defaults', 'lb_sheet_imports', 'lb_connections',
+  'lb_composio_usage_events', 'lb_composio_reconciliations',
+  'lb_mcp_oauth_sessions', 'lb_project_mcp_servers', 'lb_mcp_approvals', 'lb_mcp_audit', 'lb_mcp_servers', 'lb_mcp_registries',
+  'lb_mcp_tokens', 'lb_mcp_authorizations', 'lb_mcp_grants', 'lb_mcp_clients', 'lb_mcp_server_audit',
+].map((table) => `DROP TABLE IF EXISTS ${table}`)
+
 /** Everything above and in the modules, with its fingerprint. */
 function schema() {
-  const statements = [...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...integrationSchema, ...mcpServerSchema, ...computersSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema, ...teamProfileSchema]
+  const statements = [...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...computersSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema, ...teamProfileSchema, ...REMOVED]
   return { statements, version: fingerprint(statements) }
 }

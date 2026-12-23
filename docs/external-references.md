@@ -58,4 +58,4 @@ Agent 使用 `fetch_reference({url})` 获取资料 ID 和索引，使用 `copy_r
 - 冒烟测试启动真实 pi 0.73.1 进程，但使用模拟模型服务，仅验证七个工具注册和代理回合协议；未使用 Lovbase 测试账号，也未完成真实模型驱动 Boris 移植的端到端对话。在应用树放入恶意 AGENTS/SYSTEM、`.pi` 扩展/包配置和安装脚本后，它们未被自动加载或执行。本地 runner 镜像构建和 Linux 容器内二进制复制验证通过。Cloudflare 镜像/Worker 未部署验收。
 - 全量自动测试 376 通过、54 跳过、0 失败，类型检查、lint 和构建通过。跳过项包含需要真实 S3/PostgreSQL 的集成测试；参考服务重启后的读取与项目隔离使用存储替身验证，尚未在部署环境验证容器重建后的真实对象存储读取。
 
-自动回归：`bun test api/tests/references.test.ts api/tests/mcp-network.test.ts sandbox/tests/reference-copy.test.ts`。完整验证另运行 `bun test`、`bun run typecheck`、`bun run lint` 和 `bun run build`。
+自动回归：`bun test api/tests/references.test.ts api/tests/public-fetch.test.ts sandbox/tests/reference-copy.test.ts`。完整验证另运行 `bun test`、`bun run typecheck`、`bun run lint` 和 `bun run build`。
