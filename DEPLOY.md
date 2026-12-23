@@ -101,8 +101,6 @@ Secrets persist across deploys.
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Bot check in front of email sign-up and sign-in. Unset means none — wrong for a public deployment. |
 | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | Traffic figures for published apps. Needs **Analytics · Read** — the deploy token does not have it, and without it the analytics pane shows engagement only. |
 | `STRIPE_ACCOUNT_ID`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_PRO_YEARLY`, `STRIPE_PRICE_CREDITS_SMALL`, `STRIPE_PRICE_CREDITS_MEDIUM`, `STRIPE_PRICE_CREDITS_LARGE`, `STRIPE_PORTAL_CONFIGURATION` | See [Stripe Live cutover](docs/stripe-live.md). `STRIPE_PRICE_PRO_LEGACY` lists retired Pro prices that still entitle their subscribers. `BILLING_MAINTENANCE=true` pauses billing during a migration. |
-| `COMPOSIO_API_KEY` (+ `COMPOSIO_*`) | Google Sheets imports; unset disables connections. |
-| `MCP_SERVER_ENABLED`, `MCP_ENABLED` (+ `MCP_*` limits) | Inbound MCP server (on by default) and outbound MCP connectors (off by default). |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Optional Web Push; unset keeps the in-app inbox only. |
 | `POSTHOG_API_HOST` / `POSTHOG_ASSET_HOST` | Where `/ingest/*` is proxied; default PostHog US. |
 | `SANDBOX_SLOT_COUNT` | Container slots the lease queue hands out, default `5`. Keep at or below `max_instances` in `sandbox/wrangler.jsonc` (currently 5). |
@@ -156,8 +154,8 @@ to test sign-in there.
    Worker custom domain will not attach while a conflicting record exists.
 2. Add the route to `app/wrangler.jsonc` (`"routes": [{ "pattern": "lovbase.dev", "custom_domain": true }]`)
    and deploy the app Worker. Cloudflare creates the DNS record and certificate.
-3. Check that `BETTER_AUTH_URL` is the custom domain, and that OAuth callbacks, the Stripe webhook
-   endpoint (`/api/billing/webhook`) and the MCP OAuth issuer all use it. If the domain did not
+3. Check that `BETTER_AUTH_URL` is the custom domain, and that OAuth callbacks and the Stripe webhook
+   endpoint (`/api/billing/webhook`) use it. If the domain did not
    change, none of those need to.
 4. Run `.github/scripts/verify-deploy.sh` with `DEPLOY_URL=https://lovbase.dev`.
 

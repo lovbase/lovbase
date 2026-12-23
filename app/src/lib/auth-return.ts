@@ -29,11 +29,7 @@ export function authReturn(value: unknown): string | undefined {
   }
   const template = templateReturn(value)
   if (template) return template
-  const path = safeReturnTo(value)
-  const url = new URL(path, 'https://lovbase.invalid')
-  const request = url.searchParams.get('request')
-  if (url.pathname === '/mcp/authorize' && request && /^[A-Za-z0-9_-]{43}$/.test(request))
-    return `/mcp/authorize?request=${request}`
+  const url = new URL(safeReturnTo(value), 'https://lovbase.invalid')
   if (/^\/invite\/[A-Za-z0-9_-]{32}$/.test(url.pathname)) return url.pathname
   return undefined
 }

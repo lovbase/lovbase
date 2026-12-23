@@ -12,7 +12,7 @@ import type { Project } from '../modules/projects/project.types'
 
 /**
  * Who is calling the data API:
- * - `owner`: the workspace API token (the agent, MCP clients, the owner's own scripts) or the
+ * - `owner`: the workspace API token (the agent, the owner's own scripts) or the
  *   owner's Lovbase session. Rows and schema.
  * - `app`: a public app's build token. Rows only, and refused once the project is members-only.
  * - `member`: someone signed in to a members-only app. Rows, as far as their role allows.

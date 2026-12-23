@@ -19,9 +19,7 @@ export type TurnRecovery = {
 export type TurnJobInput = {
   appId: string
   operation?: 'preview' | 'build' | 'publish'
-  fingerprint?: string
   messages: UIMessage[]
-  importId?: string
   tier?: Tier
   /** The user's own computer that answers this turn, in place of a cloud model. */
   computerId?: string

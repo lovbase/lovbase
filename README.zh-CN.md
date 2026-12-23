@@ -293,37 +293,9 @@ Hosted Checkout 不需要前端 publishable key。密钥仅保存在本地环境
 Customer Portal 支持付款方式、发票和到期取消，关闭套餐切换。取消后权益保留至已付费期限结束，续费失败不会延长权益。
 重启监听器后若签名密钥改变，需再次重启应用。
 
-自动化回归：`bun test api/tests/billing.test.ts core/tests/billing.test.ts app/tests/mcp-client.test.ts`。
+自动化回归：`bun test api/tests/billing.test.ts core/tests/billing.test.ts app/tests/auth-return.test.ts`。
 当前配置用于本地沙盒；正式收款需另行配置正式环境价格、密钥及可公开访问的 HTTPS 回调。
 退款、争议处理和自动税费不在当前实现范围内。
-
-## Google Sheets 导入（Composio，可选）
-
-配置 `COMPOSIO_API_KEY`（Composio **Platform** 项目 key）。
-未配置时，连接器目录显示配置提示，连接功能不可用。Node.js 要求至少 22.22.3。
-首次连接会通过 Composio 托管 OAuth 创建仅含
-`https://www.googleapis.com/auth/spreadsheets.readonly` 的 auth config，并将 config ID 保存到数据库。
-也可通过 `COMPOSIO_SHEETS_AUTH_CONFIG_ID` 指定已配置只读权限的 auth config。
-使用受限项目 key 时，需要会话管理、会话工具执行、连接管理权限；自动创建 config 还需要 auth config 写权限。
-`BETTER_AUTH_URL` 必须是用户可访问的主应用地址，授权返回 `/api/integrations/google/callback`。
-
-1. 从侧边栏或聊天「＋」菜单打开「连接器 → Google Sheets → 新建连接」，填写名称并连接 Google。
-2. 为项目明确启用一个连接，粘贴表格编辑链接，点击「继续」。对话中提供链接也会打开该卡片。
-3. 选择工作表、表头行和可选的 `A1:F500` 范围，读取后预览字段与样例。
-4. 修改字段后点击「保存并校验字段」，确认导入后，后台先建表和导入，再生成界面。
-
-每次最多 10,000 行数据、10 MiB 快照、1,000 列，并占用项目存储配额。无范围时按工作表网格读取；
-网格超限时必须缩小范围，不会只取前几行而假装导入完整。完全空白行被跳过，公式保存读取时的计算结果；
-带前导零的字符串保留为文本。日期自动识别仅接受 ISO 格式，模糊的地区日期保留文本，避免误转。
-源表在分批读取时应保持不变；预览是本次读取的固定快照，确认后不再次拉取 Google 数据。
-
-导入为新表，不同步、不回写。重复确认不会重复导入；界面生成失败后可重试生成，已导入数据保留。
-更换连接或模型结构变更后，未完成的导入需要重新预览。断开个人连接会停用其所有项目绑定，已导入数据保留。
-Google 凭证由 Composio 管理，浏览器和生成应用不持有平台 key。表格内容仅作为数据，模型只接收预览样本。
-
-验证：`bun test api/tests/sheets.test.ts api/tests/sheet-imports.test.ts api/tests/composio.test.ts`。
-数据库测试使用内存中的 SQLite，默认运行，不需要 Docker。上线前还需用测试 Google 账户完成一次真实授权、
-多工作表读取和导入验收，并测试撤销 Google 授权后的错误提示。
 
 ## 聊天技能
 
@@ -355,69 +327,6 @@ Claude Code 回答，使用你自己的 Claude 账号，不消耗 Lovbase 额度
 
 - 连接器是一个零依赖的文件 [`app/public/connect.mjs`](./app/public/connect.mjs)，只向外发请求。
 - 启动 Claude Code 时关闭了内置工具、个人设置、hooks 和其他 MCP 服务器。它只能使用 Lovbase 的工具，不能读取这台电脑的文件或执行命令。
-- 单轮最长 12 分钟。这类回合不能使用已连接的 MCP 服务器和 `edit_app`。
+- 单轮最长 12 分钟。这类回合不能使用 `edit_app`。
 - 服务端代码在 `api/src/modules/computers`。接入其他 agent 只需要把它的输出转换成 `turn-events.ts` 里的事件。
 
-### 远程 MCP 服务器
-
-设置 `MCP_ENABLED=true` 后，在 **连接器 → 添加 MCP 服务器** 中填写名称和 HTTPS URL。连接保存在个人账户下；从项目中添加成功后，自动对当前项目启用，其他项目需单独启用。账户设置也可以管理连接。账户“停用”会阻止所有项目继续调用，项目开关仅影响当前项目。
-
-支持公网 HTTPS **Streamable HTTP**，不支持本地进程、局域网地址或旧版 SSE。提供三种认证：
-
-- **OAuth（默认）**：自动发现授权服务，支持 PKCE、动态客户端注册和客户端元数据文档；已有客户端可在高级选项中填写 Client ID 和 Client Secret。
-- **Bearer token / API key**：默认使用 `Authorization: Bearer`；也可指定 `x-api-key` 等自定义请求头。
-- **无需认证**：适用于公开 MCP 服务。
-
-OAuth 回调地址为 `${BETTER_AUTH_URL}/api/integrations/mcp/callback`，客户端元数据地址为 `${BETTER_AUTH_URL}/api/integrations/mcp/client-metadata`。生产环境需配置可公开访问的 HTTPS `BETTER_AUTH_URL`，预注册客户端需登记上述回调地址。授权链接十分钟有效；取消或失效后可重新连接。令牌自动刷新，刷新失败会要求重新授权。凭据在服务端使用 `BETTER_AUTH_SECRET` 加密，请保持该密钥稳定。
-
-**高级：MCP Registry 目录** 保留目录添加与同步功能。目录令牌只用于读取目录，不传递给目录内服务器；服务器认证可独立配置。同步保留已有服务器 ID 与项目启用关系，目录移除的服务器会标记不可用。
-
-Agent 可发现已启用服务器的工具；写入或破坏性工具沿用对话内审批。保留 `MCP_TOOL_TIMEOUT_MS`、`MCP_MAX_RESULT_BYTES`、`MCP_MAX_SERVERS_PER_PROJECT` 和 `MCP_MAX_CALLS_PER_TURN` 限制。远程 URL、授权服务和 DNS 地址均需通过公网检查，不跟随 HTTP 重定向；请填写最终服务 URL。
-
-### 从 Claude Code、Codex 和 Cursor 使用 Lovbase
-
-点击侧边栏的 **MCP**，按对应客户端页签复制命令或 JSON。Lovbase 的入站服务地址是
-`${BETTER_AUTH_URL}/mcp`，独立于上面的外部 MCP 连接器。`MCP_SERVER_ENABLED` 默认开启；
-设为 `false` 可关闭入站访问。生产环境需使用规范的 HTTPS `BETTER_AUTH_URL`，本地开发支持
-localhost HTTP，无需新增域名或独立服务。
-
-```sh
-claude mcp add --transport http lovbase https://你的域名/mcp
-# 在 Claude Code 中运行 /mcp → lovbase → Authenticate
-codex mcp add lovbase --url https://你的域名/mcp
-codex mcp login lovbase
-```
-
-Cursor 和其他兼容客户端配置：
-
-```json
-{ "mcpServers": { "lovbase": { "url": "https://你的域名/mcp" } } }
-```
-
-VS Code 将 `mcpServers` 改为 `servers`，并为服务器增加 `"type": "http"`。
-客户端需支持 Streamable HTTP、OAuth 授权码及 PKCE S256、公共客户端动态注册
-（`token_endpoint_auth_method: none`）。发现端点为
-`/.well-known/oauth-protected-resource/mcp` 和 `/.well-known/oauth-authorization-server`；
-授权端点为 `/authorize`、`/token`、`/register`、`/revoke`。
-
-在浏览器登录并同意后，客户端可以访问**当前及未来由自己拥有的全部项目**，包括创建项目和应用、
-查询及修改数据、修改表结构、读取和编辑代码、调用 Agent、预览、构建和发布。删除项目、删除应用、
-下线应用仍在网页完成。`query_database` 只读(在回滚事务里执行);`execute_database` 写入行或修改表结构,
-每次结构变更都会返回一个书签,主人可在项目对话里撤销。
-
-`start_agent_run`、`preview_app`、`build_app`、`publish_app` 返回 `taskId`，使用 `get_task`
-查询状态及结果。提交时提供唯一 `requestId`，只有完全相同的重试才能复用。Agent 使用项目已有对话
-及积分；构建和发布不调用模型。`cancel_task` 可取消排队操作和运行中的 Agent；应用操作开始执行后
-不能取消。这些功能需要配置好沙箱。任务持久化在数据库里，可跨重启和部署恢复；
-中断的执行会明确标记，而不会自动重复发布。
-
-`read_file` 和 `list_files` 返回源码版本，`write_file` 必须传入 `expectedVersion`。
-并发修改产生版本冲突时需重新读取。文件访问拒绝路径穿越、符号链接、内部指令及凭据文件。
-
-在**账户设置 → 已授权的 MCP 客户端**中查看及撤销授权。撤销立即阻止新调用和令牌刷新；
-已接受的任务继续运行，可在 Lovbase 中停止。访问令牌有效期为 1 小时，轮换的刷新令牌为 30 天，
-授权请求为 10 分钟，一次性授权码为 5 分钟。数据库只保存令牌摘要，重放刷新令牌会撤销对应授权。
-审计仅记录身份、操作、目标和结果，不记录令牌、SQL 正文或源码。数据库通过现有启动迁移自动建表。
-该功能不会自动修改本机客户端配置。
-
-升级时先暂时关闭入站 MCP，部署完成后再开启。应用操作和 Agent 轮次都是 `lb_jobs` 里的任务，以同样的方式投递和执行（见 [QUEUE-SCHEDULING.md](QUEUE-SCHEDULING.md)）。OAuth 按连接对端限制请求：注册每分钟 30 次，授权、令牌交换及撤销每分钟各 300 次；反向代理后这些额度共享，工具另有账户级限流。

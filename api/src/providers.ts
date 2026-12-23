@@ -49,13 +49,7 @@ import { JobRepository } from './modules/jobs/job.repository'
 import { JobQueueService } from './modules/jobs/job-queue.service'
 import { FeedbackService } from './modules/feedback/feedback.service'
 import { PushService } from './modules/push/push.service'
-import { ComposioService } from './modules/integrations/composio.service'
-import { ConnectionsService } from './modules/integrations/connections.service'
-import { SheetImportsService } from './modules/integrations/sheet-imports.service'
-import { McpService } from './modules/integrations/mcp.service'
 import { AppOperationsService } from './modules/development/app-operations.service'
-import { McpOAuthService } from './modules/mcp-server/oauth.service'
-import { McpToolsService } from './modules/mcp-server/tools.service'
 import { TemplatesService } from './modules/templates/templates.service'
 import { InventoryService } from './modules/templates/inventory.service'
 import { Product3dService } from './modules/templates/product-3d.service'
@@ -81,8 +75,7 @@ export const WEB_PROVIDERS: Token[] = [
   GenerationService, AgentService, NamingService, SkillsService, TurnService, ReferencesService,
   AnalyticsService, EdgeAnalyticsService, BillingService, RefundsService, OverageService, RatesService, ModelMeterService,
   JobRepository, JobQueueService, FeedbackService, PushService,
-  ComposioService, ConnectionsService, SheetImportsService, McpService, AppOperationsService,
-  McpOAuthService, McpToolsService, TemplatesService, InventoryService, Product3dService, LedgerService, CommunityTemplatesService,
+  AppOperationsService, TemplatesService, InventoryService, Product3dService, LedgerService, CommunityTemplatesService,
   ComputersService,
   // Runs jobs and maintenance: in this process locally, from Queue messages and Cron Triggers on Cloudflare.
   WorkerRuntimeService,

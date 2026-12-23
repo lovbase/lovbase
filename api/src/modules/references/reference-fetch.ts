@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { parse } from 'parse5'
 import { DomainError } from '../../common/errors'
-import { mcpFetch, safeMcpUrl } from '../integrations/mcp-network'
+import { publicFetch, safePublicUrl } from '../../common/public-fetch'
 import { referencePath } from '@lovbase/sandbox/reference-policy'
 
 export const REFERENCE_LIMITS = { fileBytes: 10 * 1024 * 1024, totalBytes: 50 * 1024 * 1024, files: 2000, timeoutMs: 120_000 }
@@ -57,14 +57,14 @@ export function referenceUrl(raw: string) {
   if (raw.length > 4096) throw new DomainError('Reference URL is too long')
   const url = new URL(raw)
   url.hash = ''
-  safeMcpUrl(url.href)
+  safePublicUrl(url.href)
   if (url.port && url.port !== '443') throw new DomainError('References require HTTPS on port 443')
   return url
 }
 
 /** Network access is fixed to GET, anonymous, DNS-pinned, and manually validated at every hop. */
 export class ReferenceFetcher {
-  constructor(private readonly transport: Transport = mcpFetch(120_000, 15 * 1024 * 1024, undefined, 'manual') as Transport) {}
+  constructor(private readonly transport: Transport = publicFetch(120_000, 15 * 1024 * 1024, undefined, 'manual') as Transport) {}
 
   async fetch(raw: string, id: string, signal = AbortSignal.timeout(REFERENCE_LIMITS.timeoutMs)): Promise<FetchedReference> {
     const source = referenceUrl(raw)

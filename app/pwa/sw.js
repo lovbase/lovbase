@@ -87,9 +87,9 @@ self.addEventListener('fetch', event => {
   const { request } = event
   const url = new URL(request.url)
   if (request.method !== 'GET' || url.origin !== self.location.origin) return
-  // Auth, streaming, RPC, analytics, and MCP must retain their normal network semantics,
+  // Auth, streaming, RPC and analytics must retain their normal network semantics,
   // even if someone navigates directly to an endpoint in the address bar.
-  if (/^\/(?:api|ingest|_serverFn|mcp)(?:\/|$)/.test(url.pathname)) return
+  if (/^\/(?:api|ingest|_serverFn)(?:\/|$)/.test(url.pathname)) return
   if (request.mode === 'navigate' && request.destination === 'document') {
     event.respondWith(navigation(request))
   } else if (!url.search && !request.headers.has('range') && (

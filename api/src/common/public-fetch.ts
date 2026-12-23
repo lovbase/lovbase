@@ -1,10 +1,15 @@
 import { lookup } from 'node:dns/promises'
 import { request } from 'node:https'
 import { isIP } from 'node:net'
-import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
-import { DomainError } from '../../common/errors'
+import { DomainError } from './errors'
 
-export function isPublicMcpAddress(address: string): boolean {
+/**
+ * Requests to an address someone else typed (a user's own model endpoint, a reference link): HTTPS
+ * only, public addresses only, no redirects followed, and a bounded response.
+ */
+export type PublicFetch = (input: string | URL, init?: RequestInit) => Promise<Response>
+
+export function isPublicAddress(address: string): boolean {
   const host = address.toLowerCase().replace(/^\[|\]$/g, '')
   if (isIP(host) === 4) {
     const [a, b, c] = host.split('.').map(Number)
@@ -23,19 +28,19 @@ export function isPublicMcpAddress(address: string): boolean {
     && first !== 0x2002 && first !== 0x3fff
 }
 
-export function safeMcpUrl(raw: string): URL {
+export function safePublicUrl(raw: string): URL {
   let url: URL
-  try { url = new URL(raw) } catch { throw new DomainError('MCP URL is invalid.') }
-  if (url.protocol !== 'https:') throw new DomainError('MCP URLs must use HTTPS.')
-  if (url.username || url.password || url.hash) throw new DomainError('MCP URLs must not contain credentials or fragments.')
+  try { url = new URL(raw) } catch { throw new DomainError('URL is invalid.') }
+  if (url.protocol !== 'https:') throw new DomainError('URLs must use HTTPS.')
+  if (url.username || url.password || url.hash) throw new DomainError('URLs must not contain credentials or fragments.')
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || !host.includes('.') && !isIP(host)
-    || isIP(host) && !isPublicMcpAddress(host)) throw new DomainError('Local or reserved MCP endpoints are not allowed.')
+    || isIP(host) && !isPublicAddress(host)) throw new DomainError('Local or reserved addresses are not allowed.')
   return url
 }
 
-export async function resolveMcpUrl(raw: string, signal?: AbortSignal) {
-  const url = safeMcpUrl(raw)
+export async function resolvePublicUrl(raw: string, signal?: AbortSignal) {
+  const url = safePublicUrl(raw)
   const host = url.hostname.replace(/^\[|\]$/g, '')
   let onAbort: (() => void) | undefined
   let addresses: Array<{ address: string; family: number }>
@@ -48,12 +53,12 @@ export async function resolveMcpUrl(raw: string, signal?: AbortSignal) {
       }),
     ])
   } finally { if (signal && onAbort) signal.removeEventListener('abort', onAbort) }
-  if (!addresses.length || addresses.some(a => !isPublicMcpAddress(a.address))) throw new DomainError('Local or reserved MCP endpoints are not allowed.')
+  if (!addresses.length || addresses.some(a => !isPublicAddress(a.address))) throw new DomainError('Local or reserved addresses are not allowed.')
   return { url, address: addresses[0]! }
 }
 
 /** Pin the verified DNS answer to the actual TLS socket. Never follow redirects or use ambient cookies. */
-export function mcpFetch(timeoutMs: number, maxBytes: number, dependencies = { resolve: resolveMcpUrl, request }, redirects: 'reject' | 'manual' = 'reject'): FetchLike {
+export function publicFetch(timeoutMs: number, maxBytes: number, dependencies = { resolve: resolvePublicUrl, request }, redirects: 'reject' | 'manual' = 'reject'): PublicFetch {
   return async (input, init) => {
     const req = new Request(input, init)
     const signal = AbortSignal.any([req.signal, AbortSignal.timeout(timeoutMs)])
@@ -71,7 +76,7 @@ export function mcpFetch(timeoutMs: number, maxBytes: number, dependencies = { r
           incoming.destroy()
           if (redirects === 'manual') {
             resolve(new Response(null, { status, headers: { location: String(incoming.headers.location ?? '') } }))
-          } else reject(new DomainError('MCP redirects are not allowed. Use the final server URL.'))
+          } else reject(new DomainError('Redirects are not allowed. Use the final URL.'))
           return
         }
         const headers = new Headers()
@@ -82,7 +87,7 @@ export function mcpFetch(timeoutMs: number, maxBytes: number, dependencies = { r
           resolve(new Response(null, { status, headers }))
           return
         }
-        // The SDK cancels unused 401/405 responses immediately. Node's toWeb adapter
+        // Callers may cancel an unused response immediately. Node's toWeb adapter
         // can enqueue already-buffered data after cancellation and crash the process.
         // Own the lifecycle so cancellation, abort and late socket events settle once.
         let settled = false
@@ -104,7 +109,7 @@ export function mcpFetch(timeoutMs: number, maxBytes: number, dependencies = { r
             incoming.on('data', (chunk: Buffer) => {
               if (settled) return
               bytes += chunk.length
-              if (bytes > maxBytes) { fail(new DomainError('MCP response is too large.')); return }
+              if (bytes > maxBytes) { fail(new DomainError('Response is too large.')); return }
               controller.enqueue(chunk)
               if ((controller.desiredSize ?? 0) <= 0) incoming.pause()
             })
@@ -115,7 +120,7 @@ export function mcpFetch(timeoutMs: number, maxBytes: number, dependencies = { r
             })
             incoming.on('error', fail)
             incoming.on('close', () => {
-              if (!settled) fail(new DomainError('MCP response closed before completion.'))
+              if (!settled) fail(new DomainError('Response closed before completion.'))
             })
             incoming.pause()
             signal.addEventListener('abort', onAbort, { once: true })

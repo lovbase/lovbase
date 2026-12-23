@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
-import { Building2, Cpu, CreditCard, Link2, SlidersHorizontal, User, Users, X } from 'lucide-react'
+import { Building2, Cpu, CreditCard, SlidersHorizontal, User, Users, X } from 'lucide-react'
 import { billingPortal, getSettings, myCredits, setSpendLimit, workspaceStorage } from '../functions'
 import { usd, USAGE_PRICES } from '@lovbase/core/billing'
 import { OVERAGE_APP_RESERVE, OVERAGE_LIMITS, OVERAGE_MIN_INVOICE, planOf } from '@lovbase/core/plans'
@@ -15,9 +15,6 @@ import { AvatarPicker } from './AvatarPicker'
 import { NotificationSettings } from './BuildNotifications'
 import { ThemeChoice } from './ThemeChoice'
 import { LocaleToggle } from './LocaleToggle'
-import { GoogleConnections } from './SheetsIntegration'
-import { McpAuthorizedClients } from './McpAuthorizedClients'
-import { McpDialog } from './McpDialog'
 import { UpgradeButton } from './UpgradeButton'
 import { ByokSettings } from './ByokSettings'
 import { TeamPanel } from './TeamSettings'
@@ -26,7 +23,7 @@ import { workspaceName } from '../lib/workspace'
 import { Group, Item } from './settings-rows'
 import { fmtCount, fmtStorage } from './marketing/PricingCards'
 
-export const SETTINGS_TABS = ['account', 'preferences', 'workspace', 'team', 'billing', 'model', 'integrations'] as const
+export const SETTINGS_TABS = ['account', 'preferences', 'workspace', 'team', 'billing', 'model'] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
 
 const OPEN_EVENT = 'lovbase:settings'
@@ -39,7 +36,7 @@ export function openSettings(tab: SettingsTab = 'account') {
   window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { tab } }))
 }
 
-/** `/settings` and links from outside (Stripe, OAuth returns) arrive as `?settings=<tab>`. */
+/** `/settings` and links from outside (Stripe) arrive as `?settings=<tab>`. */
 export function settingsUrl(tab: SettingsTab, rest = '') {
   return `/home?settings=${tab}${rest ? `&${rest}` : ''}`
 }
@@ -88,7 +85,6 @@ export function SettingsDialog({ workspaceId, used, limit }: { workspaceId: stri
     { id: 'team', label: t('settings.tab.team', 'About your team'), icon: <Building2 /> },
     { id: 'billing', label: t('settings.tab.billing', 'Plan & usage'), icon: <CreditCard /> },
     { id: 'model', label: t('settings.tab.model', 'Model'), icon: <Cpu /> },
-    { id: 'integrations', label: t('settings.tab.integrations', 'Integrations'), icon: <Link2 /> },
   ]
   const current = nav.find((n) => n.id === tab)!
 
@@ -118,8 +114,7 @@ export function SettingsDialog({ workspaceId, used, limit }: { workspaceId: stri
                 : tab === 'team' ? <TeamPanel workspaceId={workspaceId} />
                 : tab === 'preferences' ? <PreferencesPanel />
                 : tab === 'billing' ? <BillingPanel data={data} onChange={load} close={() => setOpen(false)} />
-                : tab === 'model' ? <ByokSettings llm={data.llm} onUpgrade={() => setOpen(false)} onChange={load} compact />
-                : <IntegrationsPanel />}
+                : <ByokSettings llm={data.llm} onUpgrade={() => setOpen(false)} onChange={load} compact />}
             </div>
           </div>
           <DialogPrimitive.Close aria-label={t('common.close', 'Close')}
@@ -169,7 +164,6 @@ const DATA_API_ROWS = [
 /** What each kind of charge is called. Anything not listed is a turn in the chat. */
 const kindLabel = (t: ReturnType<typeof useT>, kind: string) =>
   kind === 'build_app' ? t('account.kind.build', 'Interface builds')
-  : kind === 'composio' ? t('account.kind.composio', 'Composio usage')
   : kind === 'data_api' ? t('account.kind.dataApi', 'App traffic')
   : kind === 'storage' ? t('account.kind.storage', 'Storage')
   : t('account.kind.chat', 'Chat')
@@ -325,24 +319,5 @@ function SpendLimit({ workspaceId, owner, overage, included, yearly, onChange, o
         {owner && <Button variant="outline" size="sm" onClick={onPortal}>{t('billing.payInvoice', 'Pay invoice')}</Button>}
       </div>}
     </Group>
-  )
-}
-
-function IntegrationsPanel() {
-  const t = useT()
-  const [mcpOpen, setMcpOpen] = useState(false)
-  return (
-    <>
-      <Group title={t('settings.connections', 'Connected accounts')}>
-        <Item title="Google" hint={t('settings.googleHint2', 'Google Sheets and connectors')}><GoogleConnections compact /></Item>
-      </Group>
-      <Group title="MCP">
-        <Item title={t('settings.mcpTools', 'MCP servers')} hint={t('settings.mcpToolsHint', 'Tools Boris can call')}>
-          <Button variant="outline" size="sm" onClick={() => setMcpOpen(true)}>{t('settings.manage', 'Manage')}</Button>
-        </Item>
-      </Group>
-      <McpAuthorizedClients />
-      <McpDialog open={mcpOpen} onOpenChange={setMcpOpen} initialTab="tools" returnTo="settings" />
-    </>
   )
 }

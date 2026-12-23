@@ -102,12 +102,6 @@ export class LimitsService {
       [workspaceId],
     )
     categories.source = (categories.source ?? 0) + Number(legacy.rows[0].bytes)
-    const imports = await db.query(
-      `SELECT coalesce(sum(length(CAST(i.snapshot AS BLOB))),0) bytes FROM lb_sheet_imports i
-      JOIN lb_projects p ON p.id=i.project_id WHERE p.workspace_id=$1`,
-      [workspaceId],
-    )
-    categories.imports = Number(imports.rows[0].bytes)
     const pending = await db.query(
       `SELECT coalesce(sum(max(delta,0)),0) bytes FROM lb_storage_reservations WHERE workspace_id=$1 AND expires_at>${NOW}`,
       [workspaceId],

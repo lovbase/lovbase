@@ -113,7 +113,6 @@ describe('project skills and personal preferences', () => {
     const custom = item(await service.import(ctx, 'SKILL.md', markdown()), 'project-guide')
     const active = await service.enabledFor(ctx.project.id, ctx.user.id)
     const agent = Object.create(AgentService.prototype) as any
-    agent.sheetImports = { enabled: false }
     const tool = agent.tools(ctx.project, {}, 'app', ctx.user.id, undefined, undefined, async () => true, active).load_skill
     expect(await tool.execute({ name: 'project-guide' })).toEqual({ name: 'project-guide', instructions: 'Follow these project conventions.' })
     expect(await tool.execute({ name: 'another-project-guide' })).toHaveProperty('error')

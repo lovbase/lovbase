@@ -21,7 +21,7 @@ export const turnEvent = z.discriminatedUnion('t', [
 export type TurnEvent = z.infer<typeof turnEvent>
 
 /** Tools that hand the turn back to the user: nothing the agent says after one is wanted. */
-const ENDS_TURN = new Set(['ask_user', 'read_google_sheet', 'prepare_sheet_import'])
+const ENDS_TURN = new Set(['ask_user'])
 
 export class TurnTranslator {
   private open: { kind: 'text' | 'reasoning'; id: string } | null = null

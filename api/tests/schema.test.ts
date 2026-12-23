@@ -33,4 +33,22 @@ describe('preparing the platform schema', () => {
     await schema.ready()
     expect((await real.query('SELECT count(*) AS n FROM lb_projects')).rows[0].n).toBe(0)
   })
+
+  test('a database from before the MCP and connection features were removed loses their tables, rows included', async () => {
+    const real = localPool(':memory:')
+    await real.query(`CREATE TABLE lb_mcp_clients (id TEXT PRIMARY KEY)`)
+    await real.query(`CREATE TABLE lb_mcp_grants (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES lb_mcp_clients(id))`)
+    await real.query(`CREATE TABLE lb_mcp_tokens (hash TEXT PRIMARY KEY, grant_id TEXT NOT NULL REFERENCES lb_mcp_grants(id))`)
+    await real.query(`INSERT INTO lb_mcp_clients VALUES ('c')`)
+    await real.query(`INSERT INTO lb_mcp_grants VALUES ('g', 'c')`)
+    await real.query(`INSERT INTO lb_mcp_tokens VALUES ('t', 'g')`)
+    await new SchemaService(real).ready()
+    const left = await real.query(`SELECT name FROM sqlite_master WHERE name LIKE 'lb_mcp_%' OR name LIKE 'lb_composio_%' OR name LIKE '%connection%' OR name = 'lb_sheet_imports'`)
+    expect(left.rows).toEqual([])
+    // Once only: a later feature may take one of the names, and the next schema change must leave it alone.
+    await real.query(`CREATE TABLE lb_mcp_clients (id TEXT PRIMARY KEY)`)
+    await real.query(`UPDATE lb_schema_version SET value = 'older'`)
+    await new SchemaService(real).ready()
+    expect((await real.query(`SELECT count(*) AS n FROM lb_mcp_clients`)).rows[0].n).toBe(0)
+  })
 })

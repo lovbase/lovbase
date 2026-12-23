@@ -109,8 +109,7 @@ export class JobRepository {
   }
 
   private assertSameRequest(job: JobRow, input: { userId: string; projectId: string; appId: string; turn: TurnJobInput }) {
-    if (job.user_id !== input.userId || job.project_id !== input.projectId || job.app_id !== input.appId
-      || job.input.fingerprint !== input.turn.fingerprint)
+    if (job.user_id !== input.userId || job.project_id !== input.projectId || job.app_id !== input.appId)
       throw new DomainError('requestId was already used with different parameters')
   }
 
