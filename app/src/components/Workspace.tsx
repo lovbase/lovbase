@@ -121,6 +121,10 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
   const frameKey = showingRest ? `${appId}-rest` : `${appId}-${nonce}`
   const [frameLoaded, setFrameLoaded] = useState(false)
   useEffect(() => { setFrameLoaded(false) }, [frameKey, shownUrl])
+  // Not in the server's HTML: a frame that finishes before React takes over has fired its only
+  // `load` with nobody listening, and would stay behind the waiting state for good.
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
 
   async function openPreview() {
     setBooting(true); setErr('')
@@ -275,10 +279,10 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
             state had already been dismissed the first time round. Hidden, it keeps its document. */}
         {framed && (
           <div className={`relative w-full h-full${pane === 'preview' ? '' : ' hidden'}`}>
-            <iframe key={frameKey} src={shownUrl}
+            {mounted && <iframe key={frameKey} src={shownUrl}
               onLoad={() => setFrameLoaded(true)} title="preview"
               allow="fullscreen; autoplay; clipboard-write" allowFullScreen
-              className={`w-full h-full border-0 bg-white transition-[opacity,transform] duration-300 ease-out motion-reduce:transition-none ${frameLoaded ? 'opacity-100 scale-100' : 'opacity-0 scale-[.99]'}`} />
+              className={`w-full h-full border-0 bg-white transition-[opacity,transform] duration-300 ease-out motion-reduce:transition-none ${frameLoaded ? 'opacity-100 scale-100' : 'opacity-0 scale-[.99]'}`} />}
             {!frameLoaded && (
               <div className="absolute inset-0 bg-panel">
                 <PreviewFrame art={<LogoLoader />}
