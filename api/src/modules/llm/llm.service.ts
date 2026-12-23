@@ -4,6 +4,7 @@ import { priceKey, publicPrices, type PublicPrice } from './public-prices'
 import { Injectable } from '../../di'
 import OpenAI from 'openai'
 import { TIERS, TIER_LABEL, tierFor, type Tier } from '@lovbase/core/billing'
+import { planOf, type Plan } from '@lovbase/core/plans'
 import { ConfigService } from '../../config/config.service'
 import { CryptoService } from '../crypto/crypto.service'
 import { LimitsService } from '../limits/limits.service'
@@ -145,7 +146,8 @@ export class LlmService {
    * back `locked`. Empty when the admin has configured nothing.
    */
   async tierOptions(maxTier: Tier = 'advanced'): Promise<TierOption[]> {
-    const st = await this.stored()
+    // The prices are needed below; asked for alongside, they do not cost a second wait.
+    const [st] = await Promise.all([this.stored(), this.rates.config()])
     if (!st) {
       const env = this.fromEnv()
       return env ? [{ tier: 'standard', label: TIER_LABEL.standard, model: env.model, isDefault: true }] : []
@@ -198,10 +200,11 @@ export class LlmService {
   }
 
   /** The model for work someone does in a workspace: their own key where its plan allows one, or the platform's. */
-  async configFor({ userId, workspaceId }: Actor, tier?: Tier): Promise<LlmConfig | null> {
+  async configFor({ userId, workspaceId }: Actor, tier?: Tier, known?: Plan): Promise<LlmConfig | null> {
     // A downgrade must stop honouring a stored key, and a tier above the plan must not run, so
-    // the plan is checked on every call rather than only at save time.
-    const plan = await this.limits.plan(workspaceId)
+    // the plan is checked on every call rather than only at save time. `known` is for a request
+    // that has just read the workspace's effective plan itself.
+    const plan = known ? planOf(known) : await this.limits.plan(workspaceId)
     if (!plan.byok) return this.platformConfig(tier, plan.maxTier)
     const s = await this.userSettings.get(userId)
     if (s?.llm_base_url && s.llm_model) {

@@ -164,7 +164,7 @@ The hosted product is two Cloudflare Workers, deployed in this order:
 2. **`lovbase`** (`app/wrangler.jsonc`): the web app (TanStack Start SSR and static assets) and the API in one
    Worker, built by `vite build` with `@cloudflare/vite-plugin`. It binds the objects above by
    `script_name: "lovbase-sandbox"`, runs jobs in the Workflow `lovbase-jobs`, runs
-   maintenance on Cron Triggers, and uses Smart Placement to sit next to its data.
+   maintenance on Cron Triggers, and is placed in a fixed region next to its data.
 
 ```bash
 bun run --cwd sandbox deploy      # first: the app binds its Durable Objects

@@ -57,7 +57,6 @@ export class ProjectsService {
       // another creation in the same workspace.
       await client.query('BEGIN')
       await this.limits.assertNewProject(workspaceId, client)
-      await this.limits.assertAccount(workspaceId, client)
       const r = await client.query(
         `INSERT INTO lb_projects (id, workspace_id, created_by, ir, api_token) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
         [id, workspaceId, userId, JSON.stringify(emptyIR()), 'lb_' + randomId(32)])

@@ -77,6 +77,44 @@ describe('projects on the platform database', () => {
     expect(results.some((r) => r.status === 'rejected' && String(r.reason).includes('Project limit'))).toBe(true)
   })
 
+  test('creating a project takes few round trips to the database', async () => {
+    // Each statement crosses the network while the person waits and the transaction holds the
+    // database: BEGIN, one read that decides, the three rows, COMMIT.
+    const owner = await user('free')
+    let statements = 0
+    const counted: typeof pool = { ...pool, connect: async () => {
+      const client = await pool.connect()
+      return { release: () => client.release(), query: (sql, params) => { statements++; return client.query(sql, params) } }
+    } }
+    const p = await new ProjectsService(counted, schema, data, limits).create(alone(owner))
+    expect(p.workspace_id).toBe(alone(owner).workspaceId)
+    expect(statements).toBe(6)
+  })
+
+  test('a workspace out of storage, or paused for maintenance, cannot create a project', async () => {
+    const owner = await user('free')
+    const { limit } = await limits.usage(alone(owner).workspaceId)
+    await pool.query(`INSERT INTO lb_storage_files(key, workspace_id, category, bytes) VALUES ($1, $2, 'attachments', $3)`, [`full:${owner}`, owner, limit + 1])
+    await expect(projects.create(alone(owner))).rejects.toThrow('storage quota')
+    await limits.forget(`full:${owner}`)
+
+    // Only production has an inventory to wait for.
+    const strict = new LimitsService(pool, ConfigService.of({ DATA_DIR: dir }), schema)
+    Object.defineProperty((strict as unknown as { cfg: object }).cfg, 'isProduction', { value: true })
+    const creating = () => new ProjectsService(pool, schema, data, strict).create(alone(owner))
+    const control = (await pool.query('SELECT paused, storage_ready FROM lb_billing_control WHERE id = 1')).rows[0]
+    try {
+      await pool.query('UPDATE lb_billing_control SET paused = 1, storage_ready = 1 WHERE id = 1')
+      await expect(creating()).rejects.toThrow('Maintenance')
+      await pool.query('UPDATE lb_billing_control SET paused = 0, storage_ready = 0 WHERE id = 1')
+      await expect(creating()).rejects.toThrow('Maintenance')
+      await pool.query('UPDATE lb_billing_control SET paused = 0, storage_ready = 1 WHERE id = 1')
+      await creating()
+    } finally {
+      await pool.query('UPDATE lb_billing_control SET paused = $1, storage_ready = $2 WHERE id = 1', [control.paused, control.storage_ready])
+    }
+  })
+
   test('refresh writes the database description into ir', async () => {
     const p = await projects.create(alone(await user()))
     await projects.setName(p.id, 'Shop')

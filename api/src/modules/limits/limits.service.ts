@@ -5,12 +5,14 @@ import { effectivePlan, STORAGE_MONTH_DAYS, storageOverageCredits } from '@lovba
 import { OVERAGE_APP_RESERVE, planOf } from '@lovbase/core/plans'
 import { ConfigService } from '../../config/config.service'
 import { InjectPool, type Pool, type PoolClient, type Queryable } from '../../database/pool.provider'
-import { bool, NOW, nowPlus } from '../../database/sql'
+import { bool, json, NOW, nowPlus } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { CreditsService } from '../credits/credits.service'
 import { QuotaExceeded, PlanLimit, NotFound, Forbidden, DomainError } from '../../common/errors'
 
 type Db = Queryable
+
+const MAINTENANCE = 'Maintenance: account writes are paused until storage inventory is verified'
 
 /**
  * Bytes of one `lb_app_files.files` element (`f`, from json_each): base64 content counts as its
@@ -51,16 +53,14 @@ export class LimitsService {
     if (!r.rows[0]) throw new NotFound('Workspace not found')
     return planOf(effectivePlan(r.rows[0]))
   }
-  /** Refuses one project too many, inside the transaction that would create it. */
+  /** Whether the workspace may have one more project and store anything. Inside the transaction that would create it. */
   async assertNewProject(workspaceId: WorkspaceId, db: Db) {
-    const w = (await db.query('SELECT * FROM lb_workspaces WHERE id=$1', [workspaceId])).rows[0]
-    if (!w) throw new NotFound('Workspace not found')
-    const plan = effectivePlan(w)
+    const account = await this.account(workspaceId, db)
     // The free plan is one per person. Another workspace is somewhere to work once it has a plan.
-    if (plan === 'free' && !w.personal_of) throw new PlanLimit('This workspace needs the Pro plan')
-    const cap = planOf(plan).projects
-    if (cap !== null && (await db.query('SELECT count(*) n FROM lb_projects WHERE workspace_id=$1', [workspaceId])).rows[0].n >= cap)
-      throw new PlanLimit('Project limit reached')
+    if (account.usage.plan === 'free' && !account.personal) throw new PlanLimit('This workspace needs the Pro plan')
+    const { projects, projectLimit } = account.usage
+    if (projectLimit !== null && projects >= projectLimit) throw new PlanLimit('Project limit reached')
+    await this.assertRoom(workspaceId, account, db)
   }
   /** The workspace that owns a project and pays for it. */
   async owner(projectId: string, db: Db = this.pool): Promise<WorkspaceId> {
@@ -85,43 +85,54 @@ export class LimitsService {
     }
   }
   async usage(workspaceId: WorkspaceId, db: Db = this.pool) {
-    const plan = await this.plan(workspaceId, db)
-    // Project databases report their own size after each write (category `database`).
-    const f = await db.query(
-      'SELECT category, sum(bytes) bytes FROM lb_storage_files WHERE workspace_id=$1 GROUP BY category',
+    return (await this.account(workspaceId, db)).usage
+  }
+  /**
+   * What every check here is decided on, in one statement: each statement is a round trip to the
+   * database, and these checks run while a transaction holds it.
+   */
+  private async account(workspaceId: WorkspaceId, db: Db) {
+    const r = await db.query(
+      `SELECT w.plan, w.personal_of, w.stripe_subscription_id, w.stripe_paid_start, w.stripe_paid_until,
+        -- Project databases report their own size after each write (category \`database\`).
+        (SELECT json_group_object(category, bytes) FROM (
+          SELECT category, sum(bytes) bytes FROM lb_storage_files WHERE workspace_id=w.id GROUP BY category)) categories,
+        -- Old snapshots count immediately, before the incremental manifest backfill reaches them.
+        (SELECT coalesce(sum(${SOURCE_FILE_BYTES}),0)
+          FROM lb_apps a JOIN lb_projects p ON p.id=a.project_id
+          JOIN lb_app_files s ON s.app_id=a.id CROSS JOIN json_each(s.files) f
+          WHERE p.workspace_id=w.id AND NOT EXISTS(SELECT 1 FROM lb_storage_files m WHERE m.key='source:'||a.id)) legacy,
+        (SELECT coalesce(sum(max(delta,0)),0) FROM lb_storage_reservations WHERE workspace_id=w.id AND expires_at>${NOW}) reserved,
+        (SELECT count(*) FROM lb_projects WHERE workspace_id=w.id) projects,
+        (SELECT storage_ready AND NOT paused FROM lb_billing_control WHERE id=1) writable
+      FROM lb_workspaces w WHERE w.id=$1`,
       [workspaceId],
     )
-    const categories: Record<string, number> = { database: 0 }
-    for (const row of f.rows) categories[row.category] = Number(row.bytes)
-    // Old snapshots count immediately, before the incremental manifest backfill reaches them.
-    const legacy = await db.query(
-      `SELECT coalesce(sum(${SOURCE_FILE_BYTES}),0) bytes
-      FROM lb_apps a JOIN lb_projects p ON p.id=a.project_id
-      JOIN lb_app_files s ON s.app_id=a.id CROSS JOIN json_each(s.files) f
-      WHERE p.workspace_id=$1 AND NOT EXISTS(SELECT 1 FROM lb_storage_files m WHERE m.key='source:'||a.id)`,
-      [workspaceId],
-    )
-    categories.source = (categories.source ?? 0) + Number(legacy.rows[0].bytes)
-    const pending = await db.query(
-      `SELECT coalesce(sum(max(delta,0)),0) bytes FROM lb_storage_reservations WHERE workspace_id=$1 AND expires_at>${NOW}`,
-      [workspaceId],
-    )
-    const count = await db.query('SELECT count(*) n FROM lb_projects WHERE workspace_id=$1', [workspaceId])
-    const used = Object.values(categories).reduce((a, b) => a + b, 0)
-    const limit = (this.cfg.quotaMb[plan.id] ?? plan.storageMb) * 1024 * 1024
+    const row = r.rows[0]
+    if (!row) throw new NotFound('Workspace not found')
+    const plan = planOf(effectivePlan(row))
+    const categories: Record<string, number> = { database: 0, ...json<Record<string, number>>(row.categories, {}) }
+    categories.source = (categories.source ?? 0) + Number(row.legacy)
     return {
-      plan: plan.id,
-      projects: count.rows[0].n,
-      projectLimit: plan.projects,
-      used,
-      reserved: Number(pending.rows[0].bytes),
-      limit,
-      categories,
+      personal: row.personal_of !== null,
+      writable: bool(row.writable),
+      usage: {
+        plan: plan.id,
+        projects: Number(row.projects),
+        projectLimit: plan.projects,
+        used: Object.values(categories).reduce((a, b) => a + b, 0),
+        reserved: Number(row.reserved),
+        limit: (this.cfg.quotaMb[plan.id] ?? plan.storageMb) * 1024 * 1024,
+        categories,
+      },
     }
   }
   async assertAccount(workspaceId: WorkspaceId, db: Db = this.pool, extra = 0) {
-    await this.assertStorageReady(db)
-    const u = await this.usage(workspaceId, db)
+    await this.assertRoom(workspaceId, await this.account(workspaceId, db), db, extra)
+  }
+  private async assertRoom(workspaceId: WorkspaceId, account: Awaited<ReturnType<LimitsService['account']>>, db: Db, extra = 0) {
+    if (this.cfg.isProduction && !account.writable) throw new DomainError(MAINTENANCE)
+    const u = account.usage
     if (u.projectLimit !== null && u.projects > u.projectLimit)
       throw new PlanLimit('Project limit exceeded. Delete projects or upgrade before making further changes.')
     if (u.used + u.reserved + extra <= u.limit) return
@@ -142,7 +153,7 @@ export class LimitsService {
     if (!this.cfg.isProduction) return
     const control = await db.query('SELECT paused,storage_ready FROM lb_billing_control WHERE id=1')
     if (bool(control.rows[0]?.paused) || !bool(control.rows[0]?.storage_ready))
-      throw new DomainError('Maintenance: account writes are paused until storage inventory is verified')
+      throw new DomainError(MAINTENANCE)
   }
   async assertWithinQuota(projectId: string, _plan?: string) {
     await this.assertAccount(await this.owner(projectId))

@@ -64,7 +64,7 @@ export const newProject = createServerFn({ method: 'POST' }).handler(async () =>
   const p = await projects.createFor({ user })
   // Handed over with the id so the page this leads to opens with nothing left to fetch: it used
   // to make this call, then navigate, then load the same state again from a cold cache.
-  return { id: p.id, state: await stateOf(user, p) }
+  return { id: p.id, state: await stateOf(user, p, NOTHING_YET) }
 })
 
 export const removeProject = createServerFn({ method: 'POST' })
@@ -121,19 +121,35 @@ export const getProjectState = createServerFn()
     return stateOf(user, project)
   })
 
-/** Everything the builder needs to open a project. */
-async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project']) {
+/** What has happened in a project so far. */
+async function historyOf(projectId: string) {
+  const [projects, conversation, jobs] = await Promise.all([svc(ProjectsService), svc(ConversationService), svc(JobRepository)])
+  const [log, chat, job, legacyLive] = await Promise.all([
+    projects.history(projectId), conversation.getChat(projectId), jobs.stateForProject(projectId), conversation.liveRun(projectId),
+  ])
+  return { log, chat, job, legacyLive }
+}
+type History = Awaited<ReturnType<typeof historyOf>>
+/** A project created a moment ago: known without asking. */
+const NOTHING_YET: History = { log: [], chat: [], job: null, legacyLive: null }
+
+/**
+ * Everything the builder needs to open a project. The person is waiting for this, and every query
+ * is a round trip to the database, so all that can be asked at once is.
+ */
+async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project'], known?: History) {
     const projects = await svc(ProjectsService)
     const project = await projects.ensureApiToken(p0)
     const llm = await svc(LlmService)
-    const cfg = await llm.configFor({ userId: user.id, workspaceId: user.workspace.id })
+    const appsSvc = await svc(AppsService)
     const cfgSvc = await svc(ConfigService)
-    const [log, apps, chat, job, legacyLive, team] = await Promise.all([
-      projects.history(project.id),
-      svc(AppsService).then((s) => s.list(project.id)),
-      svc(ConversationService).then((s) => s.getChat(project.id)),
-      svc(JobRepository).then((s) => s.stateForProject(project.id)),
-      svc(ConversationService).then((s) => s.liveRun(project.id)),
+    const [cfg, tiers, { log, chat, job, legacyLive }, apps, team] = await Promise.all([
+      llm.configFor({ userId: user.id, workspaceId: user.workspace.id }, undefined, user.workspace.plan),
+      llm.tierOptions(planOf(user.workspace.plan).maxTier),
+      known ?? historyOf(project.id),
+      appsSvc.list(project.id).then((list) => Promise.all(list.map(async (a) => ({
+        ...a, built: known ? false : await appsSvc.hasSnapshot(a.id),
+      })))),
       svc(TeamProfileService).then((s) => s.get(project.workspace_id)),
     ])
     const jobRunning = !!job && ['queued', 'waiting_capacity', 'starting', 'running', 'finalizing', 'cancelling'].includes(job.status)
@@ -146,7 +162,7 @@ async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project']) {
       // Read back from the database after every schema change, never generated from the IR.
       ddl: project.ddl,
       log,
-      apps: await Promise.all(apps.map(async (a) => ({
+      apps: apps.map((a) => ({
         id: a.id, name: a.name, slug: a.slug, publishedAt: a.published_at,
         url: a.slug ? cfgSvc.appUrl(a.slug) : null,
         // The built copy, when there is one. Versioned by when it was taken so a rebuild is never
@@ -159,8 +175,8 @@ async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project']) {
         // Whether anything has been generated for this app. Not the same as having tables: a
         // calculator or a converter is a perfectly good app with an empty data model, and gating
         // the preview on entities meant Boris could finish and still show "no data model yet".
-        built: await svc(AppsService).then((s) => s.hasSnapshot(a.id)),
-      }))),
+        built: a.built,
+      })),
       chat: chat as any,
       running: jobRunning || !!legacyLive,
       job,
@@ -172,7 +188,7 @@ async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project']) {
       model: llm.describe(cfg),
       // What the composer offers. Empty when the admin configured nothing, one entry when they
       // configured a single model — the picker hides itself rather than offering a choice of one.
-      tiers: await llm.tierOptions(planOf(user.workspace.plan).maxTier),
+      tiers,
     }
 }
 
