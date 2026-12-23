@@ -172,8 +172,10 @@ back the app first; roll back the sandbox only if the new version broke it, and 
 version that introduced a Durable Object migration the app now depends on — migrations are not
 undone by a rollback. Pausing further deploys is `PRODUCTION_DEPLOY_PAUSED=true` (below).
 
-Data: there are no down-migrations. Tables are only ever added, so an older version runs against
-the tables a newer one created. SQLite-backed Durable Objects keep 30 days of point-in-time
+Data: there are no down-migrations. Tables are normally only added, so an older version runs against
+the tables a newer one created. The exception is the move to workspaces (#99), which renamed columns
+and made tables again: to go back past it, restore the platform database to a moment before it as
+well (below). SQLite-backed Durable Objects keep 30 days of point-in-time
 recovery at Cloudflare, which is what project-level undo is built on — and the platform
 database's backup.
 
