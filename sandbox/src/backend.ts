@@ -2,6 +2,8 @@
 // a Cloudflare Sandbox (src/index.ts, production) and a plain Docker container (runner/, local
 // development or a fixed-price machine). Everything above this line is shared (src/app.ts).
 
+import type { PageVisit } from './browser-check'
+
 export type ExecResult = { success: boolean; stdout: string; stderr: string }
 export type ExecOptions = { cwd?: string; env?: Record<string, string>; timeoutMs?: number }
 
@@ -18,6 +20,8 @@ export interface SandboxBackend {
   /** Make sure `vite dev` is up and return where the viewer's browser reaches it. */
   preview(): Promise<{ previewUrl: string }>
   logs(): Promise<{ running: boolean; stdout?: string; stderr?: string }>
+  /** Everything the running dev server has logged as errors so far; empty when it is not running. */
+  devLog(): Promise<string>
   /** Environment for processes the backend starts on its own (the dev server). Optional. */
   setEnv?(vars: Record<string, string>): Promise<void>
   /**
@@ -64,6 +68,8 @@ export type SandboxCtx = {
    * publishing at all without a static store. Null when the page came out a single flat colour.
    */
   shoot?: (url: string) => Promise<ArrayBuffer | null>
+  /** Loads a preview in a browser and reports what it threw. Absent on the Docker runner, as above. */
+  visit?: (url: string) => Promise<PageVisit>
   backend: (appId: string, hostname: string) => SandboxBackend
 }
 

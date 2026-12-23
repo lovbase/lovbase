@@ -143,6 +143,7 @@ behind it can be either of:
 | File persistence | R2 snapshot + source snapshot in the platform database | Docker volume, survives a restart |
 | Preview URL | `5173-<id>-<token>.<domain>` | A host port (put Caddy in front for wildcard subdomains) |
 | Publish a static site | R2 | Not supported (returns 501) |
+| Opening the preview to check for errors | Browser Rendering | Only what previews you have open report |
 | Isolation | Managed by Cloudflare | Containers; for multi-tenant use, run Docker under gVisor (runsc) |
 | Start it | `cd sandbox && bun run dev` | `bun run runner` |
 

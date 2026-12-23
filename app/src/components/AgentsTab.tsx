@@ -17,7 +17,7 @@ import type { Pane } from './Workspace'
 import { useT } from '../lib/i18n'
 import { Composer, useComposerHint, useTier } from './Composer'
 import { track } from '../lib/posthog'
-import { Database, FileCode, FileDiff, FilePen, FolderTree, Lightbulb, Sparkles, Table2, Undo2, Wand2, ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronsDownUp, CircleAlert, CircleCheck, CircleX, Loader2, Copy, Pencil, RefreshCw, Search, Terminal, X } from 'lucide-react'
+import { AppWindow, Database, FileCode, FileDiff, FilePen, FolderTree, Lightbulb, Sparkles, Table2, Undo2, Wand2, ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronsDownUp, CircleAlert, CircleCheck, CircleX, Loader2, Copy, Pencil, RefreshCw, Search, Terminal, X } from 'lucide-react'
 import { Conversation, ConversationContent, ConversationScrollButton } from './ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from './ai-elements/message'
 import { Attachment, AttachmentPreview, Attachments } from './ai-elements/attachments'
@@ -52,6 +52,7 @@ const toolLabel = (t: T, type: string): string => {
     case 'tool-copy_reference_files': return t('chat.tool.copyReference', 'Copy reference files')
     case 'tool-write_app_file': case 'tool-edit_app_file': return t('chat.tool.editAppFile', 'Edit app file')
     case 'tool-run_app_command': return t('chat.tool.runAppCommand', 'Run command')
+    case 'tool-check_app_preview': return t('chat.tool.checkAppPreview', 'Check the preview')
     case 'tool-edit_app': return t('chat.tool.editApp', 'Generate interface')
     case 'tool-ask_user': return t('chat.tool.askUser', 'Ask a question')
   }
@@ -595,6 +596,7 @@ function statusFor(t: T, last?: UIMessage): string {
     case 'tool-edit_app': return busy ? t('chat.status.boris', 'Boris is writing the interface, usually two to five minutes…') : wrapping
     case 'tool-edit_app_files': case 'tool-write_app_file': case 'tool-edit_app_file': return t('chat.status.editingCode', 'Editing the interface code…')
     case 'tool-run_app_command': return t('chat.status.checkingCode', 'Checking the code…')
+    case 'tool-check_app_preview': return t('chat.status.checkingPreview', 'Opening the preview to check it…')
     case 'tool-fetch_reference': return t('chat.status.fetchReference', 'Fetching external reference…')
     case 'tool-read_reference': return t('chat.status.readReference', 'Reading reference source…')
     case 'tool-copy_reference_files': return t('chat.status.copyReference', 'Copying reference files…')
@@ -753,7 +755,7 @@ const isResult = (p: ToolUIPart) => (isSchemaChange(p) || p.type === 'tool-edit_
 const STEP_ICON: Record<string, typeof Database> = {
   'tool-get_schema': Database, 'tool-propose_schema': Wand2, 'tool-query': Table2, 'tool-load_skill': Lightbulb,
   'tool-read_app_files': FileCode, 'tool-edit_app_files': FilePen, 'tool-search_app_files': Search,
-  'tool-list_app_files': FolderTree, 'tool-read_app_file': FileCode, 'tool-write_app_file': FilePen, 'tool-edit_app_file': FilePen, 'tool-run_app_command': Terminal, 'tool-edit_app': Sparkles,
+  'tool-list_app_files': FolderTree, 'tool-read_app_file': FileCode, 'tool-write_app_file': FilePen, 'tool-edit_app_file': FilePen, 'tool-run_app_command': Terminal, 'tool-check_app_preview': AppWindow, 'tool-edit_app': Sparkles,
   'tool-fetch_reference': Search, 'tool-read_reference': FileCode, 'tool-copy_reference_files': Copy,
 }
 /** Where on the right this step's work can be seen (Manus's "computer" panel is our workspace). */
@@ -765,7 +767,7 @@ function focusFor(part: ToolUIPart): { pane: Pane; file?: string } | null {
     case 'tool-search_app_files': case 'tool-list_app_files': return { pane: 'code' }
     case 'tool-read_app_files': case 'tool-edit_app_files': return { pane: 'code', file: inp?.files?.[0]?.path }
     case 'tool-read_app_file': case 'tool-write_app_file': case 'tool-edit_app_file': return { pane: 'code', file: inp?.path }
-    case 'tool-edit_app': return { pane: 'preview' }
+    case 'tool-edit_app': case 'tool-check_app_preview': return { pane: 'preview' }
     default: return null
   }
 }
@@ -1262,6 +1264,8 @@ function summarize(t: T, part: ToolUIPart): string {
     case 'tool-read_app_file': return out.path ?? ''
     case 'tool-write_app_file': case 'tool-edit_app_file': return out.path ?? ''
     case 'tool-run_app_command': return out.ok === false ? t('chat.sum.failed', 'Failed') : t('chat.sum.passed', 'Passed')
+    case 'tool-check_app_preview': return out.ok === undefined ? t('chat.sum.unchecked', 'Could not check')
+      : out.ok ? t('chat.sum.noErrors', 'No errors') : n('chat.sum.pageErrors', '{n} errors', out.errors?.length ?? 0)
     case 'tool-edit_app': return out.ok ? n('chat.sum.done', 'Done, {n}s', Math.round((out.duration ?? 0) / 1000)) : `${error}: ${String(out.summary ?? '').slice(0, 80) || t('chat.sum.buildIncomplete', 'The build did not finish')}`
   }
   return ''

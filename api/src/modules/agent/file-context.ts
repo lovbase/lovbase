@@ -38,7 +38,7 @@ export function compactFileContext(messages: UIMessage[]): UIMessage[] {
           : { path: input?.path, summary: OMITTED }) : part.input,
         output: output.files ? {
           ...output, files: output.files.map(summarized),
-          ...(output.checks ? { checks: output.checks.map((check: any) => ({ command: check.command, ok: true })) } : {}),
+          ...(output.checks ? { checks: output.checks.map((check: any) => ({ command: check.command, ...(check.ok ? { ok: true } : { unverified: true }) })) } : {}),
         } : summarized(output),
       }
     }) }

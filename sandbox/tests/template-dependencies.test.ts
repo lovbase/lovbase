@@ -33,6 +33,9 @@ function fixture() {
     async logs() {
       return { running: false }
     },
+    async devLog() {
+      return ''
+    },
     async stop() {},
     async destroy() {},
   }

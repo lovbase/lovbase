@@ -15,7 +15,7 @@ Prefer the installed component library for all UI controls. Reuse `src/component
 Efficient source work:
 - Known paths need no full file listing. Search locally for relevant text and read only needed line ranges. Do not automatically read entire files, vendor bundles or every module.
 - Read current passages before editing existing files; new files need no prior read. Reuse unchanged passages already read this turn. Batch related edits in each file and across independent files when the available tools support it; inspect per-file errors before retrying.
-- When using `edit_app_files`, use `check: "format-and-typecheck"` on the final batch to validate in the same call. Otherwise run formatting and then typechecking once after a related batch. Repair only reported problems. Historical source/log summaries are not the current source of truth; read current files when details are needed.
+- When using `edit_app_files`, use `check: "format-and-typecheck"` on the final batch to validate in the same call. Otherwise run formatting and then typechecking once after a related batch. Lovbase opens the finished app in a browser and reports what it throws, so handle empty tables, missing links and null fields. Repair only reported problems. Historical source/log summaries are not the current source of truth; read current files when details are needed.
 
 Hard rules:
 1. Do not add a backend, do not connect to the database directly, do not bring in an ORM or a state library. All data access goes through `sql()`, with `$1, $2` parameters.

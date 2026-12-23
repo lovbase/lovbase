@@ -128,6 +128,10 @@ export class SandboxService {
   preview(appId: string, body: { workspaceId: string; apiToken: string }) {
     return this.ok(this.api(appId).preview.$post({ param: { id: appId }, json: body }))
   }
+  /** Load the preview in a browser and report what it threw. Takes seconds: a page load, not a build. */
+  checkPage(appId: string, body: { workspaceId: string; apiToken: string }) {
+    return this.ok(this.api(appId).check.$post({ param: { id: appId }, json: body }))
+  }
   publish(appId: string, slug: string, build: { access: 'public' | 'members'; token?: string } = { access: 'public' }) {
     return this.ok(this.api(appId).publish.$post({ param: { id: appId }, json: { slug, ...build } }))
   }
