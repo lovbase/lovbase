@@ -8,12 +8,17 @@ const HIDDEN_IDLE_MS = 60_000
 const OPEN_IDLE_MS = 10 * 60_000
 /** How often idleness is checked. Coarse on purpose: this decides a sleep, not a frame. */
 const IDLE_TICK_MS = 15_000
+/** A preview refused because its build is still being saved is asked for again, for about a minute. */
+const RETRY_MS = 2_000, MAX_RETRIES = 30
 import { useRouter } from '@tanstack/react-router'
 import { ChevronDown } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { AppSketch as SketchView } from './AppSketch'
 import { EmptyArt, LogoLoader, PreviewFrame, SleepingArt } from './PreviewState'
 import { useT } from '../lib/i18n'
 import { useDialogs } from './Dialogs'
+import { chatErrorKind } from '../lib/chat-recovery'
+import type { AppSketch } from '../lib/sketch'
 
 // Loaded when first shown, not with the page. The code pane carries CodeMirror and five language
 // grammars, and none of it is needed to watch an app being built — which is what the page opens
@@ -38,13 +43,15 @@ const PANES: { value: Pane; label: string; key: string }[] = [
 // the unbounded entry point is gone, so this is a door to reopen behind a plan limit rather
 // than a feature to rebuild.
 /** Right-hand work area: toolbar + the selected pane. Mirrors an editor's preview column. */
-export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey = 0, onSelectApp, focus, building, working }: {
+export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey = 0, onSelectApp, focus, building, working, sketch }: {
   state: State; appId: string; previewUrl: string; onPreviewUrl: (u: string) => void; refreshKey?: number; onSelectApp: (id: string) => void; focus?: Focus | null
   /** A build is running in the chat. Until now this pane had no state for it, so the whole two to
    *  five minutes of a first build looked identical to an empty project that nothing had happened to. */
   building?: boolean
   /** The agent is mid-turn. With no app yet, the first one is on its way rather than absent. */
   working?: boolean
+  /** What the first build is going to be, shown over the preview until the app itself can be. */
+  sketch?: AppSketch | null
 }) {
   const t = useT()
   const dialogs = useDialogs()
@@ -136,21 +143,46 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
       if (!r.previewUrl) setErr(t('preview.failedToStart', 'The preview could not start, try again in a moment'))
       setNonce((n) => n + 1)
     }
-    catch (e) { setReady(false); setErr(e instanceof Error ? e.message : String(e)) }
+    catch (e) {
+      setReady(false)
+      // The turn that drew the sketch is still saving its work, and holds the app while it does.
+      // The sketch stays up and this is asked again, rather than showing the wait as a failure.
+      if (sketch && e instanceof Error && chatErrorKind(e) === 'conflict' && retries.current++ < MAX_RETRIES) {
+        booted.current = ''
+        setTimeout(() => setRetry((n) => n + 1), RETRY_MS)
+      } else setErr(e instanceof Error ? e.message : String(e))
+    }
     finally { setBooting(false) }
   }
 
   const hasSchema = state.ir.entities.length > 0
   // An app is previewable once anything has been generated for it, with or without tables.
-  const hasApp = hasSchema || !!state.apps.find((a) => a.id === appId)?.built
+  const hasApp = hasSchema || !!state.apps.find((a) => a.id === appId)?.built || !!sketch?.ready
   // A stored preview URL cannot be trusted: the container sleeps after a few idle minutes and its
   // host stops answering, which used to surface as the sandbox's raw JSON error inside the iframe.
   // Re-boot on entering the pane instead — the call is idempotent and also restores the source.
   const booted = useRef<string>('')
+  /** The sketch the app has already taken over from. */
+  const [shownFor, setShownFor] = useState('')
+  const retries = useRef(0)
+  const [retry, setRetry] = useState(0)
+  // The sketched app can be looked at. Before the boot below, which has nothing to do when the
+  // address came with the news.
+  useEffect(() => {
+    if (!sketch?.ready || shownFor === sketch.id) return
+    setErr('')
+    retries.current = 0
+    if (sketch.previewUrl) {
+      booted.current = appId
+      onPreviewUrl(sketch.previewUrl)
+      setLive(true)
+      setReady(true)
+    } else if (!ready) booted.current = '' // whatever was tried during the turn was refused
+  }, [sketch?.id, sketch?.ready, sketch?.previewUrl])
   /** Asked for with the reload button, as opposed to there being nothing else to show. */
   const wantsLive = useRef(false)
   useEffect(() => {
-    if (pane !== 'preview' || !hasApp || booting || !live) return
+    if (pane !== 'preview' || !hasApp || booting || !live || (sketch && !sketch.ready)) return
     if (booted.current === appId) return
     booted.current = appId
     setReady(false)
@@ -159,7 +191,7 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
     // showing that takes no container.
     void runtime({ data: { projectId, appId } }).catch(() => null)
       .then((r) => { if (booted.current === appId && !(r && showBuild(r))) void openPreview() })
-  }, [pane, hasApp, appId, live])
+  }, [pane, hasApp, appId, live, sketch?.ready, retry])
 
   /**
    * Let go of the container when nobody is using it.
@@ -210,6 +242,13 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
   }, [live, building, restUrl])
   const framed = showingRest || (ready && !!previewUrl)
   const showingApp = pane === 'preview' && framed
+
+  // The sketch covers whatever is behind it (nothing yet, a starter page, half an app) and leaves
+  // once: when the app is ready and its frame has loaded. After that every reload is the app's own.
+  const appShown = !!sketch?.ready && framed && frameLoaded
+  useEffect(() => { if (sketch && appShown) setShownFor(sketch.id) }, [sketch?.id, appShown])
+  // A preview that cannot start has an error to show, and a way to try again.
+  const sketching = !!sketch && shownFor !== sketch.id && !(sketch.ready && err)
   return (
     <div className="h-full flex flex-col min-w-0">
       {/* Everything in this bar has a job, and at 375px they do not all fit. Rather than dropping
@@ -273,7 +312,12 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
           because generated apps are light. Our own panes are not: on paper their text is the
           theme's light ink on a light ground, which in dark mode is invisible. So the paper is
           only under the iframe. */}
-      <div className={`flex-1 min-h-0 ${showingApp ? 'bg-paper' : 'bg-panel'}`}>
+      <div className={`relative flex-1 min-h-0 ${showingApp ? 'bg-paper' : 'bg-panel'}`}>
+        {pane === 'preview' && sketch && (
+          <div inert={!sketching} className={`absolute inset-0 z-10 transition-opacity duration-500 motion-reduce:transition-none ${sketching ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
+            <SketchView key={sketch.id} sketch={sketch} appName={state.project.name || t('sketch.appName', 'Your app')} />
+          </div>
+        )}
         {/* The frame stays mounted while another pane is up. Unmounting it meant a full reload of
             the snapshot on every return to Preview, shown as a white rectangle because the waiting
             state had already been dismissed the first time round. Hidden, it keeps its document. */}

@@ -1,6 +1,6 @@
 import { openSettings } from './SettingsDialog'
 import { UpgradeButton } from './UpgradeButton'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, isStaticToolUIPart, isToolUIPart, type FileUIPart, type ToolUIPart, type UIMessage } from 'ai'
 import { useServerFn } from '@tanstack/react-start'
@@ -17,7 +17,7 @@ import { useT } from '../lib/i18n'
 import { Composer, useComposerHint, useTier } from './Composer'
 import { track } from '../lib/posthog'
 import { chosenComputer, computerErrorKind } from '../lib/computer-choice'
-import { AppWindow, Database, FileCode, FileDiff, FilePen, FolderTree, Lightbulb, Sparkles, Table2, Undo2, Wand2, ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronsDownUp, CircleAlert, CircleCheck, CircleX, Loader2, Copy, Pencil, RefreshCw, Search, Terminal, X } from 'lucide-react'
+import { AppWindow, Database, FileCode, FileDiff, FilePen, FolderTree, Lightbulb, PencilRuler, Sparkles, Table2, Undo2, Wand2, ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronsDownUp, CircleAlert, CircleCheck, CircleX, Loader2, Copy, Pencil, RefreshCw, Search, Terminal, X } from 'lucide-react'
 import { Conversation, ConversationContent, ConversationScrollButton } from './ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from './ai-elements/message'
 import { Attachment, AttachmentPreview, Attachments } from './ai-elements/attachments'
@@ -27,6 +27,7 @@ import { activeJob, chatErrorKind, jobStatusLabel, recoveryMessage } from '../li
 import { Card, CardContent } from './ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
+import { mergeSteps, sketchOf, type AppSketch, type FileStep } from '../lib/sketch'
 import { changedFiles, diffOf, editsOf, isFailed, tally, targetOf, type DiffLine, type Tally } from '../lib/chat-turn'
 
 type State = Awaited<ReturnType<typeof getProjectState>>
@@ -53,17 +54,20 @@ const toolLabel = (t: T, type: string): string => {
     case 'tool-check_app_preview': return t('chat.tool.checkAppPreview', 'Check the preview')
     case 'tool-edit_app': return t('chat.tool.editApp', 'Generate interface')
     case 'tool-ask_user': return t('chat.tool.askUser', 'Ask a question')
+    case 'tool-sketch_app': return t('chat.tool.sketchApp', 'Sketch the interface')
   }
   return type
 }
 
-export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview, onAppChanged, onFocus, onBuilding, onWorking }: {
+export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview, onAppChanged, onFocus, onBuilding, onWorking, onSketch }: {
   state: State; appId: string; initialPrompt?: string; initialFiles?: FileUIPart[]; onPreview?: (url: string) => void; onAppChanged?: () => void
   onFocus?: (pane: Pane, file?: string) => void
   /** The preview pane shows its own build state; it cannot know a turn started without being told. */
   onBuilding?: (building: boolean) => void
   /** A turn is under way, live or resumed after a reload: the preview shows it is coming. */
   onWorking?: (working: boolean) => void
+  /** The app as the agent has sketched it, for the preview to show until the app itself works. */
+  onSketch?: (sketch: AppSketch | null) => void
 }) {
   const t = useT()
   const projectId = state.project.id
@@ -314,6 +318,23 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
   useEffect(() => { onBuilding?.(buildRunning) }, [buildRunning])
   useEffect(() => { onWorking?.(streaming || resuming) }, [streaming, resuming])
 
+  // Only a sketch this page saw being worked on: one in a transcript opened later is of an app
+  // that has long been there. It outlives its turn, so the preview can hold it until the app loads.
+  const [buildSteps, setBuildSteps] = useState<FileStep[]>([])
+  const onSteps = (steps: FileStep[], typing?: string) => setBuildSteps((seen) => mergeSteps(seen, steps, typing))
+  // One reply's build says nothing about the next one's pages.
+  useEffect(() => setBuildSteps([]), [last?.id])
+  const watched = useRef('')
+  const sketch = useMemo(() => {
+    const next = sketchOf(last, lastLive, buildSteps)
+    if (next && lastLive) watched.current = next.id
+    return next && next.id === watched.current ? next : null
+  }, [last, lastLive, buildSteps])
+  // The message is a new object on every token; its sketch is not a new sketch.
+  const sketchKey = sketch ? JSON.stringify(sketch) : ''
+  useEffect(() => { onSketch?.(sketch) }, [sketchKey])
+  useEffect(() => { if (sketch) onFocus?.('preview') }, [sketch?.id])
+
 
   return (
     <div className="h-full flex flex-col">
@@ -357,7 +378,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                     open={!!openWork[m.id]} onToggle={() => setOpenWork((o) => ({ ...o, [m.id]: !o[m.id] }))}
                     status={liveStatus(m)} since={turnStartedAt || runStartedAt || undefined}
                     undo={{ done: undone, busy: undoing || streaming, run: doUndo }} onFocus={onFocus}
-                    build={isLast ? { projectId, appId } : undefined}
+                    build={isLast ? { projectId, appId, onSteps } : undefined}
                     onAnswer={(text) => sendMessage({ text })}
                     onRetry={isLast ? () => regenerate() : undefined} />
                 )}
@@ -386,7 +407,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                             : <Loader2 className="size-3.5 shrink-0 text-fg-dim animate-spin" strokeWidth={1.75} />}
                           <span className="text-fg-mid truncate">{st.done ? label : `${label}…`}</span>
                         </div>
-                        {building && <BorisPanel projectId={projectId} appId={appId} onFocus={onFocus} />}
+                        {building && <BorisPanel projectId={projectId} appId={appId} onSteps={onSteps} onFocus={onFocus} />}
                       </div>
                     )
                   })}
@@ -589,6 +610,7 @@ function statusFor(t: T, last?: UIMessage): string {
     case 'tool-load_skill': return t('chat.status.loadingSkill', 'Loading modelling know-how…')
     case 'tool-query': return busy ? t('chat.status.querying', 'Running SQL…') : wrapping
     case 'tool-propose_schema': return busy ? t('chat.status.creatingTables', 'Creating tables…') : wrapping
+    case 'tool-sketch_app': return busy ? t('chat.status.sketching', 'Sketching the interface…') : t('chat.status.sketched', 'Starting on the pages…')
     case 'tool-edit_app': return busy ? t('chat.status.boris', 'Boris is writing the interface, usually two to five minutes…') : wrapping
     case 'tool-edit_app_files': case 'tool-write_app_file': case 'tool-edit_app_file': return t('chat.status.editingCode', 'Editing the interface code…')
     case 'tool-run_app_command': return t('chat.status.checkingCode', 'Checking the code…')
@@ -693,7 +715,7 @@ function ToolRun({ parts, undo, onFocus, live, showResults = true }: {
   parts: ToolUIPart[]; undo: Undo
   onFocus?: (pane: Pane, file?: string) => void
   /** Where a running build shows its work; only the turn on screen has one. */
-  live?: { projectId: string; appId: string }
+  live?: LiveBuild
   /** A finished turn shows its results once, under its reply, folded steps or not. */
   showResults?: boolean
 }) {
@@ -750,7 +772,7 @@ const isResult = (p: ToolUIPart) => (isSchemaChange(p) || p.type === 'tool-edit_
 const STEP_ICON: Record<string, typeof Database> = {
   'tool-get_schema': Database, 'tool-propose_schema': Wand2, 'tool-query': Table2, 'tool-load_skill': Lightbulb,
   'tool-read_app_files': FileCode, 'tool-edit_app_files': FilePen, 'tool-search_app_files': Search,
-  'tool-list_app_files': FolderTree, 'tool-read_app_file': FileCode, 'tool-write_app_file': FilePen, 'tool-edit_app_file': FilePen, 'tool-run_app_command': Terminal, 'tool-check_app_preview': AppWindow, 'tool-edit_app': Sparkles,
+  'tool-list_app_files': FolderTree, 'tool-read_app_file': FileCode, 'tool-write_app_file': FilePen, 'tool-edit_app_file': FilePen, 'tool-run_app_command': Terminal, 'tool-check_app_preview': AppWindow, 'tool-edit_app': Sparkles, 'tool-sketch_app': PencilRuler,
   'tool-fetch_reference': Search, 'tool-read_reference': FileCode, 'tool-copy_reference_files': Copy,
 }
 /** Where on the right this step's work can be seen (Manus's "computer" panel is our workspace). */
@@ -762,7 +784,7 @@ function focusFor(part: ToolUIPart): { pane: Pane; file?: string } | null {
     case 'tool-search_app_files': case 'tool-list_app_files': return { pane: 'code' }
     case 'tool-read_app_files': case 'tool-edit_app_files': return { pane: 'code', file: inp?.files?.[0]?.path }
     case 'tool-read_app_file': case 'tool-write_app_file': case 'tool-edit_app_file': return { pane: 'code', file: inp?.path }
-    case 'tool-edit_app': case 'tool-check_app_preview': return { pane: 'preview' }
+    case 'tool-edit_app': case 'tool-check_app_preview': case 'tool-sketch_app': return { pane: 'preview' }
     default: return null
   }
 }
@@ -777,7 +799,7 @@ function focusFor(part: ToolUIPart): { pane: Pane; file?: string } | null {
 function ToolStep({ part, onFocus, open, onToggle, live }: {
   part: ToolUIPart; onFocus?: (pane: Pane, file?: string) => void
   open: boolean; onToggle: () => void
-  live?: { projectId: string; appId: string }
+  live?: LiveBuild
 }) {
   const t = useT()
   const out = part.output as any
@@ -822,7 +844,7 @@ function ToolStep({ part, onFocus, open, onToggle, live }: {
         )}
       </div>
       {open && boris && (
-        <BorisPanel projectId={live!.projectId} appId={live!.appId} onFocus={onFocus} />
+        <BorisPanel {...live!} onFocus={onFocus} />
       )}
       {open && !boris && hasDetail && (
         <div className="mt-1 mb-2 pl-5.5"><StepDetail part={part} /></div>
@@ -923,7 +945,7 @@ function AssistantTurn({ message, live, answered, streaming, open, onToggle, sta
   status: string; since?: number
   undo: Undo
   onFocus?: (pane: Pane, file?: string) => void
-  build?: { projectId: string; appId: string }
+  build?: LiveBuild
   onAnswer: (text: string) => void
   onRetry?: () => void
 }) {
@@ -1311,6 +1333,11 @@ function ToolOutputView({ type, input, output }: { type: string; input: any; out
       </ul>
     )
   }
+  if (type === 'tool-sketch_app' && Array.isArray(input?.pages)) return (
+    <ul className="text-[12.5px] space-y-1">
+      {input.pages.map((page: any, i: number) => <li key={i}><span className="text-fg">{page.title}</span> <span className="font-mono text-fg-dim">{page.file}</span></li>)}
+    </ul>
+  )
   if (type === 'tool-load_skill' && output.instructions) return <MessageResponse>{output.instructions}</MessageResponse>
   if (type === 'tool-edit_app' && output.summary) return <MessageResponse>{output.summary}</MessageResponse>
   if (type === 'tool-read_app_files' && Array.isArray(output.files)) return (
@@ -1462,14 +1489,17 @@ function useTypewriter(target: string): string {
   return target.slice(0, n)
 }
 
+/** The app a build is running for, and who else wants to know which files it has got to. */
+type LiveBuild = { projectId: string; appId: string; onSteps?: (steps: FileStep[], typing?: string) => void }
+
 /** Live view of the Boris turn: what it is editing right now, with the code streaming in. */
-function BorisPanel({ projectId, appId, onFocus }: { projectId: string; appId: string; onFocus?: (pane: Pane, file?: string) => void }) {
+function BorisPanel({ projectId, appId, onSteps, onFocus }: LiveBuild & { onFocus?: (pane: Pane, file?: string) => void }) {
   const t = useT()
   const [a, setA] = useState<{ steps: { id?: string; tool: string; path?: string; status: string; detail?: string }[]; text: string; code: string; codePath?: string } | null>(null)
   const codeRef = useRef<HTMLPreElement>(null)
   useSse({
     url: `/api/events?scope=build&projectId=${encodeURIComponent(projectId)}&appId=${encodeURIComponent(appId)}`,
-    onActivity: setA,
+    onActivity: (activity) => { setA(activity); onSteps?.(activity.steps ?? [], activity.codePath) },
     onSnapshot: (snapshot) => {
       if (!snapshot?.progress) return
       setA((current) => ({

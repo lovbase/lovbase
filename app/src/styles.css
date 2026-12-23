@@ -267,6 +267,28 @@ body.is-resizing, body.is-resizing * { cursor: col-resize !important; user-selec
 @keyframes lb-rise { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
 .lb-rise { animation: lb-rise .28s cubic-bezier(.2, .7, .2, 1) both }
 
+/* A sketch of an app that is still being written wears the generated app's tokens, not the
+   platform's: these are the template's (sandbox/template/src/index.css), always light, like the
+   paper a generated app sits on. */
+.lb-sketch {
+  color-scheme: light;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.955 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --radius: 0.625rem;
+}
+/* In the base layer, so a component that sets its own border colour keeps it. */
+@layer base { .lb-sketch, .lb-sketch * { border-color: var(--border) } }
+
 /* What a running turn is doing: the line's own grey, a lighter band passing along it (as Aries
    does it). The whole line moves together; nothing fades a character at a time. */
 @keyframes lb-shimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
