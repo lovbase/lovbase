@@ -153,6 +153,16 @@ export function diffOf(find: string, replace: string, context = 2): DiffLine[] {
   return lines
 }
 
+/**
+ * A statement's first line, enough to recognise it by: `CREATE TABLE customers`. The comments above
+ * it and the bracket its columns open with are left out.
+ */
+export function statementOf(sql: string): string {
+  const lines = sql.split('\n').map((l) => l.trim()).filter(Boolean)
+  const line = (lines.find((l) => !l.startsWith('--')) ?? lines[0] ?? '').replace(/\s*\($/, '')
+  return line.length > 120 ? line.slice(0, 120) + '…' : line
+}
+
 /** A step's subject, as short as it can be said: the file, the search, the statement, the command. */
 export function targetOf(p: ToolUIPart): string {
   const input = asObject(p.input)
@@ -165,10 +175,7 @@ export function targetOf(p: ToolUIPart): string {
     case 'tool-read_app_file': case 'tool-write_app_file': case 'tool-edit_app_file': case 'tool-read_reference':
       return str(input.path)
     case 'tool-search_app_files': return str(input.query)
-    case 'tool-query': {
-      const line = str(input.sql).trim().split('\n')[0] ?? ''
-      return line.length > 120 ? line.slice(0, 120) + '…' : line
-    }
+    case 'tool-query': return statementOf(str(input.sql))
     case 'tool-run_app_command': return str(input.command)
     case 'tool-load_skill': return str(input.name) || str(asObject(p.output).name)
     case 'tool-fetch_reference': return str(input.url)

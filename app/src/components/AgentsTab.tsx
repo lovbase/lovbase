@@ -28,7 +28,7 @@ import { Card, CardContent } from './ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { mergeSteps, sketchOf, type AppSketch, type FileStep } from '../lib/sketch'
-import { changedFiles, diffOf, editsOf, isFailed, tally, targetOf, type DiffLine, type Tally } from '../lib/chat-turn'
+import { changedFiles, diffOf, editsOf, isFailed, statementOf, tally, targetOf, type DiffLine, type Tally } from '../lib/chat-turn'
 import { Spinner } from './ui/spinner'
 
 type State = Awaited<ReturnType<typeof getProjectState>>
@@ -340,10 +340,9 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
   return (
     <div className="h-full flex flex-col">
       <Conversation className="flex-1 min-h-0" initial={messages.length > 0 ? 'smooth' : false}>
-        {/* The gap used to be a lane reserved for the hover action bar, which meant every pair of
-            messages paid for a control that is only there under the cursor. The bar has its own
-            ground now (see MessageActions), so the spacing can be what reading wants. */}
-        <ConversationContent className="w-full px-4 py-5 gap-5 min-h-full justify-start">
+        {/* The gap is as tall as the action bar under one's own message (see MessageActions), so the
+            bar fits in it without covering the text above or the reply below. */}
+        <ConversationContent className="w-full px-4 py-5 gap-6 min-h-full justify-start">
           {messages.length === 0 && !streaming ? (
             <ChatSuggestions kind={state.teamKind} />
           ) : null}
@@ -354,11 +353,11 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
           {messages.map((m, mi) => {
             const isLast = mi === messages.length - 1
             return (
-              <Message key={m.id} from={m.role} className={`group/msg relative gap-1 ${mi >= settled.current ? 'lb-rise' : ''}`}>
+              <Message key={m.id} from={m.role} className={`group/msg relative gap-1 ${m.role === 'user' ? 'max-w-[88%]' : 'max-w-full'} ${mi >= settled.current ? 'lb-rise' : ''}`}>
                 {m.role === 'user' ? (
                   <>
                     {groupParts(m.parts).length > 0 && (
-                      <MessageContent className="gap-2 leading-relaxed group-[.is-user]:rounded-[18px] group-[.is-user]:px-3.5 group-[.is-user]:py-2">
+                      <MessageContent className="gap-2 leading-relaxed group-[.is-user]:rounded-[1.25rem] group-[.is-user]:bg-panel group-[.is-user]:px-4 group-[.is-user]:py-2 dark:group-[.is-user]:bg-panel-2">
                         {groupParts(m.parts).map((g, i) => g.kind === 'text'
                           ? <div key={i} className="whitespace-pre-wrap">{withChips(g.text)}</div>
                           : g.kind === 'file'
@@ -436,7 +435,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
               place. The screen jumped at the first token every single time, for no reason a reader
               could name. Wearing the same shape, the only thing that changes is what is inside. */}
           {streaming && last?.role !== 'assistant' && (
-            <Message from="assistant" className="group/msg relative gap-1">
+            <Message from="assistant" className="group/msg relative max-w-full gap-1">
               <LiveLine status={liveStatus()} since={turnStartedAt || undefined} />
             </Message>
           )}
@@ -474,8 +473,8 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                   ? <p className="text-[12.5px] text-fg-mid">{t('chat.askOwner', 'An owner of this workspace can change its plan and spending limit.')}</p>
                   : state.user.plan === 'free'
                   ? <UpgradeButton workspace={state.user} source="out_of_credits"
-                      className="inline-block px-3.5 py-1.5 text-[12.5px] rounded-lg bg-fg text-ink font-medium">{t('chat.seePlans', 'See plans')}</UpgradeButton>
-                  : <Button size="sm" onClick={() => openSettings('billing')}>{t('chat.raiseLimit', 'Set spending limit')}</Button>}
+                      className="inline-block px-3.5 py-1.5 text-[12.5px] rounded-full bg-fg text-ink font-medium">{t('chat.seePlans', 'See plans')}</UpgradeButton>
+                  : <Button size="sm" className="rounded-full px-3" onClick={() => openSettings('billing')}>{t('chat.raiseLimit', 'Set spending limit')}</Button>}
               </div>
             </CardContent>
             </Card>
@@ -504,10 +503,10 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
             </div>
           )}
           {editing && (
-            <div className="mb-2 flex items-center gap-2 rounded-lg border border-edge bg-panel px-3 py-1.5 text-[12.5px] text-fg-mid">
+            <div className="mb-2 flex items-center gap-2 rounded-full border border-edge bg-panel py-1 pl-3 pr-1 text-[12.5px] text-fg-mid">
               <Pencil className="size-3.5 text-fg-dim shrink-0" />
               <span className="truncate flex-1">{t('chat.editing', 'Editing this message; sending regenerates from here')}</span>
-              <button type="button" onClick={() => setEditing(null)} className="text-fg-dim hover:text-fg cursor-pointer"><X className="size-3.5" /></button>
+              <IconBtn title={t('chat.editing.cancel', 'Stop editing')} onClick={() => setEditing(null)}><X className="size-3.5" /></IconBtn>
             </div>
           )}
           <Composer
@@ -646,7 +645,7 @@ function AskCard({ part, answered, disabled, onAnswer }: { part: ToolUIPart; ans
     <div className="w-full rounded-xl border border-edge bg-panel overflow-hidden animate-in fade-in slide-in-from-bottom-1 duration-300">
       <div className="px-4 py-3.5 flex items-start gap-3 border-b border-edge/70">
         <p className="flex-1 text-[14px] leading-snug text-fg">{inp.question}</p>
-        <button onClick={() => setCollapsed(true)} className="text-fg-dim hover:text-fg cursor-pointer shrink-0 mt-0.5" title={t('chat.ask.collapse', 'Collapse')}>
+        <button onClick={() => setCollapsed(true)} className="-my-0.5 -mr-1.5 grid size-6 shrink-0 place-items-center rounded-full text-fg-dim hover:bg-fg/[0.06] hover:text-fg cursor-pointer" title={t('chat.ask.collapse', 'Collapse')} aria-label={t('chat.ask.collapse', 'Collapse')}>
           <ChevronsDownUp className="size-3.5" />
         </button>
       </div>
@@ -665,14 +664,14 @@ function AskCard({ part, answered, disabled, onAnswer }: { part: ToolUIPart; ans
           <button onClick={() => setPicked(options.length)} className="cursor-pointer shrink-0"><Radio on={isCustom} /></button>
           <input value={custom} onFocus={() => setPicked(options.length)} onChange={(e) => setCustom(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && answer) onAnswer(answer) }}
-            placeholder={t('chat.ask.custom', 'Write your own…')} className="flex-1 min-w-0 bg-transparent border border-edge rounded-lg px-3 py-1.5 text-[13px] text-fg placeholder:text-fg-dim focus:border-edge-strong" />
+            placeholder={t('chat.ask.custom', 'Write your own…')} className="flex-1 min-w-0 bg-transparent border border-edge rounded-full px-3.5 py-1.5 text-[13px] text-fg placeholder:text-fg-dim focus:border-edge-strong" />
         </div>
       </div>
       <div className="px-3 py-2.5 border-t border-edge/70 flex items-center justify-end gap-2">
-        <button onClick={() => onAnswer(t('chat.ask.skipMessage', 'Skip this question and use your own judgement.'))} disabled={disabled}
-          className="px-3 py-1.5 text-[12.5px] text-fg-mid hover:text-fg cursor-pointer disabled:opacity-40">{t('chat.ask.skip', 'Skip')}</button>
-        <button onClick={() => answer && onAnswer(answer)} disabled={disabled || !answer}
-          className="px-3.5 py-1.5 text-[12.5px] rounded-lg bg-fg text-ink font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">{t('chat.ask.next', 'Next')}</button>
+        <Button variant="ghost" size="sm" className="rounded-full px-3 text-fg-mid" disabled={disabled}
+          onClick={() => onAnswer(t('chat.ask.skipMessage', 'Skip this question and use your own judgement.'))}>{t('chat.ask.skip', 'Skip')}</Button>
+        <Button size="sm" className="rounded-full px-3.5" disabled={disabled || !answer}
+          onClick={() => answer && onAnswer(answer)}>{t('chat.ask.next', 'Next')}</Button>
       </div>
     </div>
   )
@@ -711,16 +710,16 @@ function mergedResults(parts: ToolUIPart[]): ToolUIPart[] {
   return out
 }
 
-/** One run of tool calls: a text progress line, expandable into plain text steps; results as text below. */
-function ToolRun({ parts, undo, onFocus, live, showResults = true }: {
-  parts: ToolUIPart[]; undo: Undo
+/**
+ * One run of tool calls, a line each. What they produced is shown once, under the finished reply: a
+ * card here would repeat the lines above it and move down with every step that joined them.
+ */
+function ToolRun({ parts, onFocus, live }: {
+  parts: ToolUIPart[]
   onFocus?: (pane: Pane, file?: string) => void
   /** Where a running build shows its work; only the turn on screen has one. */
   live?: LiveBuild
-  /** A finished turn shows its results once, under its reply, folded steps or not. */
-  showResults?: boolean
 }) {
-  const results = showResults ? parts.filter(isResult) : []
   const runningId = parts.find(isRunning)?.toolCallId
   /**
    * One step open at a time, and by default it is the one that is happening.
@@ -739,25 +738,15 @@ function ToolRun({ parts, undo, onFocus, live, showResults = true }: {
   const [pick, setPick] = useState<{ id?: string; against?: string }>({})
   const openId = pick.against === runningId ? pick.id : runningId
 
-  if (parts.length === 0 && results.length === 0) return null
   return (
-    <div className="space-y-2 w-full">
-      <div>
-        {parts.map((p) => (
-          <ToolStep key={p.toolCallId} part={p} onFocus={onFocus} live={live}
-            open={openId === p.toolCallId}
-            onToggle={() => setPick({ id: openId === p.toolCallId ? undefined : p.toolCallId, against: runningId })} />
-        ))}
-      </div>
-      {mergedResults(results).map((p, i) => <ResultCard key={i} part={p} undo={undo} />)}
+    <div className="flex w-full flex-col gap-px">
+      {parts.map((p) => (
+        <ToolStep key={p.toolCallId} part={p} onFocus={onFocus} live={live}
+          open={openId === p.toolCallId}
+          onToggle={() => setPick({ id: openId === p.toolCallId ? undefined : p.toolCallId, against: runningId })} />
+      ))}
     </div>
   )
-}
-
-/** A statement's first line, enough to recognise it by: `CREATE TABLE customers (`. */
-const firstLine = (sql: string) => {
-  const line = sql.trim().split('\n')[0] ?? ''
-  return line.length > 120 ? line.slice(0, 120) + '…' : line
 }
 
 const isRunning = (p: ToolUIPart) => p.state !== 'output-available' && p.state !== 'output-error'
@@ -821,25 +810,32 @@ function ToolStep({ part, onFocus, open, onToggle, live }: {
   const act = () => (hasDetail ? onToggle() : focus && onFocus?.(focus.pane, focus.file))
   return (
     <div className="text-[12.5px] animate-in fade-in duration-300">
-      <div className={`group -mx-2 flex min-h-7 min-w-0 items-center rounded-md pr-2 hover:bg-fg/[0.06] ${open ? 'bg-fg/[0.06]' : ''}`}>
+      {/* A named group: the message around it is a `group` too, and an unnamed `group-hover` lit
+          every row, and showed every row's arrow, whenever the pointer was anywhere in the reply. */}
+      <div className={`group/step relative -mx-2.5 rounded-full transition-colors hover:bg-fg/[0.06] ${open ? 'bg-fg/[0.06]' : ''}`}>
         <button type="button" onClick={act} aria-expanded={hasDetail ? open : undefined}
-          className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-md pl-2 text-left cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
+          className={`flex min-h-7 w-full min-w-0 items-center gap-2 rounded-full px-2.5 text-left transition-[padding] cursor-pointer select-none focus-visible:outline-offset-0 ${
+            focus && onFocus ? 'group-hover/step:pr-8 group-has-focus-visible/step:pr-8 pointer-coarse:pr-8' : ''}`}>
+          {/* The icon says what kind of step this is; under the pointer, or open, that it unfolds. */}
           {running
             ? <Spinner className="size-3.5 text-fg-dim" strokeWidth={1.75} />
-            : <Icon className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />}
-          <span className="shrink-0 text-fg-mid group-hover:text-fg">{running ? `${label}…` : label}</span>
-          {target && <span className="size-[3px] shrink-0 rounded-full bg-fg-dim/60" />}
+            : (
+              <span className="grid size-3.5 shrink-0 place-items-center text-fg-dim [&>*]:col-start-1 [&>*]:row-start-1">
+                <Icon className={`size-3.5 transition-opacity ${hasDetail ? `group-hover/step:opacity-0 ${open ? 'opacity-0' : ''}` : ''}`} strokeWidth={1.75} />
+                {hasDetail && <ChevronRight className={`size-3.5 transition-[opacity,rotate] group-hover/step:opacity-100 ${open ? 'rotate-90' : 'opacity-0'}`} />}
+              </span>
+            )}
+          <span className={`shrink-0 group-hover/step:text-fg ${open ? 'text-fg' : 'text-fg-mid'}`}>{running ? `${label}…` : label}</span>
           <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg-dim" title={target || undefined}>{target}</span>
           {error
             ? <span className="max-w-[45%] truncate text-warn" title={error}>{error}</span>
             : sub ? <span className="max-w-[40%] shrink-0 truncate text-[11.5px] text-fg-dim">{sub}</span> : null}
           {failed ? <X className="size-3.5 shrink-0 text-warn" /> : <Lines added={added} removed={removed} />}
-          {hasDetail && <ChevronDown className={`size-3.5 shrink-0 text-fg-dim transition-transform ${open ? 'rotate-180' : ''}`} />}
         </button>
         {focus && onFocus && (
           <button type="button" onClick={() => onFocus(focus.pane, focus.file)} title={t('chat.openRight', 'Open on the right')}
             aria-label={t('chat.openRight', 'Open on the right')}
-            className="ml-1.5 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-fg-dim hover:text-fg cursor-pointer">
+            className="absolute right-0.5 top-0.5 grid size-6 place-items-center rounded-full text-fg-dim opacity-0 transition-opacity hover:bg-fg/[0.08] hover:text-fg focus-visible:opacity-100 focus-visible:outline-offset-0 group-hover/step:opacity-100 group-has-focus-visible/step:opacity-100 pointer-coarse:opacity-100 cursor-pointer">
             <ArrowUpRight className="size-3.5" />
           </button>
         )}
@@ -887,7 +883,7 @@ function Panel({ title, copy, children }: { title: string; copy?: string; childr
         {copy !== undefined && (
           <button type="button" title={copied ? t('chat.copied', 'Copied') : t('chat.copy', 'Copy')} aria-label={t('chat.copy', 'Copy')}
             onClick={() => { void navigator.clipboard?.writeText(copy); setCopied(true); setTimeout(() => setCopied(false), 1200) }}
-            className="grid size-6 place-items-center rounded-md text-fg-dim hover:bg-fg/[0.06] hover:text-fg cursor-pointer">
+            className="grid size-6 place-items-center rounded-full text-fg-dim hover:bg-fg/[0.06] hover:text-fg cursor-pointer">
             {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
           </button>
         )}
@@ -966,7 +962,7 @@ function AssistantTurn({ message, live, answered, streaming, open, onToggle, sta
         </Attachments>
       )
     if (g.kind === 'ask') return <AskCard key={i} part={g.part} answered={answered} disabled={streaming} onAnswer={onAnswer} />
-    return <ToolRun key={i} parts={g.parts} undo={undo} onFocus={onFocus} live={build} showResults={!foldable} />
+    return <ToolRun key={i} parts={g.parts} onFocus={onFocus} live={build} />
   }
   const work = groups.flatMap((g, i) => (folded(g, i) ? [render(g, i)] : []))
   const rest = groups.flatMap((g, i) => (folded(g, i) ? [] : [render(g, i)]))
@@ -974,8 +970,12 @@ function AssistantTurn({ message, live, answered, streaming, open, onToggle, sta
   return (
     <>
       {foldable && <WorkLine tools={tools} meta={message.metadata} open={open} onToggle={onToggle} />}
-      {foldable && open && work.length > 0 && <div className="ml-[7px] space-y-2 border-l border-edge pb-1 pl-3">{work}</div>}
-      {rest.length > 0 && <MessageContent className="gap-2">{rest}</MessageContent>}
+      {foldable && open && work.length > 0 && <div className="ml-[7px] space-y-2 border-l border-edge pb-1 pl-3 text-sm wrap-anywhere">{work}</div>}
+      {rest.length > 0 && (
+        // Not clipped: a step's pill reaches a little past the text on both sides, and cutting it
+        // there squared its ends off. Long words wrap; code and tables scroll in their own boxes.
+        <MessageContent className="w-full gap-2 overflow-visible wrap-anywhere">{rest}</MessageContent>
+      )}
       {results.map((p, i) => <ResultCard key={i} part={p} undo={undo} />)}
       {foldable && <ChangesCard tools={tools} onFocus={onFocus} />}
       {live
@@ -1028,7 +1028,7 @@ function WorkLine({ tools, meta, open, onToggle }: { tools: ToolUIPart[]; meta: 
   const Icon = tl.failed > 0 ? CircleAlert : CircleCheck
   return (
     <button type="button" onClick={onToggle} aria-expanded={open}
-      className="group/work -mx-2 flex min-h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 text-left text-[12.5px] select-none cursor-pointer hover:bg-fg/[0.06]">
+      className="group/work -mx-2.5 flex min-h-7 w-[calc(100%+1.25rem)] min-w-0 items-center gap-2 rounded-full px-2.5 transition-colors text-left text-[12.5px] select-none cursor-pointer hover:bg-fg/[0.06]">
       <Icon className={`size-3.5 shrink-0 ${tl.failed > 0 ? 'text-warn' : 'text-fg-dim'}`} strokeWidth={1.75} />
       {ms ? <><span className="shrink-0 tabular-nums text-fg-mid group-hover/work:text-fg">{tookLabel(t, ms)}</span><span className="shrink-0 text-fg-dim">·</span></> : null}
       <span className="min-w-0 truncate text-fg-dim group-hover/work:text-fg-mid">{describeWork(t, tl)}</span>
@@ -1128,7 +1128,7 @@ function TurnFooter({ message, tools, disabled, onRetry }: { message: UIMessage;
     <div className="flex min-h-6 items-center gap-1.5 text-[11.5px] text-fg-dim">
       {stats.length > 0 && (
         <Popover>
-          <PopoverTrigger className="-mx-1.5 flex h-6 items-center gap-1 rounded-md px-1.5 tabular-nums cursor-pointer hover:bg-fg/[0.06] hover:text-fg-mid data-[popup-open]:bg-fg/[0.06]">
+          <PopoverTrigger className="-mx-2 flex h-6 items-center gap-1 rounded-full px-2 tabular-nums cursor-pointer hover:bg-fg/[0.06] hover:text-fg-mid data-[popup-open]:bg-fg/[0.06]">
             {stats.join(' · ')}
             <ChevronDown className="size-3" />
           </PopoverTrigger>
@@ -1138,7 +1138,7 @@ function TurnFooter({ message, tools, disabled, onRetry }: { message: UIMessage;
         </Popover>
       )}
       {m.at ? <span className="tabular-nums text-fg-dim/70">{clockOf(m.at)}</span> : null}
-      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
+      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
         {text && (
           <IconBtn title={copied ? t('chat.copied', 'Copied') : t('chat.copy', 'Copy')} onClick={() => { void navigator.clipboard?.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1200) }}>
             {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
@@ -1204,24 +1204,27 @@ function ResultCard({ part, undo }: { part: ToolUIPart; undo: Undo }) {
     const bookmark: string | undefined = out.bookmark
     const undone = !!bookmark && undo.done.includes(bookmark)
     return (
-      <div className="mt-1 rounded-xl border border-edge bg-panel px-3 py-2.5">
-        <p className="text-[12.5px] font-medium mb-1">
-          {undone ? t('chat.schema.undone', 'Schema change undone') : t('chat.schema.updated', 'Schema updated')}{' '}
-          <span className="text-fg-dim font-normal tabular-nums">· {t('chat.schema.statements', '{n} statements').replace('{n}', String(statements.length))}</span>
-        </p>
-        <ul className="space-y-0.5">
-          {statements.map((sql, i) => (
-            <li key={i} className="font-mono text-[11.5px] text-fg-mid truncate" title={sql}>{firstLine(sql)}</li>
-          ))}
-        </ul>
-        {bookmark && !undone && (
-          <div className="pt-2">
-            <Button variant="outline" size="sm" disabled={undo.busy} onClick={() => undo.run(bookmark)}>
+      <div className="mt-1 rounded-xl border border-edge bg-panel px-3 py-2">
+        <div className="flex min-h-7 items-center gap-2 text-[12.5px]">
+          <Table2 className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />
+          <p className="min-w-0 flex-1 truncate font-medium">
+            {undone ? t('chat.schema.undone', 'Schema change undone') : t('chat.schema.updated', 'Schema updated')}{' '}
+            <span className="text-fg-dim font-normal tabular-nums">· {statements.length === 1
+              ? t('chat.schema.statements1', '1 statement')
+              : t('chat.schema.statements', '{n} statements').replace('{n}', String(statements.length))}</span>
+          </p>
+          {bookmark && !undone && (
+            <Button variant="outline" size="sm" className="-mr-1 rounded-full" disabled={undo.busy} onClick={() => undo.run(bookmark)}>
               <Undo2 data-icon="inline-start" />
               {t('chat.schema.undo', 'Undo')}
             </Button>
-          </div>
-        )}
+          )}
+        </div>
+        <ul className={`space-y-0.5 pb-1 pl-5.5 ${undone ? 'line-through opacity-60' : ''}`}>
+          {statements.map((sql, i) => (
+            <li key={i} className="font-mono text-[11.5px] text-fg-mid truncate" title={sql}>{statementOf(sql)}</li>
+          ))}
+        </ul>
       </div>
     )
   }
@@ -1296,7 +1299,7 @@ function FoldedText({ text, head = 14, tail = 6 }: { text: string; head?: number
       <pre className="whitespace-pre-wrap break-words">{lines.slice(0, head).join('\n')}</pre>
       <button onClick={() => setOpen(true)}
         className="w-full my-1 py-1 text-center text-[11px] text-fg-dim hover:text-fg-mid cursor-pointer
-                   border-y border-edge/60 font-sans">
+                   rounded-full bg-fg/[0.04] hover:bg-fg/[0.07] font-sans">
         {t('chat.fold.hidden', '{n} lines hidden — click to expand').replace('{n}', String(hidden))}
       </button>
       <pre className="whitespace-pre-wrap break-words">{lines.slice(-tail).join('\n')}</pre>
@@ -1413,7 +1416,7 @@ function took(ms: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
 }
 
-/** Copy and edit, over the bottom corner of one's own message. A reply's live in its foot instead. */
+/** Copy and edit, just under one's own message. A reply's live in its foot instead. */
 function MessageActions({ message, disabled, onCopy, onEdit }: {
   message: UIMessage; disabled: boolean
   onCopy: () => void; onEdit?: () => void
@@ -1422,13 +1425,9 @@ function MessageActions({ message, disabled, onCopy, onEdit }: {
   const [copied, setCopied] = useState(false)
   if (!textOf(message)) return null
   return (
-    /**
-     * Over its own message, never between two of them: positioned below, these controls needed a
-     * gap held open for them, so every pair of messages paid for something only visible under a
-     * cursor. Inside the message, the only thing they can overlap belongs to the message they act on.
-     */
-    <div className="absolute bottom-0 right-0 z-10 flex items-center gap-0.5 rounded-lg bg-ink/85 backdrop-blur-sm
-                    opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 transition-opacity">
+    // In the gap under the message, which is exactly this tall: over the bubble it hid the last words.
+    <div className="absolute right-1 top-full z-10 flex items-center gap-0.5
+                    opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
       <IconBtn title={copied ? t('chat.copied', 'Copied') : t('chat.copy', 'Copy')} onClick={() => { onCopy(); setCopied(true); setTimeout(() => setCopied(false), 1200) }}>
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
       </IconBtn>
@@ -1438,8 +1437,8 @@ function MessageActions({ message, disabled, onCopy, onEdit }: {
 }
 function IconBtn({ title, onClick, disabled, children }: { title: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
   return (
-    <button type="button" title={title} onClick={onClick} disabled={disabled}
-      className="size-6 grid place-items-center rounded-md text-fg-dim hover:text-fg hover:bg-fg/[0.06] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+    <button type="button" title={title} aria-label={title} onClick={onClick} disabled={disabled}
+      className="size-6 shrink-0 grid place-items-center rounded-full text-fg-dim hover:text-fg hover:bg-fg/[0.06] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
       {children}
     </button>
   )
@@ -1530,17 +1529,17 @@ function BorisPanel({ projectId, appId, onSteps, onFocus }: LiveBuild & { onFocu
       <div className="pl-3.5 border-l border-edge space-y-2">
         {steps.length > 0 && (
           <Fold title={t('chat.boris.steps', 'Steps · {done}/{total}').replace('{done}', String(done)).replace('{total}', String(steps.length))} defaultOpen>
-            <div className="space-y-1 max-h-56 overflow-y-auto">
+            <div className="-ml-2 max-h-56 overflow-y-auto">
               {steps.map((st, i) => {
                 const Icon = BORIS_ICON[st.tool] ?? Database
                 const name = st.path ?? borisTool(t, st.tool)
                 return (
                   <button key={st.id ?? `${st.tool}-${i}`} onClick={() => st.path && onFocus?.('code', st.path)}
-                    className="flex items-center gap-2 text-[12px] w-full text-left cursor-pointer group min-w-0">
+                    className="group/file flex min-h-6 w-full min-w-0 items-center gap-2 rounded-full px-2 text-left text-[12px] cursor-pointer hover:bg-fg/[0.06] focus-visible:-outline-offset-2">
                     {st.status === 'running'
                       ? <Spinner className="size-3.5 text-fg" strokeWidth={1.75} />
                       : <Icon className={`size-3.5 shrink-0 ${st.status === 'failed' ? 'text-warn' : 'text-fg-dim'}`} strokeWidth={1.75} />}
-                    <span className="truncate text-fg-mid group-hover:text-fg">{name}</span>
+                    <span className="truncate text-fg-mid group-hover/file:text-fg">{name}</span>
                     {/* A shell step's name is the command it ran; a file step's is the file. */}
                     {st.detail && !st.path && <span className="truncate font-mono text-[11px] text-fg-dim">{st.detail}</span>}
                   </button>
@@ -1567,9 +1566,9 @@ function Fold({ title, mono, defaultOpen, children }: { title: string; mono?: bo
   const [open, setOpen] = useState(!!defaultOpen)
   return (
     <div>
-      <button onClick={() => setOpen((v) => !v)} className="flex items-center gap-1.5 w-full text-left cursor-pointer group">
+      <button onClick={() => setOpen((v) => !v)} className="flex items-center gap-1.5 w-full text-left cursor-pointer group/fold">
         <ChevronDown className={`size-3 shrink-0 text-fg-dim transition-transform ${open ? '' : '-rotate-90'}`} />
-        <span className={`truncate text-[11px] text-fg-dim group-hover:text-fg-mid ${mono ? 'font-mono' : ''}`}>{title}</span>
+        <span className={`truncate text-[11px] text-fg-dim group-hover/fold:text-fg-mid ${mono ? 'font-mono' : ''}`}>{title}</span>
       </button>
       {open && <div className="mt-1 pl-4.5">{children}</div>}
     </div>

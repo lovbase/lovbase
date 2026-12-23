@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Paperclip, Plus, Wand2 } from 'lucide-react'
 import { useT } from '../lib/i18n'
-import { AnchoredPopup } from './AnchoredPopup'
 import { useParams } from '@tanstack/react-router'
 import { SkillsDialog } from './SkillsDialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
 
 /**
  * The "+" on a composer opens attachments and skills.
@@ -11,29 +11,25 @@ import { SkillsDialog } from './SkillsDialog'
  */
 export function PlusMenu({ onAttach, size = 'sm' }: { onAttach: () => void; size?: 'sm' | 'lg' }) {
   const t = useT()
-  const [open, setOpen] = useState(false)
   const [skillsOpen, setSkillsOpen] = useState(false)
   const { projectId } = useParams({ strict: false })
-  const btn = useRef<HTMLButtonElement>(null)
-  const row = 'w-full text-left px-3 py-2 flex items-center gap-2.5 text-[12.5px]'
   return (
     <>
       <SkillsDialog open={skillsOpen} onOpenChange={setSkillsOpen} projectId={projectId} />
-      <button ref={btn} type="button" onClick={() => setOpen((v) => !v)}
-        title={t('chat.attach', 'Image, CSV or text')}
-        className={`${size === 'lg' ? 'size-9' : 'size-7'} grid place-items-center rounded-full border border-edge text-fg-dim hover:text-fg hover:bg-panel-2 cursor-pointer`}>
-        <Plus className={`size-4 transition-transform ${open ? 'rotate-45' : ''}`} strokeWidth={1.75} />
-      </button>
-      <AnchoredPopup anchorRef={btn} open={open} onClose={() => setOpen(false)} width={200}>
-        <button type="button" onMouseDown={(e) => { e.preventDefault(); setOpen(false); onAttach() }}
-          className={`${row} text-fg hover:bg-panel-2 cursor-pointer`}>
-          <Paperclip className="size-4 shrink-0" strokeWidth={1.75} /> {t('chat.plus.attach', 'Add attachment')}
-        </button>
-        <button type="button" className={`${row} text-fg hover:bg-panel-2 cursor-pointer`}
-          onClick={() => { setOpen(false); setSkillsOpen(true) }}>
-          <Wand2 className="size-4 shrink-0" strokeWidth={1.75} /> {t('chat.plus.skills', 'Skills')}
-        </button>
-      </AnchoredPopup>
+      <DropdownMenu>
+        <DropdownMenuTrigger title={t('chat.plus.label', 'Attachments and skills')} aria-label={t('chat.plus.label', 'Attachments and skills')}
+          className={`group/plus ${size === 'lg' ? 'size-9' : 'size-7'} grid shrink-0 place-items-center rounded-full border border-edge text-fg-dim hover:text-fg hover:bg-panel-2 data-popup-open:bg-panel-2 data-popup-open:text-fg focus-visible:outline-offset-0 cursor-pointer`}>
+          <Plus className="size-4 transition-transform group-data-popup-open/plus:rotate-45" strokeWidth={1.75} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side={size === 'lg' ? 'bottom' : 'top'} sideOffset={6} className="w-48 rounded-xl p-1.5">
+          <DropdownMenuItem className="gap-2 py-1.5 text-[13px]" onClick={onAttach}>
+            <Paperclip className="size-3.5 text-fg-dim" strokeWidth={1.75} /> {t('chat.plus.attach', 'Add attachment')}
+          </DropdownMenuItem>
+          <DropdownMenuItem className="gap-2 py-1.5 text-[13px]" onClick={() => setSkillsOpen(true)}>
+            <Wand2 className="size-3.5 text-fg-dim" strokeWidth={1.75} /> {t('chat.plus.skills', 'Skills')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </>
   )
 }
