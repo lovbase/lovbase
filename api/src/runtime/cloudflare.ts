@@ -43,6 +43,6 @@ export type CloudflareBindings = {
   JOBS?: JobQueue
 }
 
-/** Objects are placed near the sandbox containers (and Smart Placement brings the Worker close). */
+/** Objects are placed near the sandbox containers (and `placement` in app/wrangler.jsonc keeps the Worker close). */
 export const PLACEMENT = 'wnam'
 export const stubOf = <T>(ns: Namespace<T>, name: string): T => ns.get(ns.idFromName(name), { locationHint: PLACEMENT })

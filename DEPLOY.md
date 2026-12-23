@@ -32,8 +32,10 @@ worker process. Production refuses to start with `DATA=local`.
 - **`lovbase`** (`app/wrangler.jsonc`) — the web app (TanStack Start SSR + static assets) and the API
   (`api/src/worker-entry.ts`) in one Worker, built by `vite build` with `@cloudflare/vite-plugin`. It
   binds the four Durable Objects above by `script_name: "lovbase-sandbox"`, produces and consumes the
-  Queue `lovbase-jobs` (binding `JOBS`), and runs maintenance on Cron Triggers. Smart Placement
-  runs it next to the Durable Objects rather than next to each visitor.
+  Queue `lovbase-jobs` (binding `JOBS`), and runs maintenance on Cron Triggers. Its `placement`
+  region (`aws:us-west-2`) runs requests next to the Durable Objects rather than next to each visitor;
+  static assets are still served near the visitor. The `cf-placement` response header says where a
+  request ran: `remote-…` is right, `local-…` is not.
 
 The flags `nodejs_compat` and `nodejs_compat_populate_process_env` are set on the app Worker, so its
 vars and secrets arrive as `process.env` — the API reads its configuration exactly as it does in Node.

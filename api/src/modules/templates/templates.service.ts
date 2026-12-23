@@ -70,7 +70,6 @@ export class TemplatesService {
         return { projectId: prior.rows[0].project_id as string, appId: prior.rows[0].project_id as string }
       }
       await this.limits.assertNewProject(workspaceId, c)
-      await this.limits.assertAccount(workspaceId, c)
       await this.insertProject(c, id, { userId, workspaceId }, input.name, false)
       await this.insertInstance(c, id, userId, input.locale, false, input.requestId, template)
       await this.insertApp(c, id, workspaceId, input.name, input.locale, template)

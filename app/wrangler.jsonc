@@ -9,8 +9,11 @@
   // configuration (api/src/config/config.service.ts) reads them.
   "compatibility_flags": ["nodejs_compat", "nodejs_compat_populate_process_env"],
   // Runs the Worker near what it talks to most — the Durable Objects below, placed in western
-  // North America — rather than next to each visitor.
-  "placement": { "mode": "smart" },
+  // North America (PLACEMENT in api/src/runtime/cloudflare.ts) — rather than next to each visitor.
+  // Named, not `"mode": "smart"`: that needs steady traffic from several places before it moves
+  // anything, and until then every query crossed an ocean. `cf-placement` on a response says where
+  // it ran: `remote-…` near the data, `local-…` next to the visitor.
+  "placement": { "region": "aws:us-west-2" },
   // An agent turn is mostly waiting on the model, which costs wall time, not CPU; this only has
   // to cover the CPU-heavy moments (zipping an export, rendering a large page).
   "limits": { "cpu_ms": 300000 },

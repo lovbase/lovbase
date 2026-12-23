@@ -13,7 +13,7 @@
   `EventsHub` 这几个 Durable Object,以及用户内容域名上的预览和已发布应用。
 - `lovbase`(`app/wrangler.jsonc`):TanStack Start(SSR + 静态资源)和 Hono API 在同一个 Worker 里,
   用 `@cloudflare/vite-plugin` 构建;按 `script_name` 绑定上面的 Durable Object,生产并消费
-  Queue `lovbase-jobs`,用 Cron Trigger 跑周期维护,开启 Smart Placement。
+  Queue `lovbase-jobs`,用 Cron Trigger 跑周期维护,用 `placement` 固定在靠近数据的区域。
 
 | 原来 | 现在 |
 |---|---|
