@@ -1,3 +1,4 @@
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -34,8 +35,8 @@ describe('the data API allowance', () => {
   async function account(plan = 'free') {
     await schema.ready()
     const id = 'usage-' + randomUUID()
-    await pool.query('INSERT INTO "user"(id,name,email,plan) VALUES($1,$1,$2,$3)', [id, id + '@test.invalid', plan])
-    const project = await projects.create(id)
+    await addPerson(pool, id, { plan })
+    const project = await projects.create(alone(id))
     await data.query(project, 'CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)', [], 'owner')
     return { userId: id, project }
   }
@@ -57,14 +58,14 @@ describe('the data API allowance', () => {
     await usage.flush()
     await data.query(project, 'SELECT 1', [], 'app', { metered: true })
     await usage.flush()
-    const r = await pool.query('SELECT requests FROM lb_data_usage WHERE user_id=$1 AND period=$2', [userId, dataApiPeriod()])
+    const r = await pool.query('SELECT requests FROM lb_data_usage WHERE workspace_id=$1 AND period=$2', [userId, dataApiPeriod()])
     expect(Number(r.rows[0].requests)).toBe(2)
   })
 
   test('past the allowance, metered calls are refused and the owner still gets through', async () => {
     const { userId, project } = await account()
     await pool.query(
-      'INSERT INTO lb_data_usage(user_id, period, requests) VALUES ($1, $2, $3)',
+      'INSERT INTO lb_data_usage(workspace_id, period, requests) VALUES ($1, $2, $3)',
       [userId, dataApiPeriod(), PLANS.free.dataApi.requests],
     )
     await expect(data.query(project, 'SELECT * FROM t', [], 'app', { metered: true })).rejects.toBeInstanceOf(PlanLimit)
@@ -74,7 +75,7 @@ describe('the data API allowance', () => {
   test('a paid plan has more room for the same usage', async () => {
     const { userId, project } = await account('pro')
     await pool.query(
-      'INSERT INTO lb_data_usage(user_id, period, requests) VALUES ($1, $2, $3)',
+      'INSERT INTO lb_data_usage(workspace_id, period, requests) VALUES ($1, $2, $3)',
       [userId, dataApiPeriod(), PLANS.free.dataApi.requests],
     )
     await expect(data.query(project, 'SELECT 1', [], 'app', { metered: true })).resolves.toBeDefined()
@@ -86,12 +87,12 @@ describe('the data API allowance', () => {
     const fresh = () => new DataUsageService(pool, hosted, schema, credits)
     const over = async (userId: string, writes: number) => {
       await pool.query(
-        `INSERT INTO lb_data_usage(user_id, period, rows_written) VALUES ($1, $2, $3)
-         ON CONFLICT (user_id, period) DO UPDATE SET rows_written = excluded.rows_written`,
+        `INSERT INTO lb_data_usage(workspace_id, period, rows_written) VALUES ($1, $2, $3)
+         ON CONFLICT (workspace_id, period) DO UPDATE SET rows_written = excluded.rows_written`,
         [userId, dataApiPeriod(), PLANS.free.dataApi.rowsWritten + writes])
     }
     const billed = async (userId: string) => (await pool.query(
-      `SELECT credits, cost_usd FROM lb_credits WHERE user_id=$1 AND kind='data_api' ORDER BY id`, [userId])).rows
+      `SELECT credits, cost_usd FROM lb_credits WHERE workspace_id=$1 AND kind='data_api' ORDER BY id`, [userId])).rows
 
     test('the app keeps running and the excess is charged once, then only the difference', async () => {
       const { userId } = await account()
@@ -136,7 +137,7 @@ describe('the data API allowance', () => {
   test('local development counts but never refuses', async () => {
     const { userId } = await account()
     await pool.query(
-      'INSERT INTO lb_data_usage(user_id, period, requests) VALUES ($1, $2, $3)',
+      'INSERT INTO lb_data_usage(workspace_id, period, requests) VALUES ($1, $2, $3)',
       [userId, dataApiPeriod(), PLANS.free.dataApi.requests * 2],
     )
     const local = new DataUsageService(pool, cfg, schema)

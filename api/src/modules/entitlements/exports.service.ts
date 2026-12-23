@@ -41,7 +41,7 @@ export class ExportsService {
     private readonly limits: LimitsService,
   ) {}
   async assert(ctx: ProjectCtx) {
-    if (!(await this.limits.plan(ctx.user.id)).exports) throw new Forbidden('Pro is required for complete exports')
+    if (!(await this.limits.plan(ctx.project.workspace_id)).exports) throw new Forbidden('Pro is required for complete exports')
   }
   /** The project's database as SQLite SQL text: `sqlite3 new.db < project.sql` rebuilds it. */
   async sql(ctx: ProjectCtx): Promise<Readable> {

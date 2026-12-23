@@ -34,6 +34,7 @@ export function authReturn(value: unknown): string | undefined {
   const request = url.searchParams.get('request')
   if (url.pathname === '/mcp/authorize' && request && /^[A-Za-z0-9_-]{43}$/.test(request))
     return `/mcp/authorize?request=${request}`
+  if (/^\/invite\/[A-Za-z0-9_-]{32}$/.test(url.pathname)) return url.pathname
   return undefined
 }
 export function authSearch(s: Record<string, unknown>): { error?: string; returnTo?: string } {

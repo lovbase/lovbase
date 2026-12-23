@@ -1,3 +1,4 @@
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -44,19 +45,16 @@ describe('Bookings template on the project SQLite database', () => {
   async function fixture() {
     const userId = `booking-test-${randomUUID()}`
     users.push(userId)
-    await pool.query(
-      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',$3,$3)',
-      [userId, `${userId}@example.invalid`, new Date().toISOString()],
-    )
-    const created = await templates.create(userId, { templateId: 'booking', version: 1, name: 'Bookings test', locale: 'en', requestId: randomUUID() })
+    await addPerson(pool, userId, { plan: 'pro' })
+    const created = await templates.create(alone(userId), { templateId: 'booking', version: 1, name: 'Bookings test', locale: 'en', requestId: randomUUID() })
     ids.add(created.projectId)
-    const ref = { id: created.projectId, owner_id: userId, read_only: false }
+    const ref = { id: created.projectId, workspace_id: userId, read_only: false }
     const rows = bookingData(await templates.readTables(created.projectId, 'booking'))
     const resource = (name: string) => rows.resources.find((r) => r.name_en === name)!.id
     const service = (name: string) => rows.services.find((s) => s.name_en === name)!
     return { id: created.projectId, ref, data: rows, resource, service, customer: rows.customers[0].id }
   }
-  type Ref = { id: string; owner_id: string; read_only: boolean }
+  type Ref = { id: string; workspace_id: string; read_only: boolean }
   // Raw SQL in app scope: what a rewritten copy or the data API can send.
   const exec = (ref: Ref, sql: string, params: unknown[] = []) => data.query(ref, sql, params, 'app')
   const insertBooking = async (ref: Ref, values: { resource: string; service: string; customer: string; from: string; to?: string; status?: string }) => {
@@ -270,7 +268,7 @@ describe('Bookings template on the project SQLite database', () => {
     const demo = bookingData(await templates.readTables(demoId, 'booking'))
     expect(demo.readOnly).toBe(true)
     expect(demo.bookings.length).toBeGreaterThan(300)
-    const ref = { id: demoId, owner_id: 'demo', read_only: true }
+    const ref = { id: demoId, workspace_id: 'demo', read_only: true }
     expect((await read(ref)).bookings).toHaveLength(demo.bookings.length)
     const b = demo.bookings[0]
     for (const action of [

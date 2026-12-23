@@ -1,14 +1,15 @@
 import { createServerFn } from '@tanstack/react-start'
-import type { Plan } from '@lovbase/core/plans'
+import { z } from 'zod'
 import {
   AccountsService, RatesService, CreditsService, CryptoService, InterestService, LlmService, SettingsService, RefundsService, svc,
-  type PlatformLlm, type TierLlm,
+  type PlatformLlm, type TierLlm, type WorkspaceId,
 } from '@lovbase/api'
 import { TIERS, type Tier } from '@lovbase/core/billing'
 import { requireAdmin } from './_ctx'
 
+const workspaceId = z.string().min(1).transform((id) => id as WorkspaceId)
+
 type CatalogPrice = { inPer1M: number; outPer1M: number; cachedInPer1M?: number }
-import { z } from 'zod'
 
 export const adminRefunds = createServerFn().handler(async () => {
   await requireAdmin()
@@ -24,10 +25,10 @@ export const adminRetryRefund = createServerFn({ method: 'POST' })
   })
 
 export const adminForgiveRefundDebt = createServerFn({ method: 'POST' })
-  .validator(z.object({ userId: z.string().min(1), amount: z.number().int().positive(), key: z.string().uuid(), reason: z.string().trim().min(1).max(500), confirmed: z.literal(true) }))
+  .validator(z.object({ workspaceId, amount: z.number().int().positive(), key: z.string().uuid(), reason: z.string().trim().min(1).max(500), confirmed: z.literal(true) }))
   .handler(async ({ data }) => {
     const { user } = await requireAdmin()
-    await (await svc(RefundsService)).forgiveDebt(data.userId, data.amount, data.key, user.email, data.reason)
+    await (await svc(RefundsService)).forgiveDebt(data.workspaceId, data.amount, data.key, user.email, data.reason)
     return { ok: true }
   })
 
@@ -75,27 +76,34 @@ export const adminInterest = createServerFn().handler(async () => {
   return { summary: await interest.summary(), recent: await interest.recent(100) }
 })
 
-export const adminSetPlan = createServerFn({ method: 'POST' })
-  .validator((d: { userId: string; plan: Plan }) => d)
+/** One workspace's use over the last month, for the row an admin opens. */
+export const adminUsage = createServerFn({ method: 'POST' })
+  .validator(z.object({ workspaceId }))
   .handler(async ({ data }) => {
     await requireAdmin()
-    await (await svc(CreditsService)).setPlan(data.userId, data.plan, { resetPeriod: true })
+    return (await svc(CreditsService)).usageOf(data.workspaceId, 30)
+  })
+
+export const adminSetPlan = createServerFn({ method: 'POST' })
+  .validator(z.object({ workspaceId, plan: z.enum(['free', 'pro', 'business']) }))
+  .handler(async ({ data }) => {
+    await requireAdmin()
+    await (await svc(CreditsService)).setPlan(data.workspaceId, data.plan, { resetPeriod: true })
     return { ok: true }
   })
 
 /**
- * Admin: put credits in a user's wallet, or take them back with a negative amount. Wallet credits
+ * Admin: put credits in a workspace's wallet, or take them back with a negative amount. Wallet credits
  * outlive the billing period — see CreditsService — so this is a grant, not a bump to this month.
  */
 export const adminGrantCredits = createServerFn({ method: 'POST' })
-  .validator((d: { userId: string; amount: number; note?: string }) => {
-    if (!Number.isInteger(d.amount) || d.amount === 0) throw new Error('The amount has to be a non-zero integer')
-    return d
-  })
+  .validator(z.object({
+    workspaceId, amount: z.number().int().refine((n) => n !== 0, 'The amount has to be a non-zero integer'), note: z.string().optional(),
+  }))
   .handler(async ({ data }) => {
     const { user: me } = await requireAdmin()
     // Who did it is the half of a grant that a ledger row cannot reconstruct later.
-    await (await svc(CreditsService)).grant(data.userId, data.amount, {
+    await (await svc(CreditsService)).grant(data.workspaceId, data.amount, {
       source: 'admin', note: `${(data.note ?? '').slice(0, 160)} · ${me.email}`.trim(),
     })
     return { ok: true }

@@ -1,3 +1,4 @@
+import type { WorkspaceId } from '../workspaces/workspace.types'
 import type { IR } from '@lovbase/core/ir'
 
 /**
@@ -7,7 +8,9 @@ import type { IR } from '@lovbase/core/ir'
  */
 export type Project = {
   id: string
-  owner_id: string
+  workspace_id: WorkspaceId
+  /** Who made it, or null for a project older than workspaces. */
+  created_by: string | null
   name: string
   ir: IR
   ddl: string

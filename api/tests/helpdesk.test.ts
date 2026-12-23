@@ -1,3 +1,4 @@
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -31,7 +32,7 @@ import {
 } from '@lovbase/core/helpdesk'
 
 type Row = Record<string, any>
-type Ref = { id: string; owner_id: string; read_only: boolean }
+type Ref = { id: string; workspace_id: string; read_only: boolean }
 const byId = <T extends { id: string }>(rows: T[]) => [...rows].sort((a, b) => a.id.localeCompare(b.id))
 const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
 
@@ -49,17 +50,14 @@ describe('Helpdesk template on per-project SQLite', () => {
   const ids = new Set<string>()
 
   async function ref(id: string): Promise<Ref> {
-    const row = (await pool.query('SELECT id, owner_id, read_only FROM lb_projects WHERE id=$1', [id])).rows[0]
-    return { id: String(row.id), owner_id: String(row.owner_id), read_only: !!Number(row.read_only) }
+    const row = (await pool.query('SELECT id, workspace_id, read_only FROM lb_projects WHERE id=$1', [id])).rows[0]
+    return { id: String(row.id), workspace_id: String(row.workspace_id), read_only: !!Number(row.read_only) }
   }
   async function fixture() {
     const userId = `helpdesk-test-${randomUUID()}`
     users.push(userId)
-    await pool.query(
-      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',$3,$3)',
-      [userId, `${userId}@example.invalid`, new Date().toISOString()],
-    )
-    const created = await templates.create(userId, { templateId: 'helpdesk', version: 1, name: 'Helpdesk test', locale: 'en', requestId: randomUUID() })
+    await addPerson(pool, userId, { plan: 'pro' })
+    const created = await templates.create(alone(userId), { templateId: 'helpdesk', version: 1, name: 'Helpdesk test', locale: 'en', requestId: randomUUID() })
     ids.add(created.projectId)
     const preview = (await templates.readTables(created.projectId, 'helpdesk')) as unknown as HelpdeskData
     return { id: created.projectId, preview, data: decodeData(preview) }

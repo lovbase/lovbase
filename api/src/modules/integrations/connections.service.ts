@@ -1,3 +1,4 @@
+import { inMemberWorkspace } from '../workspaces/workspaces.service'
 import { Injectable } from '../../di'
 import { ConnectAccount, type ConnectionsView, type ProjectConnectionsView } from '@lovbase/core/connections'
 import { ConfigService } from '../../config/config.service'
@@ -33,7 +34,7 @@ export class ConnectionsService {
     const rows = await this.pool.query<Connection>('SELECT * FROM lb_connections WHERE user_id = $1 AND connected_at IS NOT NULL ORDER BY created_at DESC, rowid DESC', [ctx.user.id])
     const refs = await this.pool.query<{ connection_id: string; id: string; name: string }>(`SELECT pc.connection_id, p.id, p.name FROM lb_project_connection_accounts pc
       JOIN lb_projects p ON p.id = pc.project_id JOIN lb_connections c ON c.id = pc.connection_id
-      WHERE c.user_id = $1 AND p.owner_id = $1 ORDER BY p.name`, [ctx.user.id])
+      WHERE c.user_id = $1 AND ${inMemberWorkspace('p', '$1')} ORDER BY p.name`, [ctx.user.id])
     return { enabled: this.enabled, syncFailed, connections: rows.rows.map(c => ({
       id: c.id, toolkit: c.toolkit, appName: c.app_name, logo: c.logo, authScheme: c.auth_scheme,
       label: c.label, identity: c.identity, state: c.state, createdAt: new Date(c.created_at).toISOString(),
@@ -86,7 +87,7 @@ export class ConnectionsService {
     const input = ConnectAccount.parse(raw)
     await this.schema.ready()
     if (input.projectId) {
-      const p = await this.pool.query('SELECT 1 FROM lb_projects WHERE id = $1 AND owner_id = $2', [input.projectId, ctx.user.id])
+      const p = await this.pool.query(`SELECT 1 FROM lb_projects p WHERE p.id = $1 AND ${inMemberWorkspace('p', '$2')}`, [input.projectId, ctx.user.id])
       if (!p.rowCount) throw new NotFound('Project not found.')
     }
     const previous = input.reconnectId ? await this.owned(ctx.user.id, input.reconnectId) : null
@@ -181,7 +182,7 @@ export class ConnectionsService {
     const client = await this.pool.connect()
     try {
       await client.query('BEGIN')
-      const project = await client.query('SELECT id FROM lb_projects WHERE id = $1 AND owner_id = $2', [ctx.project.id, ctx.user.id])
+      const project = await client.query(`SELECT p.id FROM lb_projects p WHERE p.id = $1 AND ${inMemberWorkspace('p', '$2')}`, [ctx.project.id, ctx.user.id])
       if (!project.rowCount) throw new NotFound('Project not found.')
       if (enabled) {
         const active = await client.query("SELECT id FROM lb_connections WHERE id = $1 AND state = 'active'", [id])
@@ -209,7 +210,7 @@ export class ConnectionsService {
     const c = await this.owned(ctx.user.id, id)
     const result = await this.pool.query(`INSERT INTO lb_project_connection_defaults(project_id, toolkit, connection_id)
       SELECT $1, c.toolkit, c.id FROM lb_connections c JOIN lb_project_connection_accounts pc ON pc.connection_id = c.id
-      JOIN lb_projects p ON p.id = pc.project_id AND p.owner_id = $3
+      JOIN lb_projects p ON p.id = pc.project_id AND ${inMemberWorkspace('p', '$3')}
       WHERE c.id = $2 AND c.user_id = $3 AND c.state = 'active' AND pc.project_id = $1
       ON CONFLICT (project_id, toolkit) DO UPDATE SET connection_id = EXCLUDED.connection_id RETURNING connection_id`, [ctx.project.id, id, ctx.user.id])
     if (!result.rowCount) throw new DomainError('Enable this account in the project first.')
@@ -219,7 +220,7 @@ export class ConnectionsService {
     await this.schema.ready()
     const result = await db.query<Connection>(`SELECT c.* FROM lb_project_connection_accounts pc JOIN lb_connections c ON c.id = pc.connection_id
       JOIN lb_projects p ON p.id = pc.project_id LEFT JOIN lb_project_connection_defaults d ON d.project_id = pc.project_id AND d.toolkit = c.toolkit
-      WHERE pc.project_id = $1 AND p.owner_id = $2 AND c.user_id = $2 AND c.state = 'active' AND c.toolkit = 'googlesheets'
+      WHERE pc.project_id = $1 AND ${inMemberWorkspace('p', '$2')} AND c.user_id = $2 AND c.state = 'active' AND c.toolkit = 'googlesheets'
       AND c.id = COALESCE($3, d.connection_id)`, [projectId, userId, connectionId ?? null])
     if (!result.rows[0]) throw new DomainError(connectionId ? 'This Sheets account is no longer enabled for this project.' : 'Choose a default Google Sheets account for this project first.')
     return result.rows[0]

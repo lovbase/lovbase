@@ -1,3 +1,4 @@
+import { personalWorkspace } from '../workspaces/workspace.types'
 import { LimitsService } from '../limits/limits.service'
 import { parseKey } from './keys'
 import { Injectable } from '../../di'
@@ -76,12 +77,12 @@ export class StorageService {
     // template), so it is not counted against anyone's storage.
     if (!p || p.kind === 'template') return null
     return { key, category: p.kind === 'chat' ? 'attachments' : p.kind,
-      userId: p.kind === 'avatar' ? p.owner : await this.limits.owner(p.owner),
+      workspaceId: p.kind === 'avatar' ? personalWorkspace(p.owner) : await this.limits.owner(p.owner),
       ...(p.kind !== 'avatar' ? { projectId: p.owner } : {}) }
   }
 
   async inline(projectId: string, key: string, bytes: number) {
-    const id = await this.limits.reserve({key:'inline:'+key,projectId,userId:await this.limits.owner(projectId),category:'attachments'},bytes)
+    const id = await this.limits.reserve({key:'inline:'+key,projectId,workspaceId:await this.limits.owner(projectId),category:'attachments'},bytes)
     await this.limits.settle(id,true)
   }
 

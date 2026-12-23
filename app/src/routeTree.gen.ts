@@ -21,6 +21,7 @@ import { Route as SignupRouteImport } from './routes/signup'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TemplatesRouteImport } from './routes/templates'
 import { Route as ForTeamIdRouteImport } from './routes/for.$teamId'
+import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as McpAuthorizeRouteImport } from './routes/mcp.authorize'
 import { Route as ProjectsIndexRouteImport } from './routes/projects.index'
 import { Route as ProjectsProjectIdRouteImport } from './routes/projects.$projectId'
@@ -87,6 +88,11 @@ const ForTeamIdRoute = ForTeamIdRouteImport.update({
   path: '/for/$teamId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const InviteTokenRoute = InviteTokenRouteImport.update({
+  id: '/invite/$token',
+  path: '/invite/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const McpAuthorizeRoute = McpAuthorizeRouteImport.update({
   id: '/mcp/authorize',
   path: '/mcp/authorize',
@@ -126,6 +132,7 @@ export interface FileRoutesByFullPath {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/templates': typeof TemplatesRoute
   '/for/$teamId': typeof ForTeamIdRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/mcp/authorize': typeof McpAuthorizeRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/share/$token': typeof ShareTokenRoute
@@ -145,6 +152,7 @@ export interface FileRoutesByTo {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/templates': typeof TemplatesRoute
   '/for/$teamId': typeof ForTeamIdRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/mcp/authorize': typeof McpAuthorizeRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/share/$token': typeof ShareTokenRoute
@@ -165,6 +173,7 @@ export interface FileRoutesById {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/templates': typeof TemplatesRoute
   '/for/$teamId': typeof ForTeamIdRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/mcp/authorize': typeof McpAuthorizeRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/share/$token': typeof ShareTokenRoute
@@ -186,6 +195,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/templates'
     | '/for/$teamId'
+    | '/invite/$token'
     | '/mcp/authorize'
     | '/projects/$projectId'
     | '/share/$token'
@@ -205,6 +215,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/templates'
     | '/for/$teamId'
+    | '/invite/$token'
     | '/mcp/authorize'
     | '/projects/$projectId'
     | '/share/$token'
@@ -224,6 +235,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/templates'
     | '/for/$teamId'
+    | '/invite/$token'
     | '/mcp/authorize'
     | '/projects/$projectId'
     | '/share/$token'
@@ -244,6 +256,7 @@ export interface RootRouteChildren {
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   TemplatesRoute: typeof TemplatesRoute
   ForTeamIdRoute: typeof ForTeamIdRoute
+  InviteTokenRoute: typeof InviteTokenRoute
   McpAuthorizeRoute: typeof McpAuthorizeRoute
   ProjectsProjectIdRoute: typeof ProjectsProjectIdRoute
   ShareTokenRoute: typeof ShareTokenRoute
@@ -337,6 +350,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ForTeamIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/invite/$token': {
+      id: '/invite/$token'
+      path: '/invite/$token'
+      fullPath: '/invite/$token'
+      preLoaderRoute: typeof InviteTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/mcp/authorize': {
       id: '/mcp/authorize'
       path: '/mcp/authorize'
@@ -388,6 +408,7 @@ const rootRouteChildren: RootRouteChildren = {
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   TemplatesRoute: TemplatesRoute,
   ForTeamIdRoute: ForTeamIdRoute,
+  InviteTokenRoute: InviteTokenRoute,
   McpAuthorizeRoute: McpAuthorizeRoute,
   ProjectsProjectIdRoute: ProjectsProjectIdRoute,
   ShareTokenRoute: ShareTokenRoute,

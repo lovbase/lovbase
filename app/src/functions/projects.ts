@@ -3,36 +3,44 @@ import { planOf } from '@lovbase/core/plans'
 import {
   AnalyticsService, AppsService, AttachmentsService, ConversationService, CoversService,
   CreditsService, EdgeAnalyticsService, FILES_PREFIX, FoldersService, JobRepository, LlmService, ProjectsService,
-  ProjectDataService, SandboxLeaseService, SandboxService, TeamProfileService, svc,
+  ProjectDataService, SandboxLeaseService, SandboxService, TeamProfileService, WorkspacesService, assertWorkspaceOwner, svc, type Workspace,
 } from '@lovbase/api'
 import { ConfigService, type ProjectCtx } from '@lovbase/api'
 import { requireProject, requireUser } from './_ctx'
 import { randomShareToken } from './_ids'
 
-/** Project cap comes from the plan table; hitting it (and clicking Upgrade) is also a measurable intent signal. */
-export const limitFor = (plan: string) => planOf(plan).projects
+/** The plan's project cap. A workspace that is not someone's own has none to give until it has a plan. */
+const limitFor = (w: Workspace) => (w.plan === 'free' && !w.personal ? 0 : planOf(w.plan).projects)
 
-export const getProjects = createServerFn().handler(async () => {
-  const { user } = await requireUser()
-  const [projects, folders, credits, tiers, team] = await Promise.all([
-    svc(ProjectsService).then((s) => s.listFor(user.id)),
-    svc(FoldersService).then((s) => s.list(user.id)),
-    svc(CreditsService).then((s) => s.balanceOf(user.id)),
-    svc(LlmService).then((l) => l.tierOptions(planOf(user.plan).maxTier)),
-    svc(TeamProfileService).then((s) => s.get(user.id)),
+/** What every signed-in page is drawn around: the workspace, its projects and its balance. A project page is about its own workspace, whichever one was open before. */
+export const getProjects = createServerFn()
+  .validator((d?: { projectId?: string }) => d ?? {})
+  .handler(async ({ data }) => {
+  const { user } = data.projectId ? await requireProject(data.projectId) : await requireUser()
+  const workspace = user.workspace.id
+  const [projects, folders, credits, tiers, team, workspaces] = await Promise.all([
+    svc(ProjectsService).then((s) => s.listFor(workspace)),
+    svc(FoldersService).then((s) => s.list(workspace)),
+    svc(CreditsService).then((s) => s.balanceOf(workspace)),
+    svc(LlmService).then((l) => l.tierOptions(planOf(user.workspace.plan).maxTier)),
+    svc(TeamProfileService).then((s) => s.get(workspace)),
+    svc(WorkspacesService).then((s) => s.listFor(user.id)),
   ])
   return {
     user,
+    workspaces,
     credits,
     // The home composer offers the same tiers as the project chat.
     tiers,
     team,
-    limit: limitFor(user.plan),
+    limit: limitFor(user.workspace),
     folders: folders.map((f) => ({ id: f.id, name: f.name })),
     projects: projects.map((p) => ({
       id: p.id,
       folderId: p.folder_id,
       starred: p.starred,
+      mine: p.created_by === user.id,
+      maker: p.maker && { name: p.maker.name, email: p.maker.email, image: p.maker.image },
       // The name the first turn or the modeler settled on; the IR's own is the older source
       // and only ever meant anything once it had entities under it.
       name: p.name || (p.ir.appName && p.ir.entities.length ? p.ir.appName : ''),
@@ -62,7 +70,8 @@ export const newProject = createServerFn({ method: 'POST' }).handler(async () =>
 export const removeProject = createServerFn({ method: 'POST' })
   .validator((d: { projectId: string }) => d)
   .handler(async ({ data }) => {
-    const { project } = await requireProject(data.projectId)
+    const { user, project } = await requireProject(data.projectId)
+    assertWorkspaceOwner(user.workspace)
     const [apps, sandbox, projects] = [await svc(AppsService), await svc(SandboxService), await svc(ProjectsService)]
     // Every app of the project holds a container and possibly a published copy; the schema and
     // the workspace role go with the project itself.
@@ -117,7 +126,7 @@ async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project']) {
     const projects = await svc(ProjectsService)
     const project = await projects.ensureApiToken(p0)
     const llm = await svc(LlmService)
-    const cfg = await llm.configFor(user.id)
+    const cfg = await llm.configFor({ userId: user.id, workspaceId: user.workspace.id })
     const cfgSvc = await svc(ConfigService)
     const [log, apps, chat, job, legacyLive, team] = await Promise.all([
       projects.history(project.id),
@@ -125,11 +134,11 @@ async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project']) {
       svc(ConversationService).then((s) => s.getChat(project.id)),
       svc(JobRepository).then((s) => s.stateForProject(project.id)),
       svc(ConversationService).then((s) => s.liveRun(project.id)),
-      svc(TeamProfileService).then((s) => s.get(user.id)),
+      svc(TeamProfileService).then((s) => s.get(project.workspace_id)),
     ])
     const jobRunning = !!job && ['queued', 'waiting_capacity', 'starting', 'running', 'finalizing', 'cancelling'].includes(job.status)
     return {
-      user: { plan: user.plan },
+      user: { plan: user.workspace.plan, role: user.workspace.role },
       /** Which starters an empty chat offers. */
       teamKind: team.kind,
       project: { id: project.id, name: project.name, shareToken: project.share_token, apiToken: project.api_token },
@@ -163,7 +172,7 @@ async function stateOf(user: ProjectCtx['user'], p0: ProjectCtx['project']) {
       model: llm.describe(cfg),
       // What the composer offers. Empty when the admin configured nothing, one entry when they
       // configured a single model — the picker hides itself rather than offering a choice of one.
-      tiers: await llm.tierOptions(planOf(user.plan).maxTier),
+      tiers: await llm.tierOptions(planOf(user.workspace.plan).maxTier),
     }
 }
 
@@ -173,7 +182,7 @@ export const folderCreate = createServerFn({ method: 'POST' })
   .validator((d: { name: string }) => { if (!d.name?.trim()) throw new Error('The name cannot be empty'); return { name: d.name.trim().slice(0, 40) } })
   .handler(async ({ data }) => {
     const { user } = await requireUser()
-    const f = await (await svc(FoldersService)).create(user.id, data.name)
+    const f = await (await svc(FoldersService)).create(user.workspace.id, data.name)
     return { id: f.id, name: f.name }
   })
 
@@ -181,7 +190,7 @@ export const folderRename = createServerFn({ method: 'POST' })
   .validator((d: { id: string; name: string }) => { if (!d.name?.trim()) throw new Error('The name cannot be empty'); return { id: d.id, name: d.name.trim().slice(0, 40) } })
   .handler(async ({ data }) => {
     const { user } = await requireUser()
-    await (await svc(FoldersService)).rename(user.id, data.id, data.name)
+    await (await svc(FoldersService)).rename(user.workspace.id, data.id, data.name)
     return { ok: true }
   })
 
@@ -189,23 +198,23 @@ export const folderDelete = createServerFn({ method: 'POST' })
   .validator((d: { id: string }) => d)
   .handler(async ({ data }) => {
     const { user } = await requireUser()
-    await (await svc(FoldersService)).remove(user.id, data.id)
+    await (await svc(FoldersService)).remove(user.workspace.id, data.id)
     return { ok: true }
   })
 
 export const projectMove = createServerFn({ method: 'POST' })
   .validator((d: { projectId: string; folderId: string | null }) => d)
   .handler(async ({ data }) => {
-    const { user } = await requireUser()
-    await (await svc(FoldersService)).moveProject(user.id, data.projectId, data.folderId)
+    const { user } = await requireProject(data.projectId)
+    await (await svc(FoldersService)).moveProject(user.workspace.id, data.projectId, data.folderId)
     return { ok: true }
   })
 
 export const projectStar = createServerFn({ method: 'POST' })
   .validator((d: { projectId: string; starred: boolean }) => d)
   .handler(async ({ data }) => {
-    const { user } = await requireUser()
-    await (await svc(FoldersService)).starProject(user.id, data.projectId, data.starred)
+    const { user } = await requireProject(data.projectId)
+    await (await svc(FoldersService)).starProject(user.workspace.id, data.projectId, data.starred)
     return { ok: true }
   })
 

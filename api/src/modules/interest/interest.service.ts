@@ -45,9 +45,10 @@ export class InterestService {
   async recent(limit = 100): Promise<IntentRow[]> {
     await this.schema.ready()
     const r = await this.pool.query(
-      `SELECT i.*, u.email, u.plan
+      `SELECT i.*, u.email, w.plan
          FROM lb_interest i
          LEFT JOIN "user" u ON u.id = i.user_id
+         LEFT JOIN lb_workspaces w ON w.personal_of = i.user_id
         ORDER BY i.created_at DESC, i.rowid DESC
         LIMIT $1`, [limit])
     return r.rows as IntentRow[]

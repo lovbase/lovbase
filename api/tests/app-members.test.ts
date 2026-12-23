@@ -1,3 +1,4 @@
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { Hono } from 'hono'
@@ -44,8 +45,8 @@ describe('members-only apps', () => {
   async function project(plan = 'free') {
     await schema.ready()
     const owner = 'owner-' + randomUUID()
-    await pool.query('INSERT INTO "user"(id,name,email,plan) VALUES($1,$1,$2,$3)', [owner, owner + '@test.invalid', plan])
-    const p = await projects.create(owner)
+    await addPerson(pool, owner, { plan })
+    const p = await projects.create(alone(owner))
     // A table to read and write, made the way the agent makes one: the owner's token, /schema.
     const r = await call(p.id, p.api_token!, 'POST', '/schema', { sql: 'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)' })
     expect(r.status).toBe(200)
@@ -177,7 +178,7 @@ describe('members-only apps', () => {
     const p = await project()
     await pool.query(
       `INSERT INTO lb_template_instances(project_id,template_id,version,locale,user_id,request_id,demo,seed_revision)
-       VALUES($1,'inventory',1,'en',$2,$3,0,1)`, [p.id, p.owner_id, randomUUID()])
+       VALUES($1,'inventory',1,'en',$2,$3,0,1)`, [p.id, p.workspace_id, randomUUID()])
     await expect(members.setAccess(p.id, 'members')).rejects.toThrow(/cannot ask people to sign in/)
     expect((await members.setAccess(p.id, 'public')).mode).toBe('public')
   })

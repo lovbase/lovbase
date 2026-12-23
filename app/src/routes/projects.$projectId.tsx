@@ -4,7 +4,8 @@ import { CheckoutNotice } from '../components/CheckoutNotice'
 import { useEffect, useState } from 'react'
 import { PanelRightClose, PanelRightOpen, Zap } from 'lucide-react'
 import { Link, createFileRoute, notFound, useNavigate, useRouter} from '@tanstack/react-router'
-import { getProjectState, getProjects } from '../functions'
+import { useServerFn } from '@tanstack/react-start'
+import { getProjectState, getProjects, switchWorkspace } from '../functions'
 import { getLayout } from '../functions/layout'
 import { takeStart } from '../lib/handoff'
 import { decodeLayout } from '../lib/layout-prefs'
@@ -35,7 +36,7 @@ export const Route = createFileRoute('/projects/$projectId')({
     try {
       const [state, shell, layout] = await Promise.all([
         getProjectState({ data: { projectId: params.projectId } }),
-        getProjects(),
+        getProjects({ data: { projectId: params.projectId } }),
         // Panel geometry, so the first paint is already the right shape — see lib/layout-prefs.ts.
         getLayout(),
       ])
@@ -80,6 +81,11 @@ function Builder() {
   const [previewNonce, setPreviewNonce] = useState(0)
   const t = useT()
   const routerRef = useRouter()
+  // Opening a project opens its workspace, so the pages reached from here are about the same one.
+  // Done here and not in the loader, which also runs for a link that is only pointed at.
+  const enter = useServerFn(switchWorkspace)
+  const workspaceId = shell.user.workspace.id
+  useEffect(() => { void enter({ data: { workspaceId } }).catch(() => {}) }, [enter, workspaceId])
   const currentApp = state.apps.find((a) => a.id === appId)
   // Chat column collapse, remembered per browser in the layout cookie. ⌘/ toggles it.
   // A prompt handed over from the home page is about to be sent here, so the column opens for it
@@ -103,7 +109,7 @@ function Builder() {
 
   return (
     <div className="h-screen flex bg-ink text-fg antialiased">
-      <Sidebar user={shell.user} credits={shell.credits} projects={shell.projects} folders={shell.folders}
+      <Sidebar user={shell.user} workspaces={shell.workspaces} credits={shell.credits} projects={shell.projects} folders={shell.folders}
         used={shell.projects.length} limit={shell.limit} active="projects" onProject projectId={projectId} />
 
       {/* One card and two rails. The sidebar and the chat are chrome and sit on the page ground;
@@ -123,9 +129,9 @@ function Builder() {
             {t('builder.noModel', 'No model configured → Settings')}
           </span>
         )}
-        <ProjectProTools projectId={projectId} plan={shell.user.plan} />
+        <ProjectProTools projectId={projectId} plan={shell.user.workspace.plan} />
         <ShareChip projectId={projectId} token={state.project.shareToken} disabled={state.ir.entities.length === 0} />
-        <UpgradeButton plan={shell.user.plan} source="builder" className="max-sm:hidden flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] rounded-lg bg-accent text-on-accent font-medium hover:bg-accent-soft cursor-pointer">
+        <UpgradeButton workspace={shell.user.workspace} source="builder" className="max-sm:hidden flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] rounded-lg bg-accent text-on-accent font-medium hover:bg-accent-soft cursor-pointer">
           <Zap className="size-3.5" /> {t('nav.upgrade', 'Upgrade')}
         </UpgradeButton>
         <PublishChip key={appId} projectId={projectId} appId={appId} appName={state.ir.appName === 'Untitled' ? '' : state.ir.appName}

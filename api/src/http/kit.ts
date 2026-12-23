@@ -2,7 +2,7 @@ import type { Context, ErrorHandler, MiddlewareHandler } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { Container } from '../di'
-import { DomainError, Forbidden, TooManyRequests, Unauthorized } from '../common/errors'
+import { DomainError, Forbidden, NotFound, TooManyRequests, Unauthorized } from '../common/errors'
 import { Logger } from '../common/logger'
 import { AccessService, type UserCtx } from '../modules/auth/access.service'
 import { LimitsService } from '../modules/limits/limits.service'
@@ -66,7 +66,8 @@ export const requireSession = (c: Container): MiddlewareHandler<HttpEnv> => {
 }
 
 /**
- * Auth for the public data API: `Authorization: Bearer <api_token>`, or the owner's session cookie.
+ * Auth for the public data API: `Authorization: Bearer <api_token>`, or the session cookie of
+ * someone in the project's workspace.
  * The route cannot run without a resolved workspace, so there is no path into a handler that
  * skipped the check.
  */
@@ -106,8 +107,8 @@ export async function resolveWorkspace(
   }
   const user = await deps.access.currentUser(headers)
   if (user) {
-    const p = await deps.projects.find(projectId)
-    if (p && p.owner_id === user.id) return { project: await deps.projects.ensureApiToken(p), caller: { kind: 'owner' } }
+    const ctx = await deps.access.projectForUser({ user }, projectId).catch((e) => { if (e instanceof NotFound) return null; throw e })
+    if (ctx) return { project: await deps.projects.ensureApiToken(ctx.project), caller: { kind: 'owner' } }
   }
   throw new Unauthorized('missing Authorization: Bearer <api_token>')
 }

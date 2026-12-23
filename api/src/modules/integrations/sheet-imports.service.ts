@@ -1,3 +1,5 @@
+import type { WorkspaceId } from '../workspaces/workspace.types'
+import { inMemberWorkspace } from '../workspaces/workspaces.service'
 import { LimitsService } from '../limits/limits.service'
 import { Injectable } from '../../di'
 import type { UIMessage } from 'ai'
@@ -80,9 +82,6 @@ export class SheetImportsService {
     return Promise.all(r.rows.map(row => this.view(importRow(row))))
   }
   async get(ctx: ProjectCtx, id: string) { return this.view(await this.row(ctx.user.id, ctx.project.id, id)) }
-  private async quota(client: PoolClient, userId: string, extra = 0) {
-    await this.limits.assertAccount(userId,client,extra)
-  }
   async prepare(userId: string, projectId: string, appId: string, input: SheetSource) {
     const source = SheetSource.parse(input)
     const c = await this.connections.active(userId, projectId, this.pool, source.connectionId)
@@ -94,11 +93,11 @@ export class SheetImportsService {
     const client = await this.pool.connect(), id = 'si_' + randomId(20)
     try {
       await client.query('BEGIN')
-      const p = await client.query('SELECT ir, read_only FROM lb_projects WHERE id = $1 AND owner_id = $2', [projectId, userId])
+      const p = await client.query(`SELECT p.ir, p.read_only, p.workspace_id FROM lb_projects p WHERE p.id = $1 AND ${inMemberWorkspace('p', '$2')}`, [projectId, userId])
       if (!p.rows[0] || p.rows[0].read_only) throw new DomainError('This project cannot be changed.')
       // Hold the account and project binding through commit, including when access changed during the read.
       await this.connections.active(userId, projectId, client, c.id)
-      await this.quota(client, userId, Buffer.byteLength(JSON.stringify(snapshot)))
+      await this.limits.assertAccount(p.rows[0].workspace_id, client, Buffer.byteLength(JSON.stringify(snapshot)))
       await client.query(`INSERT INTO lb_sheet_imports(id, project_id, app_id, user_id, connection_id, source, snapshot, mapping, base_ir)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [id, projectId, appId, userId, c.id, JSON.stringify(source), JSON.stringify(snapshot), JSON.stringify(defaultMapping(snapshot, title)), JSON.stringify(json(p.rows[0].ir))])
       await client.query('COMMIT')
@@ -120,8 +119,8 @@ export class SheetImportsService {
     const previous = row.job_id ? await this.jobs.get(row.job_id) : null
     if (previous && !['failed', 'cancelled', 'interrupted'].includes(previous.status)) return { jobId: previous.id }
     if (convertSnapshot(row.snapshot, row.mapping).errors.length) throw new DomainError('Correct the conversion errors before confirming.')
-    if (!await this.llm.configFor(ctx.user.id)) throw new DomainError('Configure a model before building the app.')
-    await this.credits.assert(ctx.user.id, 'message')
+    if (!await this.llm.configFor({ userId: ctx.user.id, workspaceId: ctx.project.workspace_id })) throw new DomainError('Configure a model before building the app.')
+    await this.credits.assert(ctx.project.workspace_id, 'message')
     const messages = await this.conversation.getChat(ctx.project.id) as UIMessage[]
     const message: UIMessage = { id: 'msg_' + randomId(18), role: 'user', parts: [{ type: 'text', text: `Build an interface for the confirmed Google Sheets import “${row.mapping.tableName}”. The worker imports the data before you start. Use the existing imported table; do not re-import or recreate it. Follow the requirements already discussed.` }] }
     const requestId = `sheets:${id}:${version}:${previous?.id ?? 'initial'}`
@@ -178,13 +177,13 @@ export class SheetImportsService {
     const row = await this.row(userId, projectId, id, db)
     if (row.app_id !== appId || row.job_id !== jobId || !['queued', 'imported'].includes(row.status)) throw new DomainError('This import was not confirmed for this task.')
     if (row.status === 'imported') return null
-    const p = await db.query('SELECT id, owner_id, read_only FROM lb_projects WHERE id = $1 AND owner_id = $2', [projectId, userId])
+    const p = await db.query(`SELECT p.id, p.workspace_id, p.read_only FROM lb_projects p WHERE p.id = $1 AND ${inMemberWorkspace('p', '$2')}`, [projectId, userId])
     const project = p.rows[0]
     if (!project || bool(project.read_only)) throw new DomainError('This project cannot be changed.')
     await this.assertNotCancelled(db, jobId)
     const active = await this.connections.active(userId, projectId, db, row.connection_id ?? 'disconnected')
     if (active.id !== row.connection_id) throw new DomainError('The source connection was changed or disabled.')
-    return { row, project: { id: String(project.id), owner_id: String(project.owner_id), read_only: false } }
+    return { row, project: { id: String(project.id), workspace_id: project.workspace_id as WorkspaceId, read_only: false } }
   }
   private async transaction<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect()

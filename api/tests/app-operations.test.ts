@@ -5,7 +5,7 @@ import { ConfigService } from '../src/config/config.service'
 import type { AppCtx } from '../src/modules/auth/access.service'
 
 function fixture() {
-  const ctx = { user:{id:'u',plan:'free'},project:{id:'p',owner_id:'u',api_token:'internal'},app:{id:'a',project_id:'p'} } as AppCtx
+  const ctx = { user:{id:'u',plan:'free'},project:{id:'p',workspace_id:'u',api_token:'internal'},app:{id:'a',project_id:'p'} } as AppCtx
   let version = 1, held = false, active = false
   let files = [{path:'src/App.tsx',content:'original'}]
   const calls: string[] = []

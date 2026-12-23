@@ -26,7 +26,7 @@ function Consent() {
     <div className="w-full max-w-lg rounded-2xl border border-edge bg-panel p-7 space-y-6">
       <div className="flex items-center gap-2 font-semibold"><Logo />Lovbase</div>
       <div><h1 className="text-xl font-semibold">{t('mcpServer.consentTitle','Authorize MCP client')}</h1><p className="mt-3 text-lg break-words">{data.clientName}</p><p className="mt-1 text-sm text-fg-dim">{data.email}</p></div>
-      <p className="text-sm leading-6">{t('mcpServer.consentIntro','This client is requesting access to all projects you own, including future projects:')}</p>
+      <p className="text-sm leading-6">{t('mcpServer.consentIntro','This client is requesting access to all projects in your workspaces, including future ones:')}</p>
       <ul className="list-disc pl-5 text-sm leading-7 space-y-1">
         <li>{t('mcpServer.permProjects','View and create projects and applications')}</li>
         <li>{t('mcpServer.permData','Read and modify database records and change the schema; schema changes can be undone in Lovbase')}</li>

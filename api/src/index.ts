@@ -45,6 +45,9 @@ export { DomainError, Forbidden, NotFound, PlanLimit, QuotaExceeded, SlugTaken, 
 // Services and their types, grouped the way the modules are.
 export { AccessService } from './modules/auth/access.service'
 export type { AppCtx, ProjectCtx, SessionUser, UserCtx } from './modules/auth/access.service'
+export { assertWorkspaceOwner, WorkspacesService } from './modules/workspaces/workspaces.service'
+export type { Invite, WorkspaceMember } from './modules/workspaces/workspaces.service'
+export type { Workspace, WorkspaceId, WorkspaceRole } from './modules/workspaces/workspace.types'
 export { AccountsService } from './modules/accounts/accounts.service'
 export type { Account, AccountRow } from './modules/accounts/accounts.service'
 export { SettingsService } from './modules/accounts/settings.service'

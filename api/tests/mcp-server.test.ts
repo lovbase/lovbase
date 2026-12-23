@@ -1,3 +1,4 @@
+import { WorkspacesService } from '../src/modules/workspaces/workspaces.service'
 import { LimitsService } from '../src/modules/limits/limits.service'
 import 'reflect-metadata'
 import { beforeAll, afterAll, expect, test } from 'bun:test'
@@ -51,7 +52,7 @@ const data = {
 beforeAll(async () => {
   await schema.ready()
   await query(`INSERT INTO "user"(id,name,email) VALUES('owner','Owner','owner@test.invalid'),('other','Other','other@test.invalid')`)
-  await query(`INSERT INTO lb_projects(id,owner_id,name,ir,api_token) VALUES
+  await query(`INSERT INTO lb_projects(id,workspace_id,name,ir,api_token) VALUES
     ('owned','owner','Owned','{"entities":[]}','DO-NOT-EXPOSE'),('foreign','other','Foreign','{"entities":[]}','FOREIGN-SECRET')`)
   await query(`INSERT INTO lb_apps(id,project_id,name) VALUES('app','owned','Main'),('foreign-app','foreign','Foreign')`)
   projectDb.query('CREATE TABLE items(id INTEGER PRIMARY KEY, label TEXT)',[],{ scope:'owner' })
@@ -62,9 +63,9 @@ beforeAll(async () => {
   cfg = ConfigService.of({ BETTER_AUTH_URL: origin, MCP_SERVER_ENABLED: 'true' })
   oauth = new McpOAuthService(pool,schema,cfg)
   const limits=new LimitsService(pool,cfg,schema)
-  const accounts = new AccountsService(pool,schema), apps = new AppsService(pool,schema,limits)
+  const accounts = new AccountsService(pool,schema,new WorkspacesService(pool,schema)), apps = new AppsService(pool,schema,limits)
   const projects = new ProjectsService(pool,schema,data as any,limits)
-  const access = new AccessService({} as any,accounts,projects,apps,cfg)
+  const access = new AccessService({} as any,accounts,projects,apps,cfg,new WorkspacesService(pool,schema))
   jobs = new JobRepository(pool,schema,limits)
   tools = new McpToolsService(pool,access,accounts,projects,apps,{ write: async (_ctx: unknown,path: string) => ({ ok: true,path,version: 2 }) } as any,data as any,
     { allowRequest: () => true, assertWithinQuota: async () => {} } as any,

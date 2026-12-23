@@ -133,7 +133,7 @@ export class AppOperationsService {
       if (!r.ok) throw new DomainError(r.stderr || 'Build failed')
       return r
     }
-    await this.limits.reservePublish(ctx.user.id,app.id)
+    await this.limits.reservePublish(ctx.project.workspace_id,app.id)
     try {
     const slug = await this.apps.claimSlug(app.id)
     // A public build carries a token that can only touch rows; a members-only build carries none.
