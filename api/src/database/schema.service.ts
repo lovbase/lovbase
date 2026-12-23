@@ -35,7 +35,7 @@ function fingerprint(statements: string[]) {
 @Injectable()
 export class SchemaService implements OnModuleInit {
   private readonly log = new Logger('schema')
-  private running: Promise<void> | null = null
+  private done = false
 
   constructor(@InjectPool() private readonly pool: Pool) {}
 
@@ -46,30 +46,25 @@ export class SchemaService implements OnModuleInit {
     }
   }
 
-  /** Awaited by every service before its first query. Runs once; retries if the first attempt failed. */
-  ready(): Promise<void> {
-    this.running ??= this.migrate().catch((err) => { this.running = null; throw err })
-    return this.running
-  }
-
-  private async migrate() {
-    const statements = [...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...integrationSchema, ...mcpServerSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema, ...teamProfileSchema]
-    // Every statement is a round trip to the database, which on Cloudflare is another machine; a
-    // fresh isolate re-running a couple of hundred of them took half a minute. The set of
-    // statements is fingerprinted, and an unchanged schema costs one query.
-    const version = fingerprint(statements)
+  /**
+   * Awaited by every service before its first query. Once it has succeeded it costs nothing.
+   *
+   * Only the outcome is kept, never the promise: in a Worker a promise belongs to the request that
+   * started it, and if that visitor leaves it never settles, taking every request that waits on
+   * it down too. Callers that overlap each ask, and the database does the work once.
+   */
+  async ready(): Promise<void> {
+    if (this.done) return
+    const { statements, version } = schema()
+    // An unchanged schema costs this one query. A changed one is sent whole and applied in a
+    // single call (PlatformServer.migrate).
     const current = await this.pool.query(`SELECT value FROM lb_schema_version WHERE id = 1`)
       .then((r) => r.rows[0]?.value as string | undefined, () => undefined)
-    if (current === version) return
-    for (const sql of statements)
-      await this.pool.query(sql).catch((err) => {
-        // SQLite has no `ADD COLUMN IF NOT EXISTS`: a column added by an earlier run is already there.
-        if (/^\s*ALTER TABLE \S+ ADD COLUMN/i.test(sql) && /duplicate column name/i.test(String(err?.message ?? err))) return
-        throw err
-      })
-    await this.pool.query(`CREATE TABLE IF NOT EXISTS lb_schema_version (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)`)
-    await this.pool.query(`INSERT INTO lb_schema_version (id, value) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET value = excluded.value`, [version])
-    this.log.log('schema ready')
+    if (current !== version) {
+      await this.pool.migrate(version, statements)
+      if (!this.done) this.log.log('schema ready')
+    }
+    this.done = true
   }
 }
 
@@ -365,3 +360,9 @@ const CORE: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS lb_push_subscriptions_user ON lb_push_subscriptions(user_id) WHERE enabled = 1`,
 ]
+
+/** Everything above and in the modules, with its fingerprint. */
+function schema() {
+  const statements = [...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...integrationSchema, ...mcpServerSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema, ...teamProfileSchema]
+  return { statements, version: fingerprint(statements) }
+}

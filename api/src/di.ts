@@ -82,9 +82,15 @@ export class Container {
     return new (token as unknown as new (...a: unknown[]) => unknown)(...args)
   }
 
+  /** Build eagerly, without running any `onModuleInit`. */
+  create(roots: Token[]): this {
+    for (const t of roots) this.get(t)
+    return this
+  }
+
   /** Build eagerly and run `onModuleInit` in creation order, as Nest did at boot. */
   async init(roots: Token[]): Promise<this> {
-    for (const t of roots) this.get(t)
+    this.create(roots)
     for (const i of this.created.slice()) await (i as Partial<OnModuleInit>).onModuleInit?.()
     return this
   }

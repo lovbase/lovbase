@@ -9,6 +9,7 @@ export function serverBackend(server: PlatformServer, close?: () => void): Platf
     exec: (s, sql, params) => server.exec(s, sql, params),
     commit: async (s) => server.commit(s),
     rollback: async (s) => server.rollback(s),
+    migrate: (version, statements) => server.migrate(version, statements),
     close,
   }
 }

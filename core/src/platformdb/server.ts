@@ -89,6 +89,38 @@ export class PlatformServer {
   commit(session: string) { this.end(session, true) }
   rollback(session: string) { this.end(session, false) }
 
+  /**
+   * Runs the schema's statements unless `version` is already recorded, then records it. All of it
+   * happens here, in one call without an await in between: a caller that goes away cannot leave it
+   * half done, and a schema change costs one round trip instead of one per statement.
+   * Every statement must be safe to run again.
+   */
+  async migrate(version: string, statements: readonly string[]) {
+    const mine = `migrate:${crypto.randomUUID()}`
+    await this.acquire(mine)
+    try {
+      this.engine.exec(`CREATE TABLE IF NOT EXISTS lb_schema_version (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)`)
+      if (this.engine.exec(`SELECT value FROM lb_schema_version WHERE id = 1`).rows[0]?.value === version) return
+      try {
+        for (const sql of statements) {
+          try { this.engine.exec(sql) } catch (err) {
+            // SQLite has no `ADD COLUMN IF NOT EXISTS`: a column added by an earlier run is already there.
+            if (/^\s*ALTER TABLE \S+ ADD COLUMN/i.test(sql) && /duplicate column name/i.test(String((err as Error)?.message ?? err))) continue
+            throw err
+          }
+        }
+      } finally {
+        // Once for the lot, and also after a failure: whatever did change has to be accounted for.
+        this.opts.onSchemaChange?.()
+      }
+      this.engine.exec(`INSERT INTO lb_schema_version (id, value) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET value = excluded.value`, [version])
+    } catch (err) {
+      throw sqlError(err)
+    } finally {
+      this.release()
+    }
+  }
+
   private end(session: string, keep: boolean) {
     if (this.holder !== session) {
       if (keep) throw new PlatformSqlError('transaction is no longer open (timed out or ended)', '25P02')
