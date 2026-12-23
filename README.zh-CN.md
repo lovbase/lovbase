@@ -147,7 +147,7 @@ HTTP 接口只有一份,是 `sandbox/src/app.ts` 里的 Hono 路由;两边各实
    (运行中的增量记录)和 `EventsHub`(变更通知);用户内容域名上的已发布应用。
 2. **`lovbase`**(`app/wrangler.jsonc`):界面(TanStack Start SSR 和静态资源)和 API 在同一个 Worker 里,
    由 `vite build` 配合 `@cloudflare/vite-plugin` 构建。它按 `script_name: "lovbase-sandbox"` 绑定上面的
-   Durable Object,既生产也消费投递任务的 Queue `lovbase-jobs`,用 Cron Trigger 跑周期维护,
+   Durable Object,在 Workflow `lovbase-jobs` 里执行任务,用 Cron Trigger 跑周期维护,
    并开启 Smart Placement 贴近数据运行。
 
 ```bash

@@ -1,9 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // The web app and the API, one Worker (src/server.ts). Built by `vite build` with
+  // The web app and the API, one Worker (src/worker.ts). Built by `vite build` with
   // @cloudflare/vite-plugin, which writes the deployable config next to the bundle.
   "name": "lovbase",
-  "main": "./src/server.ts",
+  "main": "./src/worker.ts",
   "compatibility_date": "2025-09-02",
   // `populate_process_env` turns vars and secrets into `process.env`, which is where the API's
   // configuration (api/src/config/config.service.ts) reads them.
@@ -31,14 +31,17 @@
       { "name": "EventsHub", "class_name": "EventsHub", "script_name": "lovbase-sandbox" }
     ]
   },
-  // Jobs (agent turns, publishes, imports): a message only says "go and claim job X"; the job row
-  // in the platform database is the source of truth (api/src/modules/jobs/job-queue.service.ts).
+  // Jobs (agent turns, publishes, imports): one instance per job, started at once. It only says "go
+  // and claim job X"; the job row in the platform database is the source of truth
+  // (api/src/modules/jobs/job-queue.service.ts). Not a Queue: Queues adds no consumer while a batch is
+  // being processed, so jobs that run for minutes would wait for each other.
+  "workflows": [{ "name": "lovbase-jobs", "binding": "JOB_RUNS", "class_name": "JobRun" }],
+  // Reminders that a scheduled task is due (releasing a warm container), sent with a delay.
   "queues": {
     "producers": [{ "binding": "JOBS", "queue": "lovbase-jobs" }],
     "consumers": [
       {
         "queue": "lovbase-jobs",
-        // One job per invocation: each gets the consumer's full 15 minutes of wall time.
         "max_batch_size": 1,
         "max_batch_timeout": 0,
         "max_concurrency": 20,
