@@ -24,8 +24,10 @@ import { planOf } from '@lovbase/core/plans'
 import { seoNoIndex } from '../lib/seo'
 
 export const Route = createFileRoute('/projects/$projectId')({
-  validateSearch: (s: Record<string, unknown>): { app?: string; checkout?: string; canceled?: boolean } => ({
+  validateSearch: (s: Record<string, unknown>): { app?: string; chat?: true; checkout?: string; canceled?: boolean } => ({
     app: typeof s.app === 'string' ? s.app : undefined,
+    // Arriving from a notification about a turn: open the chat, which may be folded away.
+    chat: s.chat === true ? true : undefined,
     checkout: typeof s.checkout === 'string' && /^cs_[A-Za-z0-9_]+$/.test(s.checkout) ? s.checkout : undefined,
     canceled: (s.canceled === '1' || s.canceled === 1 || s.canceled === true) ? true : undefined,
   }),
@@ -72,7 +74,7 @@ function BuilderPending() {
 
 function Builder() {
   const { state, shell, layout, prompt, files } = Route.useLoaderData()
-  const { app: appParam } = Route.useSearch()
+  const { app: appParam, chat: chatParam } = Route.useSearch()
   const navigate = useNavigate()
   const projectId = state.project.id
   const appId = state.apps.find((a) => a.id === appParam)?.id ?? state.apps[0]?.id ?? projectId
@@ -92,6 +94,12 @@ function Builder() {
   // A prompt handed over from the home page is about to be sent here, so the column opens for it
   // whatever the cookie says — without rewriting the preference behind it.
   const [chatOpen, setChatOpen] = useState(layout.chat || !!prompt)
+  // Asked for once, then dropped from the address, so folding the chat again sticks.
+  useEffect(() => {
+    if (!chatParam) return
+    setChatOpen(true)
+    void navigate({ to: '/projects/$projectId', params: { projectId }, search: (s) => ({ ...s, chat: undefined }), replace: true })
+  }, [chatParam, navigate, projectId])
   const [focus, setFocus] = useState<Focus | null>(null)
   const [building, setBuilding] = useState(false)
   const [working, setWorking] = useState(false)
@@ -112,7 +120,7 @@ function Builder() {
   return (
     <div className="h-screen flex bg-ink text-fg antialiased">
       <Sidebar user={shell.user} workspaces={shell.workspaces} credits={shell.credits} projects={shell.projects} folders={shell.folders}
-        used={shell.projects.length} limit={shell.limit} active="projects" onProject projectId={projectId} />
+        used={shell.projects.length} limit={shell.limit} active="projects" onProject projectId={projectId} appId={appId} chatOpen={chatOpen} />
 
       {/* One card and two rails. The sidebar and the chat are chrome and sit on the page ground;
           the workspace is the thing being built, so it is the only thing lifted into a card. */}
