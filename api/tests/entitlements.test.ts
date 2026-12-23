@@ -1,3 +1,5 @@
+import { personalWorkspace } from '../src/modules/workspaces/workspace.types'
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, test, expect } from 'bun:test'
 import { PLANS } from '@lovbase/core/plans'
@@ -45,15 +47,13 @@ describe('account entitlements on the platform database', () => {
   async function fixture(plan = 'pro'): Promise<ProjectCtx> {
     const id = 'entitlement-' + randomUUID()
     users.push(id)
-    await pool.query(
-      'INSERT INTO "user"(id,name,email,plan) VALUES($1,$1,$2,$3)',
-      [id, id + '@test.invalid', plan],
-    )
-    const project = await projects.create(id)
+    await addPerson(pool, id, { plan })
+    const project = await projects.create(alone(id))
     ids.push(project.id)
     return {
       project,
-      user: { id, name: id, email: id + '@test.invalid', image: null, isAdmin: false, plan: plan as any },
+      user: { id, name: id, email: id + '@test.invalid', image: null, isAdmin: false,
+        workspace: { id: personalWorkspace(id), name: '', ownerName: id, personal: true, role: 'owner', plan: plan as any, members: 1 } },
     }
   }
   async function bytes(stream: NodeJS.ReadableStream) {
@@ -75,26 +75,26 @@ describe('account entitlements on the platform database', () => {
     const ctx = await fixture()
     // Pro has no project limit, so an account can hold more than Free allows when it lapses.
     const held = PLANS.free.projects! + 1
-    while ((await projects.listFor(ctx.user.id)).length < held) ids.push((await projects.create(ctx.user.id)).id)
+    while ((await projects.listFor(ctx.user.id)).length < held) ids.push((await projects.create(alone(ctx.user.id))).id)
     await pool.query(
-      `UPDATE "user" SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`,
+      `UPDATE lb_workspaces SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`,
       [ctx.user.id, new Date(Date.now() - 1000).toISOString()],
     )
-    await expect(projects.create(ctx.user.id)).rejects.toThrow('Project limit')
+    await expect(projects.create(alone(ctx.user.id))).rejects.toThrow('Project limit')
     await expect(exports.sql(ctx)).rejects.toThrow('Pro')
     expect((await limits.usage(ctx.user.id)).plan).toBe('free')
     expect((await projects.listFor(ctx.user.id)).length).toBe(held)
   })
   test('account-wide concurrent reservations cannot spend the same capacity twice', async () => {
     const ctx = await fixture('free'),
-      p = await projects.create(ctx.user.id)
+      p = await projects.create(alone(ctx.user.id))
     ids.push(p.id)
     const old = cfg.env.FREE_QUOTA_MB
     cfg.env.FREE_QUOTA_MB = 1
     try {
       const results = await Promise.allSettled(
         [ctx.project.id, p.id].map((id) =>
-          limits.reserve({ userId: ctx.user.id, projectId: id, category: 'attachments', key: 'test:' + id }, 700_000),
+          limits.reserve({ workspaceId: ctx.user.workspace.id, projectId: id, category: 'attachments', key: 'test:' + id }, 700_000),
         ),
       )
       expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
@@ -103,7 +103,7 @@ describe('account entitlements on the platform database', () => {
       expect((await limits.usage(ctx.user.id)).used).toBe(700_000)
       const replacement = await limits
         .reserve(
-          { userId: ctx.user.id, projectId: ctx.project.id, category: 'attachments', key: 'test:' + ctx.project.id },
+          { workspaceId: ctx.user.workspace.id, projectId: ctx.project.id, category: 'attachments', key: 'test:' + ctx.project.id },
           100_000,
         )
         .catch(() => null)
@@ -276,11 +276,11 @@ describe('account entitlements on the platform database', () => {
     cfg.env.FREE_QUOTA_MB = 1
     try {
       const id = await limits.reserve(
-        { userId: ctx.user.id, projectId: ctx.project.id, category: 'attachments', key: 'expire:' + ctx.project.id },
+        { workspaceId: ctx.user.workspace.id, projectId: ctx.project.id, category: 'attachments', key: 'expire:' + ctx.project.id },
         1_100_000,
       )
       await pool.query(
-        `UPDATE "user" SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`,
+        `UPDATE lb_workspaces SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`,
         [ctx.user.id, new Date(Date.now() - 1000).toISOString()],
       )
       await expect(limits.settle(id, true)).rejects.toThrow('quota')
@@ -316,7 +316,7 @@ describe('account entitlements on the platform database', () => {
       const rates = new RatesService({ get: async () => null } as any),
         meter = new ModelMeterService(pool, credits, rates, limits)
       const config = { model: 'gpt-5.6-sol', baseURL: String(server.url), apiKey: 'test', source: 'platform' as const }
-      const call = meter.fetchFor(config, { userId: ctx.user.id, projectId: ctx.project.id, runId })
+      const call = meter.fetchFor(config, { userId: ctx.user.id, workspaceId: ctx.user.workspace.id, projectId: ctx.project.id, runId })
       for (const [path, stream] of [
         ['json', false],
         ['stream', true],
@@ -326,7 +326,7 @@ describe('account entitlements on the platform database', () => {
         await (await call(new URL(path, server.url), { method: 'POST', body: JSON.stringify({ stream }) })).text()
       const own = meter.fetchFor(
         { ...config, source: 'user' },
-        { userId: ctx.user.id, projectId: ctx.project.id, runId },
+        { userId: ctx.user.id, workspaceId: ctx.user.workspace.id, projectId: ctx.project.id, runId },
       )
       await (await own(new URL('json', server.url), { method: 'POST', body: '{}' })).text()
       const ledger = (
@@ -344,7 +344,7 @@ describe('account entitlements on the platform database', () => {
       await recovery.reconcile()
       expect((await credits.balanceOf(ctx.user.id)).used).toBe(before)
       await pool.query(
-        `UPDATE "user" SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`,
+        `UPDATE lb_workspaces SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`,
         [ctx.user.id, new Date(Date.now() - 1000).toISOString()],
       )
       await expect(own(new URL('json', server.url), { method: 'POST', body: '{}' })).rejects.toThrow('BYOK')
@@ -354,7 +354,7 @@ describe('account entitlements on the platform database', () => {
   })
   test('model and container reconciliation debit wallets once, including concurrent retries', async () => {
     const ctx = await fixture()
-    await pool.query('UPDATE "user" SET credits_bonus=100 WHERE id=$1', [ctx.user.id])
+    await pool.query('UPDATE lb_workspaces SET credits_bonus=100 WHERE id=$1', [ctx.user.id])
     const charge = {
       kind: 'build_app' as const,
       idempotencyKey: 'test:' + randomUUID(),

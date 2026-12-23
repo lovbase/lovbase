@@ -1,3 +1,4 @@
+import type { WorkspaceId } from '../workspaces/workspace.types'
 import { JobQueueService } from '../jobs/job-queue.service'
 import { billingReturnPath } from '@lovbase/core/entitlements'
 import { Injectable, Optional } from '../../di'
@@ -25,7 +26,7 @@ const idOf = (value: string | { id: string } | null | undefined) => typeof value
 const terminal = new Set(['canceled', 'incomplete_expired'])
 /** How long a billing lease is held at most, and how long a second request waits for one. */
 const LEASE_MS = 120_000, LEASE_WAIT_MS = 60_000
-/** User fields a webhook's Stripe reads are judged against; a change meanwhile means retry. */
+/** Workspace fields a webhook's Stripe reads are judged against; a change meanwhile means retry. */
 const SNAPSHOT = ['plan', 'stripe_customer_id', 'stripe_account_id', 'stripe_mode', 'stripe_subscription_id', 'stripe_paid_start', 'stripe_paid_until']
 /**
  * Marks a subscription whose checkout stated the terms of usage billing below. Only such a one
@@ -89,20 +90,20 @@ export class BillingService {
    * time, so nothing here may keep one open while Stripe answers. A lease row stands in for the
    * old advisory lock; it expires on its own if the process holding it dies.
    */
-  private async withUser<T>(userId: string, fn: (row: Record<string, any>) => Promise<T>): Promise<T> {
+  private async withLease<T>(workspaceId: WorkspaceId, fn: (row: Record<string, any>) => Promise<T>): Promise<T> {
     await this.schema.ready()
-    const key = `billing:${userId}`, owner = randomUUID(), deadline = Date.now() + LEASE_WAIT_MS
+    const key = `billing:${workspaceId}`, owner = randomUUID(), deadline = Date.now() + LEASE_WAIT_MS
     for (;;) {
       const claimed = await this.pool.query(`INSERT INTO lb_billing_leases(key,owner,until) VALUES($1,$2,$3)
         ON CONFLICT(key) DO UPDATE SET owner=excluded.owner,until=excluded.until WHERE lb_billing_leases.until<$4
         RETURNING owner`, [key, owner, isoIn(LEASE_MS), iso()])
       if (claimed.rows[0]?.owner === owner) break
-      if (Date.now() > deadline) throw new DomainError('Billing is busy for this account; try again')
+      if (Date.now() > deadline) throw new DomainError('Billing is busy for this workspace; try again')
       await new Promise(resolve => setTimeout(resolve, 25 + Math.random() * 75))
     }
     try {
-      const r = await this.pool.query('SELECT * FROM "user" WHERE id=$1', [userId])
-      if (!r.rows[0]) throw new NotFound('Account not found')
+      const r = await this.pool.query('SELECT * FROM lb_workspaces WHERE id=$1', [workspaceId])
+      if (!r.rows[0]) throw new NotFound('Workspace not found')
       return await fn(r.rows[0])
     } finally {
       await this.pool.query('DELETE FROM lb_billing_leases WHERE key=$1 AND owner=$2', [key, owner]).catch(() => {})
@@ -123,17 +124,17 @@ export class BillingService {
     } finally { db.release() }
   }
 
-  private async customerFor(row: Record<string, any>): Promise<string> {
+  private async customerFor(row: Record<string, any>, email: string): Promise<string> {
     await this.assertBinding(row)
     if (row.stripe_customer_id) return row.stripe_customer_id
     // The idempotency key makes a repeated create (another process, a retry) return the same customer.
     const customer = await this.stripe.customers.create(
-      { email: row.email, metadata: { userId: row.id } },
+      { email, metadata: { workspaceId: row.id } },
       { idempotencyKey: `lovbase-customer-${this.cfg.env.STRIPE_ACCOUNT_ID}-${this.cfg.env.STRIPE_MODE}-${row.id}` },
     )
-    await this.pool.query('UPDATE "user" SET stripe_customer_id=$2,stripe_account_id=$3,stripe_mode=$4 WHERE id=$1 AND stripe_customer_id IS NULL',
+    await this.pool.query('UPDATE lb_workspaces SET stripe_customer_id=$2,stripe_account_id=$3,stripe_mode=$4 WHERE id=$1 AND stripe_customer_id IS NULL',
       [row.id, customer.id, this.cfg.env.STRIPE_ACCOUNT_ID, this.cfg.env.STRIPE_MODE])
-    const stored = await this.pool.query('SELECT stripe_customer_id FROM "user" WHERE id=$1', [row.id])
+    const stored = await this.pool.query('SELECT stripe_customer_id FROM lb_workspaces WHERE id=$1', [row.id])
     if (stored.rows[0]?.stripe_customer_id !== customer.id) throw new DomainError('Billing account changed; try again')
     return customer.id
   }
@@ -146,16 +147,17 @@ export class BillingService {
       throw new DomainError('Stripe price does not match the advertised price; contact support')
   }
 
-  async checkoutUrl(user: { id: string; email: string }, plan: Plan, yearly: boolean, returnPath?: string) {
+  /** `email` is the paying owner's: Stripe sends the receipts there until they change it. */
+  async checkoutUrl(workspaceId: WorkspaceId, email: string, plan: Plan, yearly: boolean, returnPath?: string) {
     if (plan !== 'pro') throw new DomainError('This plan is not available for self-service purchase')
     const price = this.cfg.stripePriceId(plan, yearly)
     await this.validatePrice(price, yearly ? PLANS.pro.yearlyPrice * 12 : PLANS.pro.price, yearly ? 'year' : 'month')
-    return this.createCheckout(user.id, plan, price, yearly, billingReturnPath(returnPath))
+    return this.createCheckout(workspaceId, email, plan, price, yearly, billingReturnPath(returnPath))
   }
 
-  private async createCheckout(userId: string, target: string, price: string, yearly: boolean, returnPath?: string) {
-    return this.withUser(userId, async (row) => {
-      const customer = await this.customerFor(row)
+  private async createCheckout(workspaceId: WorkspaceId, email: string, target: string, price: string, yearly: boolean, returnPath?: string) {
+    return this.withLease(workspaceId, async (row) => {
+      const customer = await this.customerFor(row, email)
       const subscriptions = await this.stripe.subscriptions.list({ customer, status: 'all', limit: 100 })
       if (subscriptions.has_more) throw new DomainError('Contact support to manage your subscriptions')
       if (subscriptions.data.some(s => !terminal.has(s.status))) return this.createPortal(customer)
@@ -166,7 +168,7 @@ export class BillingService {
       for (const matching of open.data.filter(s => s.mode === 'subscription' && s.metadata?.target === target && s.metadata?.yearly === String(yearly) && s.metadata?.usage === USAGE_TERMS && (s.metadata?.returnPath ?? '') === (returnPath ?? '') && s.url)) {
         const lines = await this.stripe.checkout.sessions.listLineItems(matching.id, { limit: 2 })
         if (!lines.has_more && lines.data.length === 1 && lines.data[0].price?.id === price && lines.data[0].quantity === 1) {
-          await this.recordCheckout(this.pool, matching, userId, target, yearly)
+          await this.recordCheckout(this.pool, matching, workspaceId, target, yearly)
           return matching.url!
         }
         await this.stripe.checkout.sessions.expire(matching.id)
@@ -179,19 +181,19 @@ export class BillingService {
         mode: 'subscription', customer, line_items: [{ price, quantity: 1 }], allowed_payment_method_types: ['card'],
         success_url: `${this.cfg.billingOrigin}${returnPath ?? '/settings'}${returnPath?.includes('?') ? '&' : '?'}checkout={CHECKOUT_SESSION_ID}`,
         cancel_url: returnPath ? `${this.cfg.billingOrigin}${returnPath}${returnPath.includes('?') ? '&' : '?'}canceled=1` : `${this.cfg.billingOrigin}/pricing?canceled=1`,
-        metadata: { userId, target, yearly: String(yearly), usage: USAGE_TERMS, returnPath: returnPath ?? '' },
-        subscription_data: { metadata: { userId, plan: 'pro', usage: USAGE_TERMS } },
+        metadata: { workspaceId, target, yearly: String(yearly), usage: USAGE_TERMS, returnPath: returnPath ?? '' },
+        subscription_data: { metadata: { workspaceId, plan: 'pro', usage: USAGE_TERMS } },
         custom_text: { submit: { message: USAGE_NOTICE } },
       })
       if (!session.url) throw new Error('Stripe did not return a Checkout URL')
-      await this.recordCheckout(this.pool, session, userId, target, yearly)
+      await this.recordCheckout(this.pool, session, workspaceId, target, yearly)
       return session.url
     })
   }
 
-  private async recordCheckout(db: Queryable, session: Stripe.Checkout.Session, userId: string, target: string, yearly: boolean) {
-    await db.query(`INSERT INTO lb_checkout_sessions(id,user_id,kind,target,yearly)
-      VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO NOTHING`, [session.id, userId, session.mode, target, yearly])
+  private async recordCheckout(db: Queryable, session: Stripe.Checkout.Session, workspaceId: WorkspaceId, target: string, yearly: boolean) {
+    await db.query(`INSERT INTO lb_checkout_sessions(id,workspace_id,kind,target,yearly)
+      VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO NOTHING`, [session.id, workspaceId, session.mode, target, yearly])
   }
 
   private async createPortal(customer: string) {
@@ -202,18 +204,18 @@ export class BillingService {
     return session.url
   }
 
-  async portalUrl(userId: string) {
+  async portalUrl(workspaceId: WorkspaceId) {
     await this.schema.ready()
-    const r = await this.pool.query('SELECT stripe_customer_id,stripe_account_id,stripe_mode FROM "user" WHERE id=$1', [userId])
+    const r = await this.pool.query('SELECT stripe_customer_id,stripe_account_id,stripe_mode FROM lb_workspaces WHERE id=$1', [workspaceId])
     if (!r.rows[0]?.stripe_customer_id) throw new NotFound('No billing account yet')
     await this.assertBinding(r.rows[0])
     return this.createPortal(r.rows[0].stripe_customer_id)
   }
 
-  async subscriptionOf(userId: string) {
+  async subscriptionOf(workspaceId: WorkspaceId) {
     await this.schema.ready()
     const r = await this.pool.query(`SELECT stripe_customer_id, stripe_subscription_id, stripe_status, stripe_interval,
-      stripe_paid_until, stripe_cancel_at_period_end FROM "user" WHERE id=$1`, [userId])
+      stripe_paid_until, stripe_cancel_at_period_end FROM lb_workspaces WHERE id=$1`, [workspaceId])
     const row = r.rows[0]
     return {
       hasCustomer: !!row?.stripe_customer_id, id: row?.stripe_subscription_id as string | null,
@@ -223,6 +225,7 @@ export class BillingService {
     }
   }
 
+  /** For anyone in the workspace that paid: the page they return to may show another one. */
   async checkoutStatus(userId: string, sessionId: string): Promise<{
     status: 'pending' | 'complete' | 'failed'
     kind: 'subscription' | 'payment'
@@ -230,7 +233,7 @@ export class BillingService {
     yearly: boolean
   }> {
     await this.schema.ready()
-    const r = await this.pool.query('SELECT status, kind, target, yearly FROM lb_checkout_sessions WHERE id=$1 AND user_id=$2', [sessionId, userId])
+    const r = await this.pool.query('SELECT status, kind, target, yearly FROM lb_checkout_sessions WHERE id=$1 AND workspace_id IN (SELECT workspace_id FROM lb_workspace_members WHERE user_id=$2)', [sessionId, userId])
     if (!r.rows[0]) throw new NotFound('Payment not found')
     return {
       status: r.rows[0].status,
@@ -259,16 +262,16 @@ export class BillingService {
     const customer = idOf(object.customer)
     if (!customer) return false
     await this.schema.ready()
-    const account = await this.pool.query('SELECT id FROM "user" WHERE stripe_customer_id=$1', [customer])
+    const account = await this.pool.query('SELECT id FROM lb_workspaces WHERE stripe_customer_id=$1', [customer])
     if (!account.rows[0]) return false
-    return this.withUser(account.rows[0].id, async (row) => {
+    return this.withLease(account.rows[0].id, async (row) => {
       await this.assertBinding(row)
       if ((await this.pool.query('SELECT 1 FROM lb_billing_events WHERE id=$1', [evt.id])).rowCount) return false
       // Everything Stripe has to say is read first; the writes then commit in one short transaction.
       let paid: { session: Stripe.Checkout.Session; target: string; failed: boolean; pack?: PackPayment } | undefined
       if (checkout) {
         const session = await this.stripe.checkout.sessions.retrieve(object.id)
-        if (idOf(session.customer) !== customer || session.metadata?.userId !== row.id) throw new DomainError('Payment customer mismatch')
+        if (idOf(session.customer) !== customer || session.metadata?.workspaceId !== row.id) throw new DomainError('Payment customer mismatch')
         const target = session.metadata?.target
         if (!target) throw new DomainError('Missing payment product')
         const failed = session.status === 'expired' || (evt.type === 'checkout.session.async_payment_failed' && session.payment_status !== 'paid')
@@ -277,12 +280,12 @@ export class BillingService {
       }
       const coverage = subscription || checkout ? await this.subscriptionState(row) : undefined
       const pending = await this.pool.query(`SELECT id FROM lb_checkout_sessions
-        WHERE user_id=$1 AND kind='subscription' AND status='pending' ORDER BY created_at DESC, rowid DESC LIMIT 20`, [row.id])
+        WHERE workspace_id=$1 AND kind='subscription' AND status='pending' ORDER BY created_at DESC, rowid DESC LIMIT 20`, [row.id])
       const sessions: Stripe.Checkout.Session[] = []
       for (const candidate of pending.rows) sessions.push(await this.stripe.checkout.sessions.retrieve(candidate.id))
       return this.transaction(async db => {
         // What the Stripe reads were judged against must still hold (a refund can revoke Pro meanwhile).
-        const fresh = (await db.query('SELECT * FROM "user" WHERE id=$1', [row.id])).rows[0]
+        const fresh = (await db.query('SELECT * FROM lb_workspaces WHERE id=$1', [row.id])).rows[0]
         const revoked = await this.revokedSubscriptions(db, row.id)
         if (!fresh || SNAPSHOT.some(k => fresh[k] !== row[k]) || (coverage && revoked.join() !== coverage.revoked.join()))
           throw new Error('Billing state changed while reading Stripe; retry')
@@ -295,24 +298,24 @@ export class BillingService {
         }
         if (coverage?.sub) {
           const { sub, start, end, renewed } = coverage
-          await db.query(`UPDATE "user" SET plan='pro', plan_since=coalesce(plan_since,${NOW}),
+          await db.query(`UPDATE lb_workspaces SET plan='pro', plan_since=coalesce(plan_since,${NOW}),
             stripe_subscription_id=$2, stripe_status=$3, stripe_interval=$4, stripe_paid_start=$5,
             stripe_paid_until=$6, stripe_cancel_at_period_end=$7,stripe_entitlement_revoked_at=null WHERE id=$1 AND plan<>'business'`,
           [row.id, sub.id, sub.status, sub.items.data[0].price.recurring?.interval ?? null, start, end, sub.cancel_at_period_end || !!sub.cancel_at])
-          if (renewed) await db.query(`UPDATE "user" SET stripe_renewed_at=coalesce(stripe_renewed_at,${NOW}) WHERE id=$1`, [row.id])
+          if (renewed) await db.query(`UPDATE lb_workspaces SET stripe_renewed_at=coalesce(stripe_renewed_at,${NOW}) WHERE id=$1`, [row.id])
           // Agreed to at checkout. Never over a choice already made, "off" included.
           if (sub.metadata?.usage === USAGE_TERMS)
-            await db.query('UPDATE "user" SET spend_limit=$2 WHERE id=$1 AND spend_limit IS NULL', [row.id, OVERAGE_DEFAULT_LIMIT])
+            await db.query('UPDATE lb_workspaces SET spend_limit=$2 WHERE id=$1 AND spend_limit IS NULL', [row.id, OVERAGE_DEFAULT_LIMIT])
         }
         for (const session of sessions) {
-          const current = await db.query('SELECT stripe_subscription_id, stripe_paid_until FROM "user" WHERE id=$1', [row.id])
+          const current = await db.query('SELECT stripe_subscription_id, stripe_paid_until FROM lb_workspaces WHERE id=$1', [row.id])
           if (session.status === 'complete' && session.payment_status === 'paid'
             && idOf(session.subscription) === current.rows[0].stripe_subscription_id
             && current.rows[0].stripe_paid_until && date(current.rows[0].stripe_paid_until)! > new Date())
             await db.query("UPDATE lb_checkout_sessions SET status='complete' WHERE id=$1", [session.id])
         }
-        await db.query(`INSERT INTO lb_billing_sync(user_id) VALUES($1)
-          ON CONFLICT(user_id) DO UPDATE SET version=lb_billing_sync.version+1,updated_at=${NOW}`, [row.id])
+        await db.query(`INSERT INTO lb_billing_sync(workspace_id) VALUES($1)
+          ON CONFLICT(workspace_id) DO UPDATE SET version=lb_billing_sync.version+1,updated_at=${NOW}`, [row.id])
         return true
       })
     }).then(async changed => {
@@ -324,16 +327,16 @@ export class BillingService {
     })
   }
 
-  async retrySync(userId?: string) {
+  async retrySync(workspaceId?: string) {
     await this.schema.ready()
-    const pending = await this.pool.query(`SELECT user_id,version FROM lb_billing_sync
-      WHERE ($1 IS NULL OR user_id=$1) ORDER BY updated_at LIMIT 100`, [userId ?? null])
+    const pending = await this.pool.query(`SELECT workspace_id,version FROM lb_billing_sync
+      WHERE ($1 IS NULL OR workspace_id=$1) ORDER BY updated_at LIMIT 100`, [workspaceId ?? null])
     for (const row of pending.rows) {
       try {
         await this.queues.refreshPriorities()
-        await this.pool.query('DELETE FROM lb_billing_sync WHERE user_id=$1 AND version=$2', [row.user_id, row.version])
+        await this.pool.query('DELETE FROM lb_billing_sync WHERE workspace_id=$1 AND version=$2', [row.workspace_id, row.version])
       } catch {
-        await this.pool.query(`UPDATE lb_billing_sync SET attempts=attempts+1,updated_at=${NOW} WHERE user_id=$1`, [row.user_id])
+        await this.pool.query(`UPDATE lb_billing_sync SET attempts=attempts+1,updated_at=${NOW} WHERE workspace_id=$1`, [row.workspace_id])
         this.log.warn('Entitlement synchronization pending; durable retry scheduled')
       }
     }
@@ -359,24 +362,24 @@ export class BillingService {
   }
 
   /** The pack's credits, inside the caller's transaction. */
-  private async grantPack(db: PoolClient, userId: string, session: Stripe.Checkout.Session, { pack, paymentIntentId, chargeId, facts }: PackPayment) {
-    await walletReady(db, userId)
-    const inserted = await db.query(`INSERT INTO lb_credit_grants(user_id,credits,source,amount_usd,ref,note,
+  private async grantPack(db: PoolClient, workspaceId: WorkspaceId, session: Stripe.Checkout.Session, { pack, paymentIntentId, chargeId, facts }: PackPayment) {
+    await walletReady(db, workspaceId)
+    const inserted = await db.query(`INSERT INTO lb_credit_grants(workspace_id,credits,source,amount_usd,ref,note,
       stripe_payment_intent_id,stripe_charge_id,stripe_account_id,stripe_mode)
       VALUES($1,$2,'purchase',$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING id`,
-    [userId, pack.credits, facts.charge.amount / 100, session.id, `pack ${pack.id}`, paymentIntentId, chargeId, this.cfg.env.STRIPE_ACCOUNT_ID, this.cfg.env.STRIPE_MODE])
-    if (inserted.rowCount) await addWalletGrant(db, userId, inserted.rows[0].id, pack.credits, 'purchase')
+    [workspaceId, pack.credits, facts.charge.amount / 100, session.id, `pack ${pack.id}`, paymentIntentId, chargeId, this.cfg.env.STRIPE_ACCOUNT_ID, this.cfg.env.STRIPE_MODE])
+    if (inserted.rowCount) await addWalletGrant(db, workspaceId, inserted.rows[0].id, pack.credits, 'purchase')
     // Refund may have reached Stripe before the paid Checkout webhook. No refunded credit is exposed.
-    await this.refundService.applyPackFacts(db, userId, facts)
+    await this.refundService.applyPackFacts(db, workspaceId, facts)
     await db.query("UPDATE lb_checkout_sessions SET status='complete' WHERE id=$1", [session.id])
   }
 
-  private async revokedSubscriptions(db: Queryable, userId: string): Promise<string[]> {
-    const r = await db.query('SELECT subscription_id FROM lb_subscription_revocations WHERE user_id=$1 ORDER BY subscription_id', [userId])
+  private async revokedSubscriptions(db: Queryable, workspaceId: WorkspaceId): Promise<string[]> {
+    const r = await db.query('SELECT subscription_id FROM lb_subscription_revocations WHERE workspace_id=$1 ORDER BY subscription_id', [workspaceId])
     return r.rows.map(x => x.subscription_id)
   }
 
-  /** Which subscription covers the user and for what paid period, judged from Stripe. Network only. */
+  /** Which subscription covers the workspace and for what paid period, judged from Stripe. Network only. */
   private async subscriptionState(row: Record<string, any>) {
     const revokedList = await this.revokedSubscriptions(this.pool, row.id)
     const subscriptions = await this.stripe.subscriptions.list({ customer: row.stripe_customer_id, status: 'all', limit: 100 })

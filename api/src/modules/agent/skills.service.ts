@@ -1,3 +1,4 @@
+import { inMemberWorkspace } from '../workspaces/workspaces.service'
 import { Injectable } from '../../di'
 import type { SkillCatalogueItem } from '@lovbase/core/skills'
 import { DomainError, NotFound } from '../../common/errors'
@@ -106,7 +107,7 @@ export class SkillsService {
 
   private async authorize(ctx: ProjectCtx) {
     await this.schema.ready()
-    const result = await this.pool.query('SELECT 1 FROM lb_projects WHERE id=$1 AND owner_id=$2', [ctx.project.id, ctx.user.id])
+    const result = await this.pool.query(`SELECT 1 FROM lb_projects p WHERE p.id=$1 AND ${inMemberWorkspace('p', '$2')}`, [ctx.project.id, ctx.user.id])
     if (!result.rowCount) throw new NotFound('Project not found')
   }
 

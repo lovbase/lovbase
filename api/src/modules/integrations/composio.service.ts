@@ -3,6 +3,7 @@ import { Logger } from '../../common/logger'
 import { AuthScheme, Composio, SessionPreset } from '@composio/core'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
+import { personalWorkspace } from '../workspaces/workspace.types'
 import { ConfigService } from '../../config/config.service'
 import { DomainError } from '../../common/errors'
 import { InjectPool, type Pool } from '../../database/pool.provider'
@@ -94,7 +95,8 @@ export class ComposioService {
 
   /**
    * Reconcile paid Composio usage. The SDK exposes exact project dollars and user-scoped quantities;
-   * the latter are used to allocate the former without retaining provider payloads.
+   * the latter are used to allocate the former without retaining provider payloads. Connections are
+   * a person's own, whatever workspace they use them in, so their personal workspace is charged.
    */
   async reconcileUsage() {
     if (!this.meteringEnabled || !this.enabled || this.cfg.env.COMPOSIO_PLAN !== 'pro') return
@@ -128,8 +130,8 @@ export class ComposioService {
         const already = Number(previous.rows[0]?.charged_credits ?? 0)
         const previousUsd = Number(previous.rows[0]?.allocated_usd ?? 0)
         const delta = Math.max(0, targetCredits - already)
-        if (delta && await this.credits!.charge(row.user_id, {
-          kind: 'composio', idempotencyKey: `composio:${from.toISOString()}:${row.user_id}:${targetCredits}`,
+        if (delta && await this.credits!.charge(personalWorkspace(row.user_id), {
+          userId: row.user_id, kind: 'composio', idempotencyKey: `composio:${from.toISOString()}:${row.user_id}:${targetCredits}`,
           credits: delta, costUsd: Math.max(0, allocatedUsd - previousUsd), note: 'Composio usage reconciliation',
         })) {
           await this.pool!.query(`INSERT INTO lb_composio_reconciliations

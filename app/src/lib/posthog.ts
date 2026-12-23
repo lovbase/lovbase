@@ -67,8 +67,10 @@ export function resetIdentity() {
  * rides along on events it sends itself ($pageleave). Registering the address on every navigation
  * fixes those too, instead of only the pageview we send here.
  */
-export function pageview(path: string) {
+export function pageview(address: string) {
   if (!started || typeof window === 'undefined') return
+  // An invitation's address is the invitation itself.
+  const path = address.replace(/^\/invite\/.*/, '/invite')
   const url = window.location.origin + path
   try { posthog.register({ $current_url: url, $pathname: path }) } catch { /* keep going */ }
   posthog.capture('$pageview', { $current_url: url, $pathname: path, path })
@@ -110,6 +112,9 @@ export type LovbaseEvent =
   | 'billing_checkout_canceled'
   | 'billing_interval_changed'
   | 'spend_limit_changed'
+  | 'workspace_created'
+  | 'workspace_invite_created'
+  | 'workspace_joined'
 
 export function track(event: LovbaseEvent, props: Record<string, unknown> = {}) {
   if (started) posthog.capture(event, props)

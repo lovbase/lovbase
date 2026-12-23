@@ -1,3 +1,4 @@
+import { addPerson } from './fixtures/person'
 import 'reflect-metadata'
 import { describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -17,7 +18,7 @@ describe('the free tier', () => {
   async function account(plan = 'free') {
     await schema.ready()
     const id = 'free-' + randomUUID()
-    await pool.query('INSERT INTO "user"(id,name,email,plan) VALUES($1,$1,$2,$3)', [id, id + '@test.invalid', plan])
+    await addPerson(pool, id, { plan })
     return id
   }
   const spent = async () => (await credits.freeBudget()).spentUsd
@@ -35,10 +36,10 @@ describe('the free tier', () => {
   test('the welcome is for new accounts: not one already building, nor one in debt', async () => {
     const used = await account(), owes = await account()
     await credits.charge(used, { kind: 'message', idempotencyKey: 'w:' + used, credits: 1, costUsd: 0.001 })
-    await pool.query('UPDATE "user" SET credit_debt = 10 WHERE id = $1', [owes])
+    await pool.query('UPDATE lb_workspaces SET credit_debt = 10 WHERE id = $1', [owes])
     await credits.ensureWelcome(used)
     await credits.ensureWelcome(owes)
-    const welcomes = await pool.query("SELECT count(*) AS n FROM lb_credit_grants WHERE source = 'welcome' AND user_id IN ($1, $2)", [used, owes])
+    const welcomes = await pool.query("SELECT count(*) AS n FROM lb_credit_grants WHERE source = 'welcome' AND workspace_id IN ($1, $2)", [used, owes])
     expect(Number(welcomes.rows[0].n)).toBe(0)
   })
 
@@ -79,7 +80,7 @@ describe('the free tier', () => {
     const user = await account(), runId = 'run-' + randomUUID()
     const charge = { credits: 1, raw: 0.4, costUsd: 0.003, tier: 'fast' as const }
     const project = 'p' + randomUUID().replace(/-/g, '').slice(0, 20)
-    await pool.query("INSERT INTO lb_projects(id, owner_id, ir) VALUES ($1, $2, '{}')", [project, user])
+    await pool.query("INSERT INTO lb_projects(id, workspace_id, ir) VALUES ($1, $2, '{}')", [project, user])
     const charged: number[] = []
     for (let i = 0; i < 5; i++) {
       const id = randomUUID()

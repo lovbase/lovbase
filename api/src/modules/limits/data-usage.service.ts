@@ -1,3 +1,4 @@
+import type { WorkspaceId } from '../workspaces/workspace.types'
 import { Injectable, Optional, type OnApplicationShutdown } from '../../di'
 import { CREDIT_COST_USD, dataApiExceeded, dataApiOverageCredits, dataApiPeriod, effectivePlan, type DataApiUsage } from '@lovbase/core/billing'
 import { planOf, type DataApiAllowance } from '@lovbase/core/plans'
@@ -49,7 +50,7 @@ const LABEL: Record<keyof DataApiAllowance, string> = {
  */
 @Injectable()
 export class DataUsageService implements OnApplicationShutdown {
-  private pending = new Map<string, { userId: string; period: string; usage: DataApiUsage }>()
+  private pending = new Map<string, { workspaceId: WorkspaceId; period: string; usage: DataApiUsage }>()
   private flushedAt = Date.now()
   private flushing: Promise<void> | null = null
   private readonly verdicts = new Map<string, { at: number; period: string; refused: keyof DataApiAllowance | null }>()
@@ -66,17 +67,17 @@ export class DataUsageService implements OnApplicationShutdown {
   }
 
   /** Refuses the call when the month's allowance is used up and nothing is left to pay past it. */
-  async assertWithin(userId: string, now = new Date()) {
+  async assertWithin(workspaceId: WorkspaceId, now = new Date()) {
     if (!this.enforced) return
     const period = dataApiPeriod(now)
-    let v = this.verdicts.get(userId)
+    let v = this.verdicts.get(workspaceId)
     if (!v || v.period !== period || now.getTime() - v.at > CHECK_MS) {
-      const month = await this.month(userId, period)
+      const month = await this.month(workspaceId, period)
       const exceeded = dataApiExceeded(month.used, month.allowed)
-      const refused = exceeded && !(await this.payOverage(userId, period, month)) ? exceeded : null
+      const refused = exceeded && !(await this.payOverage(workspaceId, period, month)) ? exceeded : null
       v = { at: now.getTime(), period, refused }
-      this.verdicts.delete(userId)
-      this.verdicts.set(userId, v)
+      this.verdicts.delete(workspaceId)
+      this.verdicts.set(workspaceId, v)
       if (this.verdicts.size > MAX_VERDICTS) this.verdicts.delete(this.verdicts.keys().next().value!)
     }
     if (v.refused)
@@ -88,9 +89,9 @@ export class DataUsageService implements OnApplicationShutdown {
    * account can keep going: it has credits left, or room under its spending limit. The last charge
    * may go a little past both, like an agent turn does, bounded by one verdict's worth of traffic.
    */
-  private async payOverage(userId: string, period: string, month: { used: DataApiUsage; allowed: DataApiAllowance; billed: number }) {
+  private async payOverage(workspaceId: WorkspaceId, period: string, month: { used: DataApiUsage; allowed: DataApiAllowance; billed: number }) {
     if (!this.credits) return false
-    const balance = await this.credits.balanceOf(userId)
+    const balance = await this.credits.balanceOf(workspaceId)
     if (balance.left <= 0 && balance.overage.appsLeft <= 0) return false
     const owed = dataApiOverageCredits(month.used, month.allowed)
     if (owed <= month.billed) return true
@@ -98,35 +99,35 @@ export class DataUsageService implements OnApplicationShutdown {
     // row may not exist yet when all of the month's use is still in this process's memory.
     await this.flush()
     const claimed = await this.pool.query(
-      'UPDATE lb_data_usage SET billed_credits = $3 WHERE user_id = $1 AND period = $2 AND billed_credits = $4 RETURNING user_id',
-      [userId, period, owed, month.billed])
+      'UPDATE lb_data_usage SET billed_credits = $3 WHERE workspace_id = $1 AND period = $2 AND billed_credits = $4 RETURNING workspace_id',
+      [workspaceId, period, owed, month.billed])
     if (!claimed.rowCount) return true
-    const charged = await this.credits.charge(userId, {
-      kind: 'data_api', credits: owed - month.billed, idempotencyKey: `data:${userId}:${period}:${owed}`, note: period,
+    const charged = await this.credits.charge(workspaceId, {
+      kind: 'data_api', credits: owed - month.billed, idempotencyKey: `data:${workspaceId}:${period}:${owed}`, note: period,
       costUsd: (owed - month.billed) * CREDIT_COST_USD,
     })
     if (!charged) {
       // Not in the ledger: give the claim back so the next verdict charges it.
-      await this.pool.query('UPDATE lb_data_usage SET billed_credits = $3 WHERE user_id = $1 AND period = $2 AND billed_credits = $4',
-        [userId, period, month.billed, owed])
+      await this.pool.query('UPDATE lb_data_usage SET billed_credits = $3 WHERE workspace_id = $1 AND period = $2 AND billed_credits = $4',
+        [workspaceId, period, month.billed, owed])
     }
     return true
   }
 
   /** One call, and the rows it touched. A call that failed still counts as a request. */
-  async record(userId: string, rows: RowUsage | undefined, now = new Date()) {
+  async record(workspaceId: WorkspaceId, rows: RowUsage | undefined, now = new Date()) {
     const period = dataApiPeriod(now)
-    const key = `${userId} ${period}`
-    const entry = this.pending.get(key) ?? { userId, period, usage: ZERO }
+    const key = `${workspaceId} ${period}`
+    const entry = this.pending.get(key) ?? { workspaceId, period, usage: ZERO }
     entry.usage = add(entry.usage, { requests: 1, rowsRead: rows?.rowsRead ?? 0, rowsWritten: rows?.rowsWritten ?? 0 })
     this.pending.set(key, entry)
     if (now.getTime() - this.flushedAt >= FLUSH_MS) await this.flush()
   }
 
   /** This month so far, and what the plan allows: for the settings page. */
-  async usage(userId: string, now = new Date()) {
+  async usage(workspaceId: WorkspaceId, now = new Date()) {
     const period = dataApiPeriod(now)
-    return { period, enforced: this.enforced, ...(await this.month(userId, period)) }
+    return { period, enforced: this.enforced, ...(await this.month(workspaceId, period)) }
   }
 
   /**
@@ -145,18 +146,18 @@ export class DataUsageService implements OnApplicationShutdown {
       for (const e of batch) {
         try {
           await this.pool.query(
-            `INSERT INTO lb_data_usage(user_id, period, requests, rows_read, rows_written) VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (user_id, period) DO UPDATE SET
+            `INSERT INTO lb_data_usage(workspace_id, period, requests, rows_read, rows_written) VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (workspace_id, period) DO UPDATE SET
                requests = lb_data_usage.requests + excluded.requests,
                rows_read = lb_data_usage.rows_read + excluded.rows_read,
                rows_written = lb_data_usage.rows_written + excluded.rows_written,
                updated_at = ${NOW}`,
-            [e.userId, e.period, e.usage.requests, e.usage.rowsRead, e.usage.rowsWritten],
+            [e.workspaceId, e.period, e.usage.requests, e.usage.rowsRead, e.usage.rowsWritten],
           )
         } catch (err) {
           if (/FOREIGN KEY/i.test(String((err as Error).message))) continue
-          log.warn(`data usage for ${e.userId} not saved yet`, err)
-          const key = `${e.userId} ${e.period}`
+          log.warn(`data usage for ${e.workspaceId} not saved yet`, err)
+          const key = `${e.workspaceId} ${e.period}`
           const later = this.pending.get(key)
           this.pending.set(key, { ...e, usage: later ? add(later.usage, e.usage) : e.usage })
         }
@@ -170,21 +171,21 @@ export class DataUsageService implements OnApplicationShutdown {
   }
 
   /** Stored usage plus what this process has not saved yet, against the owner's plan. */
-  private async month(userId: string, period: string) {
+  private async month(workspaceId: WorkspaceId, period: string) {
     await this.schema.ready()
     const r = await this.pool.query(
       `SELECT u.plan, u.stripe_subscription_id, u.stripe_paid_until, u.stripe_paid_start,
               d.requests, d.rows_read, d.rows_written, d.billed_credits
-         FROM "user" u LEFT JOIN lb_data_usage d ON d.user_id = u.id AND d.period = $2
+         FROM lb_workspaces u LEFT JOIN lb_data_usage d ON d.workspace_id = u.id AND d.period = $2
         WHERE u.id = $1`,
-      [userId, period],
+      [workspaceId, period],
     )
     const row = r.rows[0]
     if (!row) throw new NotFound('Account not found')
     const stored: DataApiUsage = {
       requests: Number(row.requests ?? 0), rowsRead: Number(row.rows_read ?? 0), rowsWritten: Number(row.rows_written ?? 0),
     }
-    const unsaved = this.pending.get(`${userId} ${period}`)?.usage ?? ZERO
+    const unsaved = this.pending.get(`${workspaceId} ${period}`)?.usage ?? ZERO
     return { used: add(stored, unsaved), allowed: planOf(effectivePlan(row)).dataApi, billed: Number(row.billed_credits ?? 0) }
   }
 }

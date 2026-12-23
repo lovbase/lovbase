@@ -52,7 +52,7 @@ export const createProjectFromTemplate = createServerFn({ method: 'POST' })
   .validator(remixInput)
   .handler(async ({ data }) => {
     const { user } = await requireUser()
-    return (await svc(TemplatesService)).create(user.id, data)
+    return (await svc(TemplatesService)).create({ userId: user.id, workspaceId: user.workspace.id }, data)
   })
 
 // ── Community templates ──
@@ -76,7 +76,7 @@ export const useCommunityTemplate = createServerFn({ method: 'POST' })
   .validator(z.object({ id: z.string().min(1).max(40), name: z.string().trim().min(1).max(80), requestId: z.string().uuid() }))
   .handler(async ({ data }) => {
     const { user } = await requireUser()
-    return (await svc(CommunityTemplatesService)).use(user.id, data.id, data.name, data.requestId)
+    return (await svc(CommunityTemplatesService)).use({ userId: user.id, workspaceId: user.workspace.id }, data.id, data.name, data.requestId)
   })
 
 /**

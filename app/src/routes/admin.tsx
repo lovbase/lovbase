@@ -1,9 +1,10 @@
 import { Fragment, useState } from 'react'
 import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
-import { adminGrantCredits, adminInterest, adminOverview, adminSetAdmin, adminSetPlan, getProjects, usageDetail } from '../functions'
+import { adminGrantCredits, adminInterest, adminOverview, adminSetAdmin, adminSetPlan, adminUsage, getProjects } from '../functions'
 import { PLANS, PLAN_IDS, planOf, type Plan } from '@lovbase/core/plans'
 import { Sidebar } from '../components/Sidebar'
+import { memberCount } from '../components/WorkspaceSwitcher'
 import { Switch } from '@/components/ui/switch'
 import { useDialogs } from '../components/Dialogs'
 import { useI18n } from '../lib/i18n'
@@ -28,7 +29,7 @@ type AdminTab = (typeof ADMIN_TABS)[number]['id']
 export const Route = createFileRoute('/admin')({
   loader: async () => {
     const [a, p, i, refunds] = await Promise.all([adminOverview(), getProjects(), adminInterest(), adminRefunds()])
-    return { ...a, projects: p.projects, folders: p.folders, limit: p.limit, interest: i, refunds }
+    return { ...a, workspaces: p.workspaces, projects: p.projects, folders: p.folders, limit: p.limit, interest: i, refunds }
   },
   validateSearch: (s: Record<string, unknown>): { tab?: AdminTab } =>
     ADMIN_TABS.some((x) => x.id === s.tab) ? { tab: s.tab as AdminTab } : {},
@@ -45,7 +46,7 @@ function Admin() {
   const setPlan = useServerFn(adminSetPlan)
   const setAdmin = useServerFn(adminSetAdmin)
   const grant = useServerFn(adminGrantCredits)
-  const detail = useServerFn(usageDetail)
+  const detail = useServerFn(adminUsage)
   const [open, setOpen] = useState<string | null>(null)
   const [rows, setRows] = useState<{ day: string; kind: string; credits: number; turns: number }[]>([])
 
@@ -70,20 +71,20 @@ function Admin() {
       label: t('refund.reason', 'Review reason'), description: t('admin.grant.reason', 'Describe the adjustment. For a refund correction, include the Stripe refund ID and what you verified.') })
     if (!reason?.trim()) return
     try {
-      await grant({ data: { userId: a.id, amount, note: reason.trim() } })
+      await grant({ data: { workspaceId: a.id, amount, note: reason.trim() } })
       router.invalidate()
     } catch (e) { dialogs.alert({ title: t('admin.grant.failed', 'Grant failed'), description: e instanceof Error ? e.message : String(e) }) }
   }
 
-  async function inspect(userId: string) {
-    if (open === userId) { setOpen(null); return }
-    setOpen(userId); setRows([])
-    try { const r = await detail({ data: { userId, days: 30 } }); setRows(r.rows) } catch { /* shown as empty */ }
+  async function inspect(workspaceId: string) {
+    if (open === workspaceId) { setOpen(null); return }
+    setOpen(workspaceId); setRows([])
+    try { setRows(await detail({ data: { workspaceId } })) } catch { /* shown as empty */ }
   }
 
   return (
     <div className="min-h-screen bg-ink text-fg antialiased flex">
-      <Sidebar user={d.user} credits={(d as any).credits} projects={d.projects} folders={d.folders} used={d.projects.length} limit={d.limit} active="admin" />
+      <Sidebar user={d.user} workspaces={d.workspaces} credits={(d as any).credits} projects={d.projects} folders={d.folders} used={d.projects.length} limit={d.limit} active="admin" />
       <main className="flex-1 min-w-0 m-2 sm:ml-0 panel-card flex flex-col overflow-hidden">
         <div data-page-scroll="admin" className="max-w-5xl mx-auto w-full px-4 sm:px-8 pt-16 sm:pt-4 pb-16 space-y-8 overflow-y-auto">
           <div>
@@ -120,7 +121,7 @@ function Admin() {
                 </thead>
                 <tbody>
                   {d.top.map((u) => (
-                    <tr key={u.userId} className="border-b border-edge/60 last:border-0">
+                    <tr key={u.workspaceId} className="border-b border-edge/60 last:border-0">
                       <td className="px-5 py-2.5">{u.name || u.email}</td>
                       <td className="px-3 py-2.5 text-fg-mid">{planOf(u.plan).name}</td>
                       <td className="px-3 py-2.5 tabular-nums font-medium">{u.credits}</td>
@@ -201,7 +202,7 @@ function Admin() {
                   <tr key={a.id} className="border-b border-edge/60 last:border-0">
                     <td className="px-5 py-2.5">
                       <button onClick={() => inspect(a.id)} className="text-left cursor-pointer hover:text-fg">
-                        <div className="font-medium">{a.name || '—'}</div><div className="text-fg-dim text-[12px]">{a.email}</div>
+                        <div className="font-medium">{a.workspace || a.name || '—'}</div><div className="text-fg-dim text-[12px]">{a.email}{a.members > 1 && ` · ${memberCount(a.members, t)}`}</div>
                       </button>
                     </td>
                     <td className="px-3 py-2.5 tabular-nums">{a.projects}</td>
@@ -218,14 +219,14 @@ function Admin() {
                     <td className="px-3 py-2.5">
                       <div className="inline-flex rounded-lg border border-edge p-0.5">
                         {PLAN_IDS.map((p) => (
-                          <button key={p} onClick={() => setPlan({ data: { userId: a.id, plan: p as Plan } }).then(() => router.invalidate())}
+                          <button key={p} onClick={() => setPlan({ data: { workspaceId: a.id, plan: p as Plan } }).then(() => router.invalidate())}
                             className={`px-2.5 py-1 rounded-md text-[12px] cursor-pointer ${a.plan === p ? 'bg-fg text-ink' : 'text-fg-mid hover:text-fg'}`}>{PLANS[p].name}</button>
                         ))}
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
-                      <Switch checked={a.isAdmin} disabled={a.id === d.user.id}
-                        onCheckedChange={(v: boolean) => setAdmin({ data: { userId: a.id, isAdmin: v } }).then(() => router.invalidate()).catch((e) => dialogs.alert({ title: t('dialog.error', 'Something went wrong'), description: e.message }))} />
+                      <Switch checked={a.isAdmin} disabled={a.userId === d.user.id}
+                        onCheckedChange={(v: boolean) => setAdmin({ data: { userId: a.userId, isAdmin: v } }).then(() => router.invalidate()).catch((e) => dialogs.alert({ title: t('dialog.error', 'Something went wrong'), description: e.message }))} />
                     </td>
                   </tr>
                   {open === a.id && (

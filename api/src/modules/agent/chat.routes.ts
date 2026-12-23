@@ -93,13 +93,13 @@ export function chatRoutes(c: Container) {
       if (computerId) {
         if (typeof computerId !== 'string' || !await computers.ready(user.id, computerId)) return ctx.json({ error: 'computer_offline' }, 409)
       } else {
-        const cfg = await llm.configFor(user.id, tier)
+        const cfg = await llm.configFor({ userId: user.id, workspaceId: proj.workspace_id }, tier)
         if (!cfg) return ctx.text('No model configured: add your own API key under Settings', 409)
 
         // The gate is "has any budget left", not "can afford this turn": what a turn costs is only
         // knowable once it has run. 402 is the paywall signal the chat UI renders.
         try {
-          await credits.assert(user.id, 'message')
+          await credits.assert(proj.workspace_id, 'message')
         } catch (err) {
           if (err instanceof OutOfCredits) return ctx.json({ error: 'out_of_credits', reason: err.reason, balance: err.balance }, 402)
           throw err

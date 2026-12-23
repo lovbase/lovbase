@@ -6,7 +6,7 @@ export const chatCreditBalance = createServerFn({ method: 'POST' })
   .validator((d: { projectId: string }) => d)
   .handler(async ({ data }) => {
     const { user } = await requireProject(data.projectId)
-    const { left, overage } = await (await svc(CreditsService)).balanceOf(user.id)
+    const { left, overage } = await (await svc(CreditsService)).balanceOf(user.workspace.id)
     return left + overage.left
   })
 

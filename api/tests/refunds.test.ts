@@ -1,3 +1,4 @@
+import { addPerson } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -68,9 +69,7 @@ afterAll(async () => { await pool.end() })
 const event = (type: string, id: string, eventId = `evt_${randomUUID()}`) => ({ id: eventId, livemode: false, type, data: { object: { id } } }) as Stripe.Event
 async function user() {
   const id = randomUUID()
-  await pool.query(`INSERT INTO "user"(id,name,email,stripe_customer_id,stripe_account_id,stripe_mode)
-    VALUES($1,$1,$2,$3,'acct_refunds','test')`, [id, `${id}@test.invalid`, `cus_${id}`])
-  return id
+  return addPerson(pool, id, { stripe_customer_id: `cus_${id}`, stripe_account_id: 'acct_refunds', stripe_mode: 'test' })
 }
 function charge(userId: string, amount = 1000) {
   const id = `ch_${randomUUID()}`
@@ -79,7 +78,7 @@ function charge(userId: string, amount = 1000) {
 }
 async function pack(userId: string, beforePaid?: (c: any) => void | Promise<void>) {
   const c = charge(userId)
-  const s = { id: `cs_${randomUUID()}`, customer: c.customer, payment_intent: c.payment_intent, mode: 'payment', status: 'complete', payment_status: 'paid', amount_total: 1000, currency: 'usd', price: 'price_small', metadata: { userId, target: 'small', yearly: 'false' } }
+  const s = { id: `cs_${randomUUID()}`, customer: c.customer, payment_intent: c.payment_intent, mode: 'payment', status: 'complete', payment_status: 'paid', amount_total: 1000, currency: 'usd', price: 'price_small', metadata: { workspaceId: userId, target: 'small', yearly: 'false' } }
   sessions.set(s.id, s)
   await beforePaid?.(c)
   await billing.apply({ ...event('checkout.session.completed', s.id), data: { object: s } } as any)
@@ -88,7 +87,7 @@ async function pack(userId: string, beforePaid?: (c: any) => void | Promise<void
 /** A pack bought at the first price list: 200 credits for $10, so a refund does not divide evenly. */
 async function legacyPack(userId: string) {
   const c = charge(userId)
-  const r = await pool.query(`INSERT INTO lb_credit_grants(user_id,credits,source,amount_usd,ref,stripe_payment_intent_id,stripe_charge_id,stripe_account_id,stripe_mode)
+  const r = await pool.query(`INSERT INTO lb_credit_grants(workspace_id,credits,source,amount_usd,ref,stripe_payment_intent_id,stripe_charge_id,stripe_account_id,stripe_mode)
     VALUES($1,200,'purchase',10,$2,$3,$4,'acct_refunds','test') RETURNING id`, [userId, `cs_${randomUUID()}`, c.payment_intent, c.id])
   const db = await pool.connect()
   try { await walletReady(db, userId); await addWalletGrant(db, userId, r.rows[0].id, 200, 'purchase') } finally { db.release() }
@@ -120,8 +119,8 @@ test('full pack refund revokes all unspent credits without rewriting the grant',
   const u = await user(), c = await pack(u)
   await deliver(refund(c, 1000))
   expect(await credits.balanceOf(u)).toMatchObject({ bonus: 0, debt: 0, lockedPurchased: 0 })
-  expect((await pool.query('SELECT credits FROM lb_credit_grants WHERE user_id=$1', [u])).rows[0].credits).toBe(1000)
-  expect((await pool.query('SELECT revoked_unused_credits FROM lb_credit_reversals WHERE user_id=$1', [u])).rows[0].revoked_unused_credits).toBe(1000)
+  expect((await pool.query('SELECT credits FROM lb_credit_grants WHERE workspace_id=$1', [u])).rows[0].credits).toBe(1000)
+  expect((await pool.query('SELECT revoked_unused_credits FROM lb_credit_reversals WHERE workspace_id=$1', [u])).rows[0].revoked_unused_credits).toBe(1000)
 })
 
 test('used purchase becomes debt; gifts are protected, and later purchases settle debt first', async () => {
@@ -150,7 +149,7 @@ test('cumulative partial refunds use floor and do not double count repeated/olde
   expect((await credits.balanceOf(u)).bonus).toBe(100)
   await deliver(refund(c, 500))
   expect(await credits.balanceOf(u)).toMatchObject({ bonus: 0, debt: 0 })
-  expect((await pool.query('SELECT sum(revoked_unused_credits) AS n FROM lb_credit_reversals WHERE user_id=$1', [u])).rows[0].n).toBe(200)
+  expect((await pool.query('SELECT sum(revoked_unused_credits) AS n FROM lb_credit_reversals WHERE workspace_id=$1', [u])).rows[0].n).toBe(200)
 })
 
 test('refunds pending or failed never revoke; pagination accounts for every successful refund', async () => {
@@ -219,7 +218,7 @@ test('a failed reversal transaction keeps wallet intact, persists refund facts a
     await deliver(r)
     expect((await credits.balanceOf(u)).bonus).toBe(1000)
     expect((await pool.query('SELECT * FROM lb_billing_refunds WHERE stripe_refund_id=$1', [r.id])).rowCount).toBe(1)
-    expect((await pool.query('SELECT * FROM lb_credit_reversals WHERE user_id=$1', [u])).rowCount).toBe(0)
+    expect((await pool.query('SELECT * FROM lb_credit_reversals WHERE workspace_id=$1', [u])).rowCount).toBe(0)
   } finally {
     await pool.query(`DROP TRIGGER refund_fail_${suffix}`)
   }
@@ -264,7 +263,7 @@ test('full Pro invoice refund revokes locally even if remote cancellation and pe
   await due()
   expect(subscriptions.get(s.id).status).toBe('canceled')
   expect(canceled.filter(id => id === s.id)).toHaveLength(1)
-  expect((await pool.query("SELECT * FROM lb_billing_actions WHERE user_id=$1 AND status<>'complete'", [u])).rows).toHaveLength(0)
+  expect((await pool.query("SELECT * FROM lb_billing_actions WHERE workspace_id=$1 AND status<>'complete'", [u])).rows).toHaveLength(0)
 })
 
 test('partial annual Pro refund retains rights until cumulative full invoice refund', async () => {
@@ -279,13 +278,13 @@ test('partial annual Pro refund retains rights until cumulative full invoice ref
 
 test('old subscription refund leaves replacement subscription and manual Business intact', async () => {
   const u = await user(), old = await sub(u), replacement = await sub(u)
-  await pool.query('UPDATE "user" SET stripe_subscription_id=$2 WHERE id=$1', [u, replacement.id])
+  await pool.query('UPDATE lb_workspaces SET stripe_subscription_id=$2 WHERE id=$1', [u, replacement.id])
   await deliver(refund(old.c, 2500))
   expect((await credits.balanceOf(u)).plan).toBe('pro')
   expect(canceled).not.toContain(replacement.id)
   await credits.setPlan(u, 'business')
   await deliver(refund(replacement.c, 2500))
-  expect((await pool.query('SELECT plan FROM "user" WHERE id=$1', [u])).rows[0].plan).toBe('business')
+  expect((await pool.query('SELECT plan FROM lb_workspaces WHERE id=$1', [u])).rows[0].plan).toBe('business')
   expect((await credits.balanceOf(u)).plan).toBe('business')
 })
 
@@ -304,12 +303,12 @@ test('open/won disputes are review-only; lost Pro dispute revokes without invent
 
 test('historical unassociated purchase is reviewed and never deducts protected opening balance', async () => {
   const u = await user(), c = charge(u), r = refund(c, 1000)
-  await pool.query('UPDATE "user" SET credits_bonus=150 WHERE id=$1', [u])
-  await pool.query("INSERT INTO lb_credit_grants(user_id,credits,source,amount_usd,ref) VALUES($1,200,'purchase',10,'legacy_'||$1)", [u])
+  await pool.query('UPDATE lb_workspaces SET credits_bonus=150 WHERE id=$1', [u])
+  await pool.query("INSERT INTO lb_credit_grants(workspace_id,credits,source,amount_usd,ref) VALUES($1,200,'purchase',10,'legacy_'||$1)", [u])
   await deliver(r)
   expect(await credits.balanceOf(u)).toMatchObject({ bonus: 150, debt: 0 })
   const overview = await refunds.overview()
-  expect(overview.historical.some(g => g.user_id === u)).toBe(true)
+  expect(overview.historical.some(g => g.workspace_id === u)).toBe(true)
   expect(overview.actions.some(a => a.status === 'manual_review')).toBe(true)
 })
 
@@ -351,5 +350,5 @@ test('concurrent spending and refunds serialize without negative balances or dup
   const b = await credits.balanceOf(u)
   expect(b.bonus).toBe(0)
   expect([0, 75]).toContain(b.debt)
-  expect((await pool.query('SELECT count(*) AS n FROM lb_credit_reversals WHERE user_id=$1', [u])).rows[0].n).toBe(1)
+  expect((await pool.query('SELECT count(*) AS n FROM lb_credit_reversals WHERE workspace_id=$1', [u])).rows[0].n).toBe(1)
 })

@@ -58,7 +58,7 @@ export class McpToolsService {
     if (!user) throw new Unauthorized()
     const ctx: UserCtx = { user }
     const server = new McpServer({ name: 'lovbase', version: '1.0.0' }, {
-      instructions: 'Use list_projects and get_schema to discover IDs. You act as the signed-in owner. Read files before editing and pass their version. Async tools return taskId: poll get_task. Reuse requestId only for an identical retry. Each project has its own SQLite database: execute_database runs rows and schema changes (CREATE/ALTER/DROP TABLE) directly, and every schema change can be undone by the owner in Lovbase. Project/app deletion and unpublishing are available only in the web app. Agent calls consume the owner’s credits and use their saved conversation.',
+      instructions: 'Use list_projects and get_schema to discover IDs. You act as the signed-in user, in the workspace they last chose in Lovbase. Read files before editing and pass their version. Async tools return taskId: poll get_task. Reuse requestId only for an identical retry. Each project has its own SQLite database: execute_database runs rows and schema changes (CREATE/ALTER/DROP TABLE) directly, and every schema change can be undone by the owner in Lovbase. Project/app deletion and unpublishing are available only in the web app. Agent calls consume the workspace’s usage and use their saved conversation.',
     })
     const add = (name: string, description: string, inputSchema: z.ZodRawShape, outputSchema: z.ZodRawShape, readOnly: boolean,
       run: (args: any) => Promise<Record<string, unknown>>) => {
@@ -88,8 +88,8 @@ export class McpToolsService {
         }
       })
     }
-    add('list_projects','List projects owned by you. No internal credentials are returned.',{}, { projects: z.array(projectOutput) },true,
-      async () => ({ projects: (await this.projects.listFor(userId)).map(p => this.projectData(p)) }))
+    add('list_projects','List the projects of your current workspace. No internal credentials are returned.',{}, { projects: z.array(projectOutput) },true,
+      async () => ({ projects: (await this.projects.listFor(ctx.user.workspace.id)).map(p => this.projectData(p)) }))
     add('get_project','Read project details and applications.',projectInput,{ project: projectOutput, apps: z.array(appOutput) },true,async a => {
       const { project } = await this.access.projectForUser(ctx,a.projectId)
       return { project: this.projectData(project), apps: (await this.apps.list(project.id)).map(app => this.appData(app)) }
@@ -185,8 +185,8 @@ export class McpToolsService {
     }
     let messages: UIMessage[] = []
     if (operation === 'agent') {
-      if (!await this.llm.configFor(ctx.user.id)) throw new DomainError('No model configured; configure a model in Lovbase')
-      await this.credits.assert(ctx.user.id,'message')
+      if (!await this.llm.configFor({ userId: ctx.user.id, workspaceId: ctx.project.workspace_id })) throw new DomainError('No model configured; configure a model in Lovbase')
+      await this.credits.assert(ctx.project.workspace_id,'message')
       messages = [...await this.conversation.getChat(ctx.project.id) as UIMessage[], { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: prompt! }] }]
     }
     const { job, created } = await this.jobs.createTurn({ requestId: key,projectId: ctx.project.id,appId: ctx.app.id,userId: ctx.user.id,

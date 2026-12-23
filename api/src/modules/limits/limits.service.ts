@@ -1,3 +1,4 @@
+import type { WorkspaceId } from '../workspaces/workspace.types'
 import { Injectable, Optional } from '../../di'
 import { randomUUID } from 'node:crypto'
 import { effectivePlan, STORAGE_MONTH_DAYS, storageOverageCredits } from '@lovbase/core/billing'
@@ -19,7 +20,7 @@ export const SOURCE_FILE_BYTES = `CASE WHEN f.value->>'parts' IS NOT NULL THEN C
   WHEN f.value->>'encoding'='base64'
   THEN length(f.value->>'content')*3/4 - (CASE WHEN f.value->>'content' LIKE '%==' THEN 2 WHEN f.value->>'content' LIKE '%=' THEN 1 ELSE 0 END)
   ELSE length(CAST(f.value->>'content' AS BLOB)) END`
-export type StorageScope = { userId: string; projectId?: string; category: string; key: string }
+export type StorageScope = { workspaceId: WorkspaceId; projectId?: string; category: string; key: string }
 
 /** Account-wide entitlements. No caller-supplied plan is trusted. */
 @Injectable()
@@ -34,33 +35,40 @@ export class LimitsService {
   get ratePerMin() {
     return this.cfg.env.WS_RATE_PER_MIN
   }
-  allowRequest(workspaceId: string, cost = 1): boolean {
+  allowRequest(key: string, cost = 1): boolean {
     const now = Date.now(),
       rate = this.ratePerMin
-    const b = this.buckets.get(workspaceId) ?? { tokens: rate, at: now }
+    const b = this.buckets.get(key) ?? { tokens: rate, at: now }
     b.tokens = Math.min(rate, b.tokens + ((now - b.at) / 60000) * rate)
     b.at = now
-    this.buckets.set(workspaceId, b)
+    this.buckets.set(key, b)
     if (b.tokens < cost) return false
     b.tokens -= cost
     return true
   }
-  async plan(userId: string, db: Db = this.pool) {
-    const r = await db.query('SELECT * FROM "user" WHERE id=$1', [userId])
-    if (!r.rows[0]) throw new NotFound('Account not found')
+  async plan(workspaceId: WorkspaceId, db: Db = this.pool) {
+    const r = await db.query('SELECT * FROM lb_workspaces WHERE id=$1', [workspaceId])
+    if (!r.rows[0]) throw new NotFound('Workspace not found')
     return planOf(effectivePlan(r.rows[0]))
   }
-  async owner(projectId: string, db: Db = this.pool): Promise<string> {
-    const r = await db.query('SELECT owner_id FROM lb_projects WHERE id=$1', [projectId])
-    if (!r.rows[0]?.owner_id) throw new NotFound('Project not found')
-    return r.rows[0].owner_id
+  /** Refuses one project too many, inside the transaction that would create it. */
+  async assertNewProject(workspaceId: WorkspaceId, db: Db) {
+    const w = (await db.query('SELECT * FROM lb_workspaces WHERE id=$1', [workspaceId])).rows[0]
+    if (!w) throw new NotFound('Workspace not found')
+    const plan = effectivePlan(w)
+    // The free plan is one per person. Another workspace is somewhere to work once it has a plan.
+    if (plan === 'free' && !w.personal_of) throw new PlanLimit('This workspace needs the Pro plan')
+    const cap = planOf(plan).projects
+    if (cap !== null && (await db.query('SELECT count(*) n FROM lb_projects WHERE workspace_id=$1', [workspaceId])).rows[0].n >= cap)
+      throw new PlanLimit('Project limit reached')
   }
-  /**
-   * Was a per-account advisory lock. The platform database runs one transaction at a time, so a
-   * caller inside a transaction already has the account to itself; kept so call sites stay put.
-   */
-  async lock(_db: Db, _userId: string) {}
-  async transaction<T>(_userId: string, fn: (db: PoolClient) => Promise<T>, inventory = false): Promise<T> {
+  /** The workspace that owns a project and pays for it. */
+  async owner(projectId: string, db: Db = this.pool): Promise<WorkspaceId> {
+    const r = await db.query('SELECT workspace_id FROM lb_projects WHERE id=$1', [projectId])
+    if (!r.rows[0]?.workspace_id) throw new NotFound('Project not found')
+    return r.rows[0].workspace_id
+  }
+  async transaction<T>(_workspaceId: WorkspaceId, fn: (db: PoolClient) => Promise<T>, inventory = false): Promise<T> {
     await this.schema.ready()
     const db = await this.pool.connect()
     try {
@@ -76,12 +84,12 @@ export class LimitsService {
       db.release()
     }
   }
-  async usage(userId: string, db: Db = this.pool) {
-    const plan = await this.plan(userId, db)
+  async usage(workspaceId: WorkspaceId, db: Db = this.pool) {
+    const plan = await this.plan(workspaceId, db)
     // Project databases report their own size after each write (category `database`).
     const f = await db.query(
-      'SELECT category, sum(bytes) bytes FROM lb_storage_files WHERE user_id=$1 GROUP BY category',
-      [userId],
+      'SELECT category, sum(bytes) bytes FROM lb_storage_files WHERE workspace_id=$1 GROUP BY category',
+      [workspaceId],
     )
     const categories: Record<string, number> = { database: 0 }
     for (const row of f.rows) categories[row.category] = Number(row.bytes)
@@ -90,20 +98,21 @@ export class LimitsService {
       `SELECT coalesce(sum(${SOURCE_FILE_BYTES}),0) bytes
       FROM lb_apps a JOIN lb_projects p ON p.id=a.project_id
       JOIN lb_app_files s ON s.app_id=a.id CROSS JOIN json_each(s.files) f
-      WHERE p.owner_id=$1 AND NOT EXISTS(SELECT 1 FROM lb_storage_files m WHERE m.key='source:'||a.id)`,
-      [userId],
+      WHERE p.workspace_id=$1 AND NOT EXISTS(SELECT 1 FROM lb_storage_files m WHERE m.key='source:'||a.id)`,
+      [workspaceId],
     )
     categories.source = (categories.source ?? 0) + Number(legacy.rows[0].bytes)
     const imports = await db.query(
-      'SELECT coalesce(sum(length(CAST(snapshot AS BLOB))),0) bytes FROM lb_sheet_imports WHERE user_id=$1',
-      [userId],
+      `SELECT coalesce(sum(length(CAST(i.snapshot AS BLOB))),0) bytes FROM lb_sheet_imports i
+      JOIN lb_projects p ON p.id=i.project_id WHERE p.workspace_id=$1`,
+      [workspaceId],
     )
     categories.imports = Number(imports.rows[0].bytes)
     const pending = await db.query(
-      `SELECT coalesce(sum(max(delta,0)),0) bytes FROM lb_storage_reservations WHERE user_id=$1 AND expires_at>${NOW}`,
-      [userId],
+      `SELECT coalesce(sum(max(delta,0)),0) bytes FROM lb_storage_reservations WHERE workspace_id=$1 AND expires_at>${NOW}`,
+      [workspaceId],
     )
-    const count = await db.query('SELECT count(*) n FROM lb_projects WHERE owner_id=$1', [userId])
+    const count = await db.query('SELECT count(*) n FROM lb_projects WHERE workspace_id=$1', [workspaceId])
     const used = Object.values(categories).reduce((a, b) => a + b, 0)
     const limit = (this.cfg.quotaMb[plan.id] ?? plan.storageMb) * 1024 * 1024
     return {
@@ -116,9 +125,9 @@ export class LimitsService {
       categories,
     }
   }
-  async assertAccount(userId: string, db: Db = this.pool, extra = 0) {
+  async assertAccount(workspaceId: WorkspaceId, db: Db = this.pool, extra = 0) {
     await this.assertStorageReady(db)
-    const u = await this.usage(userId, db)
+    const u = await this.usage(workspaceId, db)
     if (u.projectLimit !== null && u.projects > u.projectLimit)
       throw new PlanLimit('Project limit exceeded. Delete projects or upgrade before making further changes.')
     if (u.used + u.reserved + extra <= u.limit) return
@@ -127,7 +136,7 @@ export class LimitsService {
     // and paid like any other usage. Only new data stops when nothing is left to pay with; nothing
     // stored is ever removed. It also stops where a month of it would cost more than the account can
     // pay in a month, because stored data goes on costing money after the limit is reached.
-    const b = await this.credits?.balanceOf(userId, db)
+    const b = await this.credits?.balanceOf(workspaceId, db)
     if (b && (b.left > 0 || b.overage.appsLeft > 0)) {
       const monthly = b.included + b.bonus + (b.overage.appsLeft > 0 ? b.overage.limit + OVERAGE_APP_RESERVE : 0)
       const overMb = (u.used + u.reserved + extra - u.limit) / 1024 / 1024
@@ -148,66 +157,65 @@ export class LimitsService {
   async beforeWrite(db: Db, projectId: string, cleanup = false) {
     const project = await db.query('SELECT read_only FROM lb_projects WHERE id=$1', [projectId])
     if (bool(project.rows[0]?.read_only)) throw new Forbidden('read_only')
-    const userId = await this.owner(projectId, db)
-    await this.lock(db, userId)
-    if (!cleanup) await this.assertAccount(userId, db)
-    return userId
+    const workspaceId = await this.owner(projectId, db)
+    if (!cleanup) await this.assertAccount(workspaceId, db)
+    return workspaceId
   }
   async reserve(scope: StorageScope, bytes: number) {
     if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error('Invalid storage size')
     const id = randomUUID()
-    await this.transaction(scope.userId, async (db) => {
+    await this.transaction(scope.workspaceId, async (db) => {
       await db.query(`DELETE FROM lb_storage_reservations WHERE expires_at<=${NOW}`)
       const old = await db.query('SELECT bytes FROM lb_storage_files WHERE key=$1', [scope.key])
       const delta = bytes - Number(old.rows[0]?.bytes ?? 0)
-      if (delta > 0) await this.assertAccount(scope.userId, db, delta)
+      if (delta > 0) await this.assertAccount(scope.workspaceId, db, delta)
       await db.query(
-        `INSERT INTO lb_storage_reservations(id,key,user_id,project_id,category,bytes,delta,expires_at)
+        `INSERT INTO lb_storage_reservations(id,key,workspace_id,project_id,category,bytes,delta,expires_at)
         VALUES($1,$2,$3,$4,$5,$6,$7,${nowPlus('+1 hour')})`,
-        [id, scope.key, scope.userId, scope.projectId ?? null, scope.category, bytes, delta],
+        [id, scope.key, scope.workspaceId, scope.projectId ?? null, scope.category, bytes, delta],
       )
     })
     return id
   }
   async settle(id: string, success: boolean) {
-    const found = await this.pool.query('SELECT user_id FROM lb_storage_reservations WHERE id=$1', [id])
+    const found = await this.pool.query('SELECT workspace_id FROM lb_storage_reservations WHERE id=$1', [id])
     if (!found.rows[0]) return
-    await this.transaction(found.rows[0].user_id, async (db) => {
+    await this.transaction(found.rows[0].workspace_id, async (db) => {
       const r = await db.query('DELETE FROM lb_storage_reservations WHERE id=$1 RETURNING *', [id])
       const row = r.rows[0]
       if (!row || !success) return
       await db.query(
-        `INSERT INTO lb_storage_files(key,user_id,project_id,category,bytes) VALUES($1,$2,$3,$4,$5)
+        `INSERT INTO lb_storage_files(key,workspace_id,project_id,category,bytes) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT(key) DO UPDATE SET bytes=excluded.bytes, updated_at=${NOW}`,
-        [row.key, row.user_id, row.project_id, row.category, row.bytes],
+        [row.key, row.workspace_id, row.project_id, row.category, row.bytes],
       )
-      if (Number(row.delta) > 0) await this.assertAccount(row.user_id, db)
+      if (Number(row.delta) > 0) await this.assertAccount(row.workspace_id, db)
     })
   }
   async forget(key: string) {
     await this.pool.query('DELETE FROM lb_storage_files WHERE key=$1', [key])
   }
-  async reservePublish(userId: string, appId: string) {
-    await this.transaction(userId, async (db) => {
-      const p = await this.plan(userId, db)
-      await this.assertAccount(userId, db)
+  async reservePublish(workspaceId: WorkspaceId, appId: string) {
+    await this.transaction(workspaceId, async (db) => {
+      const p = await this.plan(workspaceId, db)
+      await this.assertAccount(workspaceId, db)
       await db.query(`DELETE FROM lb_publish_reservations WHERE expires_at<=${NOW}`)
       const r = await db.query(
         `SELECT count(*) n FROM lb_apps a JOIN lb_projects p ON p.id=a.project_id
-        WHERE p.owner_id=$1 AND a.published_at IS NOT NULL`,
-        [userId],
+        WHERE p.workspace_id=$1 AND a.published_at IS NOT NULL`,
+        [workspaceId],
       )
       const n = await db.query(
-        'SELECT count(*) n FROM lb_publish_reservations WHERE user_id=$1 AND app_id<>$2',
-        [userId, appId],
+        'SELECT count(*) n FROM lb_publish_reservations WHERE workspace_id=$1 AND app_id<>$2',
+        [workspaceId, appId],
       )
       const app = await db.query('SELECT published_at FROM lb_apps WHERE id=$1', [appId])
       if (p.publishedApps !== null && (r.rows[0].n > p.publishedApps || (!app.rows[0]?.published_at && r.rows[0].n + n.rows[0].n >= p.publishedApps)))
         throw new PlanLimit('Published app limit reached')
       await db.query(
-        `INSERT INTO lb_publish_reservations(app_id,user_id,expires_at) VALUES($1,$2,${nowPlus('+1 hour')})
+        `INSERT INTO lb_publish_reservations(app_id,workspace_id,expires_at) VALUES($1,$2,${nowPlus('+1 hour')})
         ON CONFLICT(app_id) DO UPDATE SET expires_at=excluded.expires_at`,
-        [appId, userId],
+        [appId, workspaceId],
       )
     })
   }
@@ -219,12 +227,12 @@ export class LimitsService {
     reservation?: string
   }) {
     const r = await this.pool.query(
-      'SELECT p.owner_id,a.project_id FROM lb_apps a JOIN lb_projects p ON p.id=a.project_id WHERE a.id=$1',
+      'SELECT p.workspace_id,a.project_id FROM lb_apps a JOIN lb_projects p ON p.id=a.project_id WHERE a.id=$1',
       [d.appId],
     )
     if (!r.rows[0]) throw new NotFound('App not found')
     const scope = {
-      userId: r.rows[0].owner_id,
+      workspaceId: r.rows[0].workspace_id,
       projectId: r.rows[0].project_id,
       category: d.category,
       key: `static:${d.appId}:${d.category}`,

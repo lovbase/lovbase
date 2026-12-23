@@ -3,7 +3,6 @@ import type { Container } from '../../di'
 import { assertCanWrite, readJson, requireWorkspace, type Ctx, type HttpEnv } from '../../http/kit'
 import { DATA_CORS } from '../../common/cors'
 import { LimitsService } from '../limits/limits.service'
-import { AccountsService } from '../accounts/accounts.service'
 import { InventoryService } from './inventory.service'
 import { Product3dService } from './product-3d.service'
 import { LedgerService } from './ledger.service'
@@ -25,15 +24,14 @@ async function cors(ctx: Ctx, next: Next) {
 
 /** A template's own data endpoint: read its state, or apply one command to it. */
 function commandRoutes(c: Container, service: Commands, invalid: string) {
-  const limits = c.get(LimitsService), accounts = c.get(AccountsService)
+  const limits = c.get(LimitsService)
   return new Hono<HttpEnv>()
     .options('/', () => new Response(null, { status: 204, headers: DATA_CORS }))
     .get('/', requireWorkspace(c), cors, async (ctx) => ctx.json(await service.read(ctx.get('workspace').id, METERED), 200, DATA_CORS))
     .post('/', requireWorkspace(c), cors, async (ctx) => {
       const workspace = ctx.get('workspace')
       assertCanWrite(ctx.get('caller'))
-      const account = await accounts.get(workspace.owner_id)
-      await limits.assertWithinQuota(workspace.id, account?.plan ?? 'free')
+      await limits.assertAccount(workspace.workspace_id)
       return ctx.json(await service.command(workspace.id, await readJson<never>(ctx.req.raw, invalid), METERED), 200, DATA_CORS)
     })
 }

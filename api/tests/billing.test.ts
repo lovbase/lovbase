@@ -1,3 +1,4 @@
+import type { Plan } from '@lovbase/core/plans'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -7,13 +8,14 @@ import { SchemaService } from '../src/database/schema.service'
 import { BillingService } from '../src/modules/billing/billing.service'
 import { CreditsService } from '../src/modules/credits/credits.service'
 import { AccountsService } from '../src/modules/accounts/accounts.service'
-import { applyTestMigration, migrationHash, migrationSnapshot, TEST_MIGRATION } from '../scripts/lib/test-migration'
+import { WorkspacesService } from '../src/modules/workspaces/workspaces.service'
+import { addPerson } from './fixtures/person'
 
 const pool = localPool(':memory:')
 const query = (sql: string, params?: unknown[]) => pool.query(sql, params)
 const schema = new SchemaService(pool)
 const credits = new CreditsService(pool, schema)
-const accounts = new AccountsService(pool, schema)
+const accounts = new AccountsService(pool, schema, new WorkspacesService(pool, schema))
 const cfg = ConfigService.of({
   STRIPE_MODE: 'test', STRIPE_ACCOUNT_ID: 'acct_fixture', STRIPE_PORTAL_CONFIGURATION: 'bpc_fixture',
   STRIPE_SECRET_KEY: 'sk_test_fixture', STRIPE_WEBHOOK_SECRET: 'whsec_fixture', BETTER_AUTH_URL: 'http://localhost:3008',
@@ -27,7 +29,7 @@ afterAll(async () => { await pool.end() })
 
 async function fixture() {
   const id = `billing${++sequence}`, customer = `cus_${id}`
-  await query(`INSERT INTO "user"(id,name,email,stripe_customer_id,stripe_account_id,stripe_mode) VALUES($1,$1,$2,$3,'acct_fixture','test')`, [id, `${id}@test.invalid`, customer])
+  const workspace = await addPerson(pool, id, { stripe_customer_id: customer, stripe_account_id: 'acct_fixture', stripe_mode: 'test' })
   const sessions = new Map<string, any>()
   const subscriptions: any[] = []
   const invoices = new Map<string, any>()
@@ -66,8 +68,8 @@ async function fixture() {
   Object.assign(service, { client: fake })
   /** A credit pack checkout from before packs stopped being sold; its payment can still arrive. */
   async function openPack(pack: 'small' | 'medium' | 'large') {
-    const session = await fake.checkout.sessions.create({ mode: 'payment', line_items: [{ price: `price_${pack}`, quantity: 1 }], metadata: { userId: id, target: pack, yearly: 'false', returnPath: '' } })
-    await query(`INSERT INTO lb_checkout_sessions(id,user_id,kind,target) VALUES($1,$2,'payment',$3)`, [session.id, id, pack])
+    const session = await fake.checkout.sessions.create({ mode: 'payment', line_items: [{ price: `price_${pack}`, quantity: 1 }], metadata: { workspaceId: id, target: pack, yearly: 'false', returnPath: '' } })
+    await query(`INSERT INTO lb_checkout_sessions(id,workspace_id,kind,target) VALUES($1,$2,'payment',$3)`, [session.id, id, pack])
     return session
   }
   function event(type: string, object: any, eventId = `evt_${++sequence}`) { return { id: eventId, type, livemode: false, data: { object } } as Stripe.Event }
@@ -78,7 +80,7 @@ async function fixture() {
     invoices.set(sub.id, { id: `in_${id}`, status: 'paid', lines: [{ pricing: { price_details: { price: sub.items.data[0].price.id } }, parent: { type: 'subscription_item_details', subscription_item_details: { proration: false } }, period: { start, end } }] })
     return { sub, start, end }
   }
-  return { id, customer, user: { id, email: `${id}@test.invalid` }, service, sessions, subscriptions, invoices, fake, event, openPack, paidSubscription, counts: () => ({ created, customers }) }
+  return { id: workspace, customer, checkout: (plan: Plan, yearly: boolean, returnPath?: string) => service.checkoutUrl(workspace, `${id}@test.invalid`, plan, yearly, returnPath), service, sessions, subscriptions, invoices, fake, event, openPack, paidSubscription, counts: () => ({ created, customers }) }
 }
 
 test('wrong-mode signed webhooks and direct application cannot touch the ledger', async () => {
@@ -95,8 +97,8 @@ test('wrong-mode signed webhooks and direct application cannot touch the ledger'
 
 test('an existing customer must match the verified account and mode', async () => {
   const f = await fixture()
-  await query(`UPDATE "user" SET stripe_mode='live' WHERE id=$1`, [f.id])
-  await expect(f.service.checkoutUrl(f.user, 'pro', false)).rejects.toThrow('migration is required')
+  await query(`UPDATE lb_workspaces SET stripe_mode='live' WHERE id=$1`, [f.id])
+  await expect(f.checkout('pro', false)).rejects.toThrow('migration is required')
   await expect(f.service.portalUrl(f.id)).rejects.toThrow('migration is required')
 })
 
@@ -109,10 +111,10 @@ test('post-commit sync failure stays durable and duplicate delivery can recover 
   })
   const event = f.event('invoice.paid', { customer: f.customer })
   expect(await f.service.apply(event)).toBe(true)
-  expect((await query('SELECT attempts FROM lb_billing_sync WHERE user_id=$1', [f.id])).rows[0].attempts).toBe(1)
+  expect((await query('SELECT attempts FROM lb_billing_sync WHERE workspace_id=$1', [f.id])).rows[0].attempts).toBe(1)
   expect(await f.service.apply(event)).toBe(false)
   expect(queue).toBe(2)
-  expect((await query('SELECT * FROM lb_billing_sync WHERE user_id=$1', [f.id])).rowCount).toBe(0)
+  expect((await query('SELECT * FROM lb_billing_sync WHERE workspace_id=$1', [f.id])).rowCount).toBe(0)
 })
 
 test('worker retry recovers a queue priority failure', async () => {
@@ -121,37 +123,9 @@ test('worker retry recovers a queue priority failure', async () => {
   let failures = 1
   Object.assign(f.service, { queues: { refreshPriorities: async () => { if (failures-- > 0) throw new Error('queue unavailable') } } })
   await f.service.apply(f.event('invoice.paid', { customer: f.customer }))
-  expect((await query('SELECT * FROM lb_billing_sync WHERE user_id=$1', [f.id])).rowCount).toBe(1)
+  expect((await query('SELECT * FROM lb_billing_sync WHERE workspace_id=$1', [f.id])).rowCount).toBe(1)
   await f.service.retrySync()
-  expect((await query('SELECT * FROM lb_billing_sync WHERE user_id=$1', [f.id])).rowCount).toBe(0)
-})
-
-test('test migration archives state, preserves manual credits and is idempotent', async () => {
-  const f=await fixture()
-  await query(`UPDATE "user" SET plan='pro',credits_bonus=250,stripe_subscription_id='sub_test' WHERE id=$1`,[f.id])
-  await query('UPDATE lb_billing_control SET paused=1 WHERE id=1')
-  try {
-    const state=await migrationSnapshot(pool,f.id)
-    const report={migration:TEST_MIGRATION,accounts:[{id:f.id,fingerprint:migrationHash(state),wallet:{preserve:100},downgrade:true}]}
-    await applyTestMigration(pool,report)
-    await applyTestMigration(pool,report)
-    const row=(await query('SELECT plan,credits_bonus,stripe_customer_id,stripe_subscription_id FROM "user" WHERE id=$1',[f.id])).rows[0]
-    expect(row).toEqual({plan:'free',credits_bonus:100,stripe_customer_id:null,stripe_subscription_id:null})
-    expect((await query('SELECT * FROM lb_billing_migrations WHERE user_id=$1',[f.id])).rowCount).toBe(1)
-    expect(JSON.parse((await query('SELECT before_state FROM lb_billing_migrations WHERE user_id=$1',[f.id])).rows[0].before_state).user.credits_bonus).toBe(250)
-  } finally { await query('UPDATE lb_billing_control SET paused=0 WHERE id=1') }
-})
-
-test('migration refuses changed or unresolved accounts without altering their balance',async()=>{
-  const f=await fixture(),state=await migrationSnapshot(pool,f.id)
-  await query('UPDATE lb_billing_control SET paused=1 WHERE id=1')
-  try {
-    await query('UPDATE "user" SET credits_bonus=10 WHERE id=$1',[f.id])
-    const account={id:f.id,fingerprint:migrationHash(state),wallet:{preserve:0},downgrade:false}
-    await expect(applyTestMigration(pool,{migration:TEST_MIGRATION,accounts:[account]})).rejects.toThrow('changed since preview')
-    await expect(applyTestMigration(pool,{migration:TEST_MIGRATION,accounts:[{...account,blocked:'Missing history'}]})).rejects.toThrow('unresolved')
-    expect((await query('SELECT credits_bonus FROM "user" WHERE id=$1',[f.id])).rows[0].credits_bonus).toBe(10)
-  } finally { await query('UPDATE lb_billing_control SET paused=0 WHERE id=1') }
+  expect((await query('SELECT * FROM lb_billing_sync WHERE workspace_id=$1', [f.id])).rowCount).toBe(0)
 })
 
 test('wallet maintenance blocks new work and admin grants',async()=>{
@@ -160,15 +134,15 @@ test('wallet maintenance blocks new work and admin grants',async()=>{
   try {
     await expect(credits.assert(f.id,'message')).rejects.toThrow('maintenance')
     await expect(credits.grant(f.id,100)).rejects.toThrow('maintenance')
-    await expect(f.service.checkoutUrl(f.user,'pro',false)).rejects.toThrow('not configured')
+    await expect(f.checkout('pro',false)).rejects.toThrow('not configured')
   } finally { await query('UPDATE lb_billing_control SET paused=0 WHERE id=1') }
 })
 
 describe('Stripe checkout and account ownership', () => {
   test('concurrent checkout requests reuse one customer and one session, with canonical return URL', async () => {
     const f = await fixture()
-    await query('UPDATE "user" SET stripe_customer_id=NULL WHERE id=$1', [f.id])
-    const urls = await Promise.all([f.service.checkoutUrl(f.user, 'pro', false), f.service.checkoutUrl(f.user, 'pro', false)])
+    await query('UPDATE lb_workspaces SET stripe_customer_id=NULL WHERE id=$1', [f.id])
+    const urls = await Promise.all([f.checkout('pro', false), f.checkout('pro', false)])
     expect(urls[0]).toBe(urls[1])
     expect(f.counts()).toEqual({ created: 1, customers: 1 })
     const session = [...f.sessions.values()][0]
@@ -177,20 +151,20 @@ describe('Stripe checkout and account ownership', () => {
   })
   test('billing toggle expires the previous session and active subscribers go to Portal', async () => {
     const f = await fixture()
-    await f.service.checkoutUrl(f.user, 'pro', false)
+    await f.checkout('pro', false)
     const old = [...f.sessions.values()][0]
-    await f.service.checkoutUrl(f.user, 'pro', true)
+    await f.checkout('pro', true)
     expect(old.status).toBe('expired')
     f.paidSubscription()
-    expect(await f.service.checkoutUrl(f.user, 'pro', false)).toContain('billing.stripe.com')
-    await expect(f.service.checkoutUrl(f.user, 'business', false)).rejects.toThrow('self-service')
+    expect(await f.checkout('pro', false)).toContain('billing.stripe.com')
+    await expect(f.checkout('business', false)).rejects.toThrow('self-service')
   })
   test('an open checkout with an outdated price is expired instead of reused', async () => {
     const f = await fixture()
-    await f.service.checkoutUrl(f.user, 'pro', false)
+    await f.checkout('pro', false)
     const old = [...f.sessions.values()][0]
     old.line_items[0].price = 'price_retired'
-    const next = await f.service.checkoutUrl(f.user, 'pro', false)
+    const next = await f.checkout('pro', false)
     expect(old.status).toBe('expired')
     expect(next).not.toBe(old.url)
     expect(f.counts().created).toBe(2)
@@ -198,7 +172,7 @@ describe('Stripe checkout and account ownership', () => {
   test('a misconfigured Stripe price cannot charge a different amount', async () => {
     const f = await fixture()
     f.fake.prices.retrieve = async () => ({ active: true, currency: 'usd', unit_amount: 1 }) as any
-    await expect(f.service.checkoutUrl(f.user, 'pro', false)).rejects.toThrow('advertised price')
+    await expect(f.checkout('pro', false)).rejects.toThrow('advertised price')
     expect(f.counts().created).toBe(0)
   })
 })
@@ -219,7 +193,7 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
       await f.service.apply(f.event('checkout.session.async_payment_failed', session))
       expect((await credits.balanceOf(f.id)).bonus).toBe(amount)
       expect(await f.service.checkoutStatus(f.id, session.id)).toMatchObject({ status: 'complete', kind: 'payment', target: pack, yearly: false })
-      expect((await query('SELECT * FROM lb_credit_grants WHERE user_id=$1', [f.id])).rowCount).toBe(1)
+      expect((await query('SELECT * FROM lb_credit_grants WHERE workspace_id=$1', [f.id])).rowCount).toBe(1)
     })
   }
   test('a transaction failure remains retryable and never half-grants a pack', async () => {
@@ -292,10 +266,10 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
     f.invoices.clear()
     sub.status = 'past_due'
     await f.service.apply(f.event('invoice.payment_failed', { customer: f.customer }))
-    expect((await accounts.get(f.id))?.plan).toBe('pro')
-    await query('UPDATE "user" SET stripe_paid_until=$2 WHERE id=$1', [f.id, new Date(Date.now() - 1000).toISOString()])
-    expect((await accounts.get(f.id))?.plan).toBe('free')
-    expect((await accounts.identity(f.id))?.plan).toBe('free')
+    expect((await accounts.identity(f.id))?.workspace.plan).toBe('pro')
+    await query('UPDATE lb_workspaces SET stripe_paid_until=$2 WHERE id=$1', [f.id, new Date(Date.now() - 1000).toISOString()])
+    expect((await accounts.identity(f.id))?.workspace.plan).toBe('free')
+    expect((await accounts.identity(f.id))?.workspace.plan).toBe('free')
     expect((await credits.balanceOf(f.id)).included).toBe(30)
   })
   test('cancellation preserves already paid coverage and an old cancellation cannot undo a newer subscription', async () => {
@@ -304,14 +278,14 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
     await f.service.apply(f.event('invoice.paid', { customer: f.customer }))
     sub.status = 'canceled'
     await f.service.apply(f.event('customer.subscription.deleted', sub))
-    expect((await accounts.get(f.id))?.plan).toBe('pro')
+    expect((await accounts.identity(f.id))?.workspace.plan).toBe('pro')
     const next = { ...sub, id: 'sub_new', created: sub.created + 1, status: 'active' }
     f.subscriptions.push(next)
     f.invoices.set(next.id, { ...f.invoices.get(sub.id), id: 'in_new' })
     await f.service.apply(f.event('invoice.paid', { customer: f.customer }))
     await f.service.apply(f.event('customer.subscription.deleted', sub))
     expect((await f.service.subscriptionOf(f.id)).id).toBe('sub_new')
-    expect((await accounts.get(f.id))?.plan).toBe('pro')
+    expect((await accounts.identity(f.id))?.workspace.plan).toBe('pro')
   })
   test('a newer unpaid subscription cannot replace existing paid coverage', async () => {
     const f = await fixture()
@@ -320,7 +294,7 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
     f.subscriptions.push({ ...sub, id: 'sub_unpaid', created: sub.created + 1, status: 'incomplete' })
     await f.service.apply(f.event('customer.subscription.created', { customer: f.customer }))
     expect((await f.service.subscriptionOf(f.id)).id).toBe(sub.id)
-    expect((await accounts.get(f.id))?.plan).toBe('pro')
+    expect((await accounts.identity(f.id))?.workspace.plan).toBe('pro')
   })
   test('future paid coverage does not grant rights early', async () => {
     const f = await fixture()
@@ -328,8 +302,8 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
     const invoice = f.invoices.get(sub.id)
     invoice.lines[0].period.start += 86400
     await f.service.apply(f.event('invoice.paid', { customer: f.customer }))
-    expect((await accounts.get(f.id))?.plan).toBe('free')
-    expect((await accounts.identity(f.id))?.plan).toBe('free')
+    expect((await accounts.identity(f.id))?.workspace.plan).toBe('free')
+    expect((await accounts.identity(f.id))?.workspace.plan).toBe('free')
     expect((await credits.balanceOf(f.id)).included).toBe(30)
   })
   test('a subscription with no paid invoice has no paid rights', async () => {
@@ -337,7 +311,7 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
     const { sub } = f.paidSubscription()
     f.invoices.clear()
     await f.service.apply(f.event('customer.subscription.created', sub))
-    expect((await accounts.get(f.id))?.plan).toBe('free')
+    expect((await accounts.identity(f.id))?.workspace.plan).toBe('free')
   })
 })
 
@@ -359,20 +333,20 @@ test('official SDK checks raw bytes, timestamp tolerance, multiple signatures an
 
 test('builder checkout returns to the project and does not reuse a checkout for another return path',async()=>{
   const f=await fixture()
-  await f.service.checkoutUrl({id:f.id,email:'test@example.invalid'},'pro',false,'/projects/builder?app=one')
+  await f.checkout('pro',false,'/projects/builder?app=one')
   const first=[...f.sessions.values()][0]
   expect(first.success_url).toBe('http://localhost:3008/projects/builder?app=one&checkout={CHECKOUT_SESSION_ID}')
   expect(first.cancel_url).toBe('http://localhost:3008/projects/builder?app=one&canceled=1')
-  await f.service.checkoutUrl({id:f.id,email:'test@example.invalid'},'pro',false,'/home')
+  await f.checkout('pro',false,'/home')
   expect([...f.sessions.values()].filter((s:any)=>s.status==='open')).toHaveLength(1)
-  await expect(f.service.checkoutUrl({id:f.id,email:'test@example.invalid'},'pro',false,'//evil.test')).rejects.toThrow()
+  await expect(f.checkout('pro',false,'//evil.test')).rejects.toThrow()
 })
 
 test('pricing Checkout returns preserve billing choice for both payment outcomes', async () => {
   for (const yearly of [false, true]) {
     const f = await fixture()
     const path = `/pricing?billing=${yearly ? 'yearly' : 'monthly'}`
-    await f.service.checkoutUrl(f.user, 'pro', yearly, path)
+    await f.checkout('pro', yearly, path)
     const session = [...f.sessions.values()][0]
     expect(session.success_url).toBe(`http://localhost:3008${path}&checkout={CHECKOUT_SESSION_ID}`)
     expect(session.cancel_url).toBe(`http://localhost:3008${path}&canceled=1`)

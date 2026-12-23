@@ -1,3 +1,4 @@
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { PLANS } from '@lovbase/core/plans'
@@ -34,14 +35,11 @@ describe('template projects on the platform database + per-project SQLite', () =
   async function user(plan = 'pro') {
     const id = 'templates-test-' + randomUUID()
     userIds.push(id)
-    await pool.query(
-      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,$3,$4,$4)',
-      [id, `${id}@example.invalid`, plan, new Date().toISOString()],
-    )
+    await addPerson(pool, id, { plan })
     return id
   }
   async function remix(userId: string, requestId = randomUUID()) {
-    const r = await service.create(userId, { templateId: 'inventory', version: 1, name: `Test ${++serial}`, locale: 'zh', requestId })
+    const r = await service.create(alone(userId), { templateId: 'inventory', version: 1, name: `Test ${++serial}`, locale: 'zh', requestId })
     projectIds.add(r.projectId)
     return r.projectId
   }
@@ -58,10 +56,10 @@ describe('template projects on the platform database + per-project SQLite', () =
   test('retries create one named, bilingual source copy with its own database', async () => {
     const userId = await user()
     const input = { templateId: 'inventory' as const, version: 1 as const, name: '我的库存', locale: 'zh' as const, requestId: randomUUID() }
-    const a = await service.create(userId, input)
+    const a = await service.create(alone(userId), input)
     projectIds.add(a.projectId)
-    expect(await service.create(userId, input)).toEqual(a)
-    await expect(service.create(userId, { ...input, templateId: 'product-3d' })).rejects.toThrow('request_conflict')
+    expect(await service.create(alone(userId), input)).toEqual(a)
+    await expect(service.create(alone(userId), { ...input, templateId: 'product-3d' })).rejects.toThrow('request_conflict')
     const state = await inventory.read(a.projectId)
     expect(state.products).toHaveLength(30)
     expect(state.readOnly).toBe(false)
@@ -83,8 +81,8 @@ describe('template projects on the platform database + per-project SQLite', () =
     const attempts = await Promise.allSettled(
       Array.from({ length: PLANS.free.projects! + 2 }, (_, i) =>
         i % 2
-          ? service.create(userId, { templateId: 'inventory', version: 1, name: 'Limit', locale: 'en', requestId: randomUUID() })
-          : projects.create(userId).then((p) => ({ projectId: p.id, appId: p.id })),
+          ? service.create(alone(userId), { templateId: 'inventory', version: 1, name: 'Limit', locale: 'en', requestId: randomUUID() })
+          : projects.create(alone(userId)).then((p) => ({ projectId: p.id, appId: p.id })),
       ),
     )
     for (const r of attempts) if (r.status === 'fulfilled') projectIds.add(r.value.projectId)
@@ -99,8 +97,8 @@ describe('template projects on the platform database + per-project SQLite', () =
     } finally {
       install.mockRestore()
     }
-    expect((await pool.query('SELECT id FROM lb_projects WHERE owner_id=$1', [userId])).rows).toHaveLength(0)
-    expect((await pool.query('SELECT key FROM lb_storage_files WHERE user_id=$1', [userId])).rows).toHaveLength(0)
+    expect((await pool.query('SELECT id FROM lb_projects WHERE workspace_id=$1', [userId])).rows).toHaveLength(0)
+    expect((await pool.query('SELECT key FROM lb_storage_files WHERE workspace_id=$1', [userId])).rows).toHaveLength(0)
     expect((await pool.query('SELECT 1 FROM lb_template_instances WHERE user_id=$1', [userId])).rows).toHaveLength(0)
     const retry = await remix(userId)
     expect((await inventory.read(retry)).products).toHaveLength(30)

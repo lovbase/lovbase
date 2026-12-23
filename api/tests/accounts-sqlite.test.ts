@@ -4,6 +4,7 @@ import webpush from 'web-push'
 import { localPool } from '@lovbase/core/platformdb/local'
 import type { ConfigService } from '../src/config/config.service'
 import { SchemaService } from '../src/database/schema.service'
+import { WorkspacesService } from '../src/modules/workspaces/workspaces.service'
 import { AccountsService } from '../src/modules/accounts/accounts.service'
 import { SettingsService } from '../src/modules/accounts/settings.service'
 import { UserSettingsService } from '../src/modules/accounts/user-settings.service'
@@ -21,7 +22,7 @@ const schema = new SchemaService(pool)
 beforeAll(async () => {
   await schema.ready()
   for (const id of ['u1', 'u2']) await pool.query('INSERT INTO "user"(id,name,email) VALUES($1,$1,$2)', [id, `${id}@test.invalid`])
-  await pool.query(`INSERT INTO lb_projects(id,owner_id,name,ir) VALUES('p1','u1','Demo','{}')`)
+  await pool.query(`INSERT INTO lb_projects(id,workspace_id,name,ir) VALUES('p1','u1','Demo','{}')`)
 })
 afterAll(() => pool.end())
 
@@ -30,14 +31,14 @@ test('schema is idempotent', async () => {
 })
 
 test('accounts: admin flag reads back as a boolean, plan and usage in the list', async () => {
-  const accounts = new AccountsService(pool, schema)
-  expect(await accounts.get('u1')).toEqual({ isAdmin: false, plan: 'free' })
+  const accounts = new AccountsService(pool, schema, new WorkspacesService(pool, schema))
+  expect(await accounts.get('u1')).toEqual({ isAdmin: false })
   await accounts.promoteAdmin('u1')
   expect((await accounts.get('u1'))?.isAdmin).toBe(true)
   expect((await accounts.identity('u1'))?.isAdmin).toBe(true)
   await accounts.setAdmin('u1', false)
   expect((await accounts.identity('u1'))?.isAdmin).toBe(false)
-  await pool.query(`INSERT INTO lb_credits(user_id,kind,credits) VALUES('u1','turn',7)`)
+  await pool.query(`INSERT INTO lb_credits(workspace_id,kind,credits) VALUES('u1','turn',7)`)
   const list = await accounts.list()
   const u1 = list.find((a) => a.id === 'u1')!
   expect(u1).toMatchObject({ isAdmin: false, plan: 'free', projects: 1, used: 7, bonus: 0 })
@@ -51,7 +52,7 @@ test('team profile: empty by default, partial saves keep the rest, bad values ar
   expect(await teams.get('u2')).toEqual({ name: 'Acme Labs', kind: 'startups', currency: 'EUR', about: '' })
   await expect(teams.save('u2', { about: 'x'.repeat(501) })).rejects.toThrow()
   await expect(teams.save('u2', { kind: 'nope' as any })).rejects.toThrow()
-  await pool.query("UPDATE lb_team_profiles SET kind='retired' WHERE user_id='u2'")
+  await pool.query("UPDATE lb_team_profiles SET kind='retired' WHERE workspace_id='u2'")
   expect(await teams.get('u2')).toMatchObject({ name: 'Acme Labs', kind: null })
 })
 

@@ -1,15 +1,17 @@
+import type { WorkspaceId } from '../workspaces/workspace.types'
 import { effectivePlan, utcMonth } from '@lovbase/core/billing'
 import { Injectable, Optional } from '../../di'
 import { ConfigService } from '../../config/config.service'
 import { Logger } from '../../common/logger'
-import { FREE_WELCOME_CREDITS, planOf, type CreditKind, type Plan } from '@lovbase/core/plans'
+import { FREE_WELCOME_CREDITS, type CreditKind, type Plan } from '@lovbase/core/plans'
 import type { Usage } from '@lovbase/core/billing'
 import { InjectPool, type Pool, type PoolClient, type Queryable } from '../../database/pool.provider'
 import { bool, isoIn } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { DomainError } from '../../common/errors'
+import { FIRST_OWNER } from '../workspaces/workspaces.service'
 import { addWalletGrant, spendLots, walletReady } from './wallet'
-import { addOverage, alertIncluded, BILLING_COLUMNS, overageOf, periodOf, readBilling, type Overage } from './overage'
+import { addOverage, alertIncluded, BILLING_COLUMNS, includedCredits, overageOf, periodOf, readBilling, type Overage } from './overage'
 
 // Credit meter. One agent turn costs `message`; a Boris build costs `build_app`.
 //
@@ -44,7 +46,7 @@ export type Balance = {
 }
 export type Grant = { credits: number; source: string; amountUsd: number; note: string | null; createdAt: string }
 export type UsageRow = { day: string; kind: string; credits: number; turns: number }
-export type TopUser = { userId: string; email: string; name: string; plan: string; credits: number; turns: number; lastAt: string }
+export type TopUser = { workspaceId: WorkspaceId; email: string; name: string; plan: string; credits: number; turns: number; lastAt: string }
 export type PlatformStats = {
   users: number; paying: number; creditsToday: number; credits30d: number; turns30d: number; builds30d: number
   /** What those 30 days actually cost in provider spend — the other half of the margin question. */
@@ -82,7 +84,7 @@ export function isOutOfCredits(error: unknown): boolean {
 export class CreditsService {
   private readonly log = new Logger('credits')
 
-  /** Accounts known to have had their welcome credits, so the check is one query per process. */
+  /** Workspaces known to have had their welcome credits, so the check is one query per process. */
   private readonly welcomed = new Set<string>()
 
   constructor(
@@ -105,44 +107,44 @@ export class CreditsService {
   }
 
   /**
-   * A new free account's one-time welcome credits (`FREE_WELCOME_CREDITS`), granted the first time
+   * A new person's one-time welcome credits (`FREE_WELCOME_CREDITS`), granted the first time
    * it asks for work or looks at its balance. Lazily rather than at sign-up, so every way of signing
    * up is covered by one path, and idempotent through the grant's unique `ref`.
    *
    * New means it has never spent a credit, never received or bought any, and owes nothing: the
    * welcome is for building a first app, not a top-up for accounts already under way, and never a
-   * way around credits frozen by a refund. Paid accounts do not get them either: their allowance
+   * way around credits frozen by a refund. Only personal workspaces get them: anyone can make more. Paid accounts do not get them either: their allowance
    * already covers a first app.
    */
-  async ensureWelcome(userId: string) {
-    if (this.welcomed.has(userId) || FREE_WELCOME_CREDITS <= 0) return
+  async ensureWelcome(workspaceId: WorkspaceId) {
+    if (this.welcomed.has(workspaceId) || FREE_WELCOME_CREDITS <= 0) return
     await this.schema.ready()
-    const ref = `welcome:${userId}`
+    const ref = `welcome:${workspaceId}`
     const r = await this.pool.query(
-      `SELECT u.plan, u.stripe_subscription_id, u.stripe_paid_until, u.stripe_paid_start,
-              EXISTS (SELECT 1 FROM lb_credit_grants g WHERE g.user_id = $1) AS granted,
-              EXISTS (SELECT 1 FROM lb_credits c WHERE c.user_id = $1) AS spent,
+      `SELECT u.personal_of, u.plan, u.stripe_subscription_id, u.stripe_paid_until, u.stripe_paid_start,
+              EXISTS (SELECT 1 FROM lb_credit_grants g WHERE g.workspace_id = $1) AS granted,
+              EXISTS (SELECT 1 FROM lb_credits c WHERE c.workspace_id = $1) AS spent,
               u.credit_debt > 0 AS owes
-         FROM "user" u WHERE u.id = $1`, [userId])
+         FROM lb_workspaces u WHERE u.id = $1`, [workspaceId])
     const row = r.rows[0]
     if (!row) return
-    if (!bool(row.granted) && !bool(row.spent) && !bool(row.owes) && effectivePlan(row) === 'free')
-      await this.grant(userId, FREE_WELCOME_CREDITS, { source: 'welcome', ref, note: 'Welcome credits' })
-    this.welcomed.add(userId)
+    if (row.personal_of && !bool(row.granted) && !bool(row.spent) && !bool(row.owes) && effectivePlan(row) === 'free')
+      await this.grant(workspaceId, FREE_WELCOME_CREDITS, { source: 'welcome', ref, note: 'Welcome credits' })
+    this.welcomed.add(workspaceId)
   }
 
   /** Pass `db` from inside a transaction: the platform database runs one at a time, so the pool would wait for it forever. */
-  async balanceOf(userId: string, db: Queryable = this.pool): Promise<Balance> {
+  async balanceOf(workspaceId: WorkspaceId, db: Queryable = this.pool): Promise<Balance> {
     await this.schema.ready()
     const u = await db.query(`SELECT ${BILLING_COLUMNS},
-      (SELECT coalesce(sum(remaining),0) FROM lb_wallet_lots WHERE user_id=$1 AND source='purchase') AS paid_remaining
-      FROM "user" WHERE id = $1`, [userId])
+      (SELECT coalesce(sum(remaining),0) FROM lb_wallet_lots WHERE workspace_id=$1 AND source='purchase') AS paid_remaining
+      FROM lb_workspaces WHERE id = $1`, [workspaceId])
     const row = u.rows[0] ?? { plan: 'free', period_start: null, credits_bonus: 0 }
     const { start, end } = periodOf(row)
     const spent = await db.query(
-      `SELECT coalesce(sum(credits), 0) AS used FROM lb_credits WHERE user_id = $1 AND created_at >= $2`,
-      [userId, start.toISOString()])
-    const included = planOf(effectivePlan(row)).credits
+      `SELECT coalesce(sum(credits), 0) AS used FROM lb_credits WHERE workspace_id = $1 AND created_at >= $2`,
+      [workspaceId, start.toISOString()])
+    const included = includedCredits(row)
     const bonus = row.credits_bonus ?? 0
     const lockedPurchased = bool(row.paid_credit_locked) ? row.paid_remaining : 0
     const used = spent.rows[0].used as number
@@ -150,32 +152,32 @@ export class CreditsService {
     return {
       plan: effectivePlan(row), included, includedLeft, bonus, used, debt: row.credit_debt ?? 0, lockedPurchased,
       left: includedLeft + bonus - lockedPurchased,
-      overage: await overageOf(db, userId, row),
+      overage: await overageOf(db, workspaceId, row),
       periodStart: start.toISOString(), periodEnd: end.toISOString(),
     }
   }
 
   /**
    * Gate before starting work. What a turn will cost is not knowable until it has run — tokens are
-   * only counted at the end — so the gate is simply "has this user any budget left". A turn can
+   * only counted at the end — so the gate is simply "has this workspace any budget left". A turn can
    * therefore take the balance slightly negative, bounded by the agent's own step and truncation
    * limits, and the next turn is refused.
    */
-  async assert(userId: string, _kind: CreditKind): Promise<Balance> {
+  async assert(workspaceId: WorkspaceId, _kind: CreditKind): Promise<Balance> {
     await this.assertNotPaused()
-    await this.ensureWelcome(userId)
-    const b = await this.balanceOf(userId)
+    await this.ensureWelcome(workspaceId)
+    const b = await this.balanceOf(workspaceId)
     if (b.left <= 0 && b.overage.left <= 0) throw new OutOfCredits(b)
     // Credits someone paid for are spent whatever the free budget says: it bounds gifts, not sales.
-    if (b.plan === 'free' && (await this.freeBudget()).exhausted && !(await this.hasPurchased(userId)))
+    if (b.plan === 'free' && (await this.freeBudget()).exhausted && !(await this.hasPurchased(workspaceId)))
       throw new OutOfCredits(b, 'free_budget')
     return b
   }
 
-  private async hasPurchased(userId: string) {
+  private async hasPurchased(workspaceId: WorkspaceId) {
     const r = await this.pool.query(
-      `SELECT coalesce(sum(l.remaining),0) AS n FROM lb_wallet_lots l JOIN "user" u ON u.id = l.user_id
-        WHERE l.user_id = $1 AND l.source = 'purchase' AND NOT u.paid_credit_locked`, [userId])
+      `SELECT coalesce(sum(l.remaining),0) AS n FROM lb_wallet_lots l JOIN lb_workspaces u ON u.id = l.workspace_id
+        WHERE l.workspace_id = $1 AND l.source = 'purchase' AND NOT u.paid_credit_locked`, [workspaceId])
     return Number(r.rows[0]?.n ?? 0) > 0
   }
 
@@ -184,10 +186,10 @@ export class CreditsService {
    * with purchased credits is not a gift and does not count; the rest, welcome credits included,
    * does. Runs inside the charge's transaction, after the wallet has been debited.
    */
-  private async recordFreeSpend(db: PoolClient, userId: string, entryKey: string, credits: number, costUsd: number) {
+  private async recordFreeSpend(db: PoolClient, workspaceId: WorkspaceId, entryKey: string, credits: number, costUsd: number) {
     if (!(costUsd > 0)) return
     const u = await db.query(
-      'SELECT plan, stripe_subscription_id, stripe_paid_until, stripe_paid_start FROM "user" WHERE id=$1', [userId])
+      'SELECT plan, stripe_subscription_id, stripe_paid_until, stripe_paid_start FROM lb_workspaces WHERE id=$1', [workspaceId])
     if (!u.rows[0] || effectivePlan(u.rows[0]) !== 'free') return
     const paid = await db.query(
       `SELECT coalesce(sum(s.credits),0) AS n FROM lb_wallet_spends s JOIN lb_wallet_lots l ON l.id = s.lot_id
@@ -208,8 +210,10 @@ export class CreditsService {
    * charged is what makes "are we making money on this plan" answerable from one query instead of
    * from a spreadsheet.
    */
-  async charge(userId: string, c: {
+  async charge(workspaceId: WorkspaceId, c: {
     kind: CreditKind
+    /** The member whose work it was; nobody's for what apps and stored data use by themselves. */
+    userId?: string
     idempotencyKey?: string
     credits: number
     costUsd?: number
@@ -228,21 +232,21 @@ export class CreditsService {
       await db.query('BEGIN')
       const inserted = await db.query(
         `INSERT INTO lb_credits
-           (user_id, project_id, kind, credits, model, note, in_tokens, out_tokens, container_ms, cost_usd, byok, idempotency_key)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+           (workspace_id, project_id, kind, credits, model, note, in_tokens, out_tokens, container_ms, cost_usd, byok, idempotency_key, user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id`,
         [
-          userId, c.projectId ?? null, c.kind, c.credits, c.model ?? null, c.note ?? null,
+          workspaceId, c.projectId ?? null, c.kind, c.credits, c.model ?? null, c.note ?? null,
           c.usage?.inTokens ?? 0, c.usage?.outTokens ?? 0, c.containerMs ?? 0,
-          c.costUsd ?? 0, c.byok ?? false, c.idempotencyKey ?? null,
+          c.costUsd ?? 0, c.byok ?? false, c.idempotencyKey ?? null, c.userId ?? null,
         ])
       if (inserted.rowCount) {
-        const before = await db.query('SELECT credits_bonus FROM "user" WHERE id=$1', [userId])
-        const billed = await this.spend(userId, c.credits, db, `usage:${inserted.rows[0].id}`, c.kind === 'data_api' || c.kind === 'storage')
-        const after = await db.query('SELECT credits_bonus FROM "user" WHERE id=$1', [userId])
+        const before = await db.query('SELECT credits_bonus FROM lb_workspaces WHERE id=$1', [workspaceId])
+        const billed = await this.spend(workspaceId, c.credits, db, `usage:${inserted.rows[0].id}`, c.kind === 'data_api' || c.kind === 'storage')
+        const after = await db.query('SELECT credits_bonus FROM lb_workspaces WHERE id=$1', [workspaceId])
         await db.query('UPDATE lb_credits SET wallet_debit=$2, overage_credits=$3 WHERE id=$1',
           [inserted.rows[0].id, (before.rows[0]?.credits_bonus ?? 0) - (after.rows[0]?.credits_bonus ?? 0), billed])
-        if (!c.byok) await this.recordFreeSpend(db, userId, `usage:${inserted.rows[0].id}`, c.credits, c.costUsd ?? 0)
+        if (!c.byok) await this.recordFreeSpend(db, workspaceId, `usage:${inserted.rows[0].id}`, c.credits, c.costUsd ?? 0)
       }
       await db.query('COMMIT')
       return true
@@ -262,27 +266,27 @@ export class CreditsService {
    * that already contains the charge, so two turns finishing at the same moment cannot both decide
    * they were the one inside the allowance.
    */
-  private async spend(userId: string, credits: number, db: PoolClient, entryKey: string, forApps: boolean): Promise<number> {
+  private async spend(workspaceId: WorkspaceId, credits: number, db: PoolClient, entryKey: string, forApps: boolean): Promise<number> {
     if (credits <= 0) return 0
-    const row = await readBilling(db, userId)
+    const row = await readBilling(db, workspaceId)
     if (!row) return 0
-    const included = planOf(effectivePlan(row)).credits
+    const included = includedCredits(row)
     const start = periodOf(row).start.toISOString()
-    const spent = await db.query('SELECT coalesce(sum(credits),0) AS used FROM lb_credits WHERE user_id=$1 AND created_at >= $2', [userId, start])
+    const spent = await db.query('SELECT coalesce(sum(credits),0) AS used FROM lb_credits WHERE workspace_id=$1 AND created_at >= $2', [workspaceId, start])
     const used = Number(spent.rows[0].used)
-    await alertIncluded(db, userId, row, used - credits, used)
-    const uncovered = await spendLots(db, userId, Math.min(credits, Math.max(0, used - included)), entryKey)
-    return addOverage(db, userId, row, uncovered, forApps)
+    await alertIncluded(db, workspaceId, row, used - credits, used)
+    const uncovered = await spendLots(db, workspaceId, Math.min(credits, Math.max(0, used - included)), entryKey)
+    return addOverage(db, workspaceId, row, uncovered, forApps)
   }
 
-  /** Per-day usage for one user, for the account page and the admin console. */
-  async usageOf(userId: string, days = 30): Promise<UsageRow[]> {
+  /** Per-day usage for one workspace, for the account page and the admin console. */
+  async usageOf(workspaceId: WorkspaceId, days = 30): Promise<UsageRow[]> {
     await this.schema.ready()
     const r = await this.pool.query(
       `SELECT substr(created_at, 1, 10) AS day, kind, sum(credits) AS credits, count(*) AS turns
          FROM lb_credits
-        WHERE user_id = $1 AND created_at > $2
-        GROUP BY 1, 2 ORDER BY 1 DESC`, [userId, isoIn(-days * 86_400_000)])
+        WHERE workspace_id = $1 AND created_at > $2
+        GROUP BY 1, 2 ORDER BY 1 DESC`, [workspaceId, isoIn(-days * 86_400_000)])
     return r.rows as UsageRow[]
   }
 
@@ -290,13 +294,13 @@ export class CreditsService {
   async topConsumers(days = 30, limit = 50): Promise<TopUser[]> {
     await this.schema.ready()
     const r = await this.pool.query(
-      `SELECT c.user_id, u.email, u.name, u.plan, sum(c.credits) AS credits, count(*) AS turns,
+      `SELECT c.workspace_id, u.email, coalesce(nullif(w.name, ''), u.name) AS name, w.plan, sum(c.credits) AS credits, count(*) AS turns,
               max(c.created_at) AS last_at
-         FROM lb_credits c JOIN "user" u ON u.id = c.user_id
+         FROM lb_credits c JOIN lb_workspaces w ON w.id = c.workspace_id JOIN "user" u ON u.id = ${FIRST_OWNER}
         WHERE c.created_at > $1
         GROUP BY 1, 2, 3, 4 ORDER BY credits DESC LIMIT $2`, [isoIn(-days * 86_400_000), limit])
     return r.rows.map((x) => ({
-      userId: x.user_id, email: x.email, name: x.name, plan: x.plan, credits: x.credits, turns: x.turns, lastAt: x.last_at,
+      workspaceId: x.workspace_id, email: x.email, name: x.name, plan: x.plan, credits: x.credits, turns: x.turns, lastAt: x.last_at,
     }))
   }
 
@@ -305,7 +309,7 @@ export class CreditsService {
     const since = isoIn(-30 * 86_400_000)
     const r = await this.pool.query(`
       SELECT (SELECT count(*) FROM "user") AS users,
-             (SELECT count(*) FROM "user" WHERE plan <> 'free') AS paying,
+             (SELECT count(*) FROM lb_workspaces WHERE plan <> 'free') AS paying,
              (SELECT coalesce(sum(credits), 0) FROM lb_credits WHERE created_at >= strftime('%Y-%m-%dT00:00:00.000Z','now')) AS credits_today,
              (SELECT coalesce(sum(credits), 0) FROM lb_credits WHERE created_at > $1) AS credits_30d,
              (SELECT count(*) FROM lb_credits WHERE created_at > $1) AS turns_30d,
@@ -320,14 +324,14 @@ export class CreditsService {
   }
 
   /**
-   * Put credits in a user's wallet — a pack they bought, or a grant from an admin. A negative
+   * Put credits in a workspace's wallet — a pack they bought, or a grant from an admin. A negative
    * amount claws them back, bounded at zero.
    *
    * `ref` is what makes a purchase idempotent: Stripe retries a webhook it did not hear back from,
    * and the unique index on it turns the second delivery into a no-op rather than a second pack.
    * Returns false when the grant was already applied.
    */
-  async grant(userId: string, amount: number, meta: {
+  async grant(workspaceId: WorkspaceId, amount: number, meta: {
     source?: 'admin' | 'purchase' | 'welcome'; amountUsd?: number; ref?: string; note?: string
   } = {}): Promise<boolean> {
     await this.schema.ready()
@@ -336,13 +340,13 @@ export class CreditsService {
     try {
       await client.query('BEGIN')
       await this.assertNotPaused(client)
-      await walletReady(client, userId)
+      await walletReady(client, workspaceId)
       const ins = await client.query(
-        `INSERT INTO lb_credit_grants (user_id, credits, source, amount_usd, ref, note)
+        `INSERT INTO lb_credit_grants (workspace_id, credits, source, amount_usd, ref, note)
          VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING id`,
-        [userId, amount, meta.source ?? 'admin', meta.amountUsd ?? 0, meta.ref ?? null, meta.note ?? null])
+        [workspaceId, amount, meta.source ?? 'admin', meta.amountUsd ?? 0, meta.ref ?? null, meta.note ?? null])
       if (!ins.rowCount) { await client.query('ROLLBACK'); return false }
-      await addWalletGrant(client, userId, ins.rows[0].id, amount, meta.source ?? 'admin')
+      await addWalletGrant(client, workspaceId, ins.rows[0].id, amount, meta.source ?? 'admin')
       await client.query('COMMIT')
       return true
     } catch (err) {
@@ -353,12 +357,12 @@ export class CreditsService {
     }
   }
 
-  /** What went into one user's wallet, newest first. The account page and the admin drawer read it. */
-  async grantsOf(userId: string, limit = 20): Promise<Grant[]> {
+  /** What went into one workspace's wallet, newest first. The account page and the admin drawer read it. */
+  async grantsOf(workspaceId: WorkspaceId, limit = 20): Promise<Grant[]> {
     await this.schema.ready()
     const r = await this.pool.query(
       `SELECT credits, source, amount_usd, note, created_at FROM lb_credit_grants
-        WHERE user_id = $1 ORDER BY created_at DESC, rowid DESC LIMIT $2`, [userId, limit])
+        WHERE workspace_id = $1 ORDER BY created_at DESC, rowid DESC LIMIT $2`, [workspaceId, limit])
     return r.rows.map((x) => ({
       credits: x.credits, source: x.source, amountUsd: Number(x.amount_usd), note: x.note,
       createdAt: new Date(x.created_at).toISOString(),
@@ -372,11 +376,11 @@ export class CreditsService {
    * only way to fill it was an admin typing a number, and is not once it holds credits somebody
    * paid for: upgrading would have burned them.
    */
-  async setPlan(userId: string, plan: Plan, opts: { resetPeriod?: boolean } = {}) {
+  async setPlan(workspaceId: WorkspaceId, plan: Plan, opts: { resetPeriod?: boolean } = {}) {
     await this.assertNotPaused()
     await this.pool.query(
-      `UPDATE "user" SET plan = $2, plan_since = $3${opts.resetPeriod ? ', period_start = $3' : ''} WHERE id = $1`,
-      [userId, plan, new Date().toISOString()])
+      `UPDATE lb_workspaces SET plan = $2, plan_since = $3${opts.resetPeriod ? ', period_start = $3' : ''} WHERE id = $1`,
+      [workspaceId, plan, new Date().toISOString()])
   }
 
   private async assertNotPaused(db: Queryable = this.pool) {

@@ -118,7 +118,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
     features: [
       '$6 of usage included every month',
       'Past that, pay for what you use, up to a limit you set',
-      'The whole team signs in, never priced per seat',
+      'Invite your whole team, never priced per seat',
       'Unlimited projects and live apps',
       '5 GB of data and 500K app requests included',
       'Web addresses you choose',
@@ -127,7 +127,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
       'Priority building queue',
     ],
   },
-  // No longer sold: Pro with usage billing covers what it was for. Kept for the accounts an admin
+  // No longer sold: Pro with usage billing covers what it was for. Kept for the workspaces an admin
   // put on it, which have no subscription to bill and so stop at the allowance.
   business: {
     id: 'business',

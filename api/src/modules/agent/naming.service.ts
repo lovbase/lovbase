@@ -45,9 +45,9 @@ export class NamingService {
       if (!said) return
       // The cheap tier, whatever the turn itself is running on: this is a few tokens in and a
       // handful out, and no answer is worth charging an advanced model's rate for.
-      const cfg = await this.llm.configFor(userId, 'fast')
+      const cfg = await this.llm.configFor({ userId, workspaceId: project.workspace_id }, 'fast')
       if (!cfg) return
-      const title = clean(await this.llm.chat(cfg, NamingService.SYSTEM, said, {userId,projectId:project.id,runId:crypto.randomUUID()}))
+      const title = clean(await this.llm.chat(cfg, NamingService.SYSTEM, said, {userId,workspaceId:project.workspace_id,projectId:project.id,runId:crypto.randomUUID()}))
       if (!title) return
       await this.apply(project.id, appId, title)
     } catch (err) {

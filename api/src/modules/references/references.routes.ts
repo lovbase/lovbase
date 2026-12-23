@@ -38,7 +38,7 @@ export function referencesRoutes(c: Container) {
   return new Hono<HttpEnv>()
     .post('/fetch', async (ctx) => {
       const run = await context(ctx.req.raw)
-      await limits.assertAccount(run.user_id)
+      await limits.assertAccount(run.workspace_id)
       const { url } = await input(ctx.req.raw, fetchReferenceInput)
       return reply(ctx, referenceSummary(await references.fetch(run.project_id, url)))
     })
@@ -49,7 +49,7 @@ export function referencesRoutes(c: Container) {
     })
     .post('/copy', async (ctx) => {
       const run = await context(ctx.req.raw)
-      await limits.assertAccount(run.user_id)
+      await limits.assertAccount(run.workspace_id)
       const { id, paths, destination } = await input(ctx.req.raw, copyReferenceInput)
       // The trusted extension writes these locally, inside the caller's existing sandbox lease.
       // No HTTP process may acquire/override the worker's active lease to perform this copy.

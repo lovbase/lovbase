@@ -1,3 +1,4 @@
+import type { WorkspaceId } from '../workspaces/workspace.types'
 import { creditPeriod, effectivePlan } from '@lovbase/core/billing'
 import { OVERAGE_APP_RESERVE, OVERAGE_FIRST_LIMIT, OVERAGE_LIMITS, planOf, type Plan } from '@lovbase/core/plans'
 import type { Queryable } from '../../database/pool.provider'
@@ -10,11 +11,12 @@ import { NOW } from '../../database/sql'
 // Plain functions over a connection, because the meter and the storage quota both ask from inside
 // a transaction of their own.
 
-/** The columns of "user" every function here reads. */
-export const BILLING_COLUMNS = `plan, period_start, credits_bonus, credit_debt, paid_credit_locked, spend_limit,
+/** The columns of lb_workspaces every function here reads. */
+export const BILLING_COLUMNS = `personal_of, plan, period_start, credits_bonus, credit_debt, paid_credit_locked, spend_limit,
   stripe_subscription_id, stripe_status, stripe_interval, stripe_paid_start, stripe_paid_until, stripe_renewed_at`
 
 export type BillingRow = {
+  personal_of?: string | null
   plan: Plan
   period_start: string | null
   credit_debt?: number | null
@@ -25,6 +27,15 @@ export type BillingRow = {
   stripe_paid_start?: string | null
   stripe_paid_until?: string | null
   stripe_renewed_at?: string | null
+}
+
+/**
+ * The month's allowance. The free one is a gift to a person, so it comes with their personal
+ * workspace and not with every workspace they make.
+ */
+export const includedCredits = (row: BillingRow) => {
+  const plan = effectivePlan(row)
+  return plan === 'free' && !row.personal_of ? 0 : planOf(plan).credits
 }
 
 /** Paid credits use the paid invoice anchor; a lapsed subscription returns to calendar-month Free. */
@@ -63,12 +74,12 @@ export type Overage = {
 const billable = (row: BillingRow) =>
   effectivePlan(row) === 'pro' && !!row.stripe_subscription_id && row.stripe_status === 'active' && !(Number(row.credit_debt ?? 0) > 0)
 
-export async function overageOf(db: Queryable, userId: string, row: BillingRow): Promise<Overage> {
+export async function overageOf(db: Queryable, workspaceId: WorkspaceId, row: BillingRow): Promise<Overage> {
   const r = await db.query(
-    `SELECT (SELECT credits FROM lb_overage WHERE user_id=$1 AND period_start=$2) AS used,
-            EXISTS (SELECT 1 FROM lb_overage WHERE user_id=$1 AND status='failed') AS unpaid,
-            EXISTS (SELECT 1 FROM lb_overage WHERE user_id=$1 AND status='paid') AS paid`,
-    [userId, periodOf(row).start.toISOString()])
+    `SELECT (SELECT credits FROM lb_overage WHERE workspace_id=$1 AND period_start=$2) AS used,
+            EXISTS (SELECT 1 FROM lb_overage WHERE workspace_id=$1 AND status='failed') AS unpaid,
+            EXISTS (SELECT 1 FROM lb_overage WHERE workspace_id=$1 AND status='paid') AS paid`,
+    [workspaceId, periodOf(row).start.toISOString()])
   const used = Number(r.rows[0]?.used ?? 0), unpaid = !!Number(r.rows[0]?.unpaid ?? 0)
   const available = billable(row)
   const limit = available ? Number(row.spend_limit ?? 0) : 0
@@ -82,44 +93,44 @@ export async function overageOf(db: Queryable, userId: string, row: BillingRow):
   }
 }
 
-export const readBilling = async (db: Queryable, userId: string) =>
-  (await db.query(`SELECT ${BILLING_COLUMNS} FROM "user" WHERE id=$1`, [userId])).rows[0] as BillingRow | undefined
+export const readBilling = async (db: Queryable, workspaceId: WorkspaceId) =>
+  (await db.query(`SELECT ${BILLING_COLUMNS} FROM lb_workspaces WHERE id=$1`, [workspaceId])).rows[0] as BillingRow | undefined
 
 /**
  * Puts what the allowance and the wallet could not cover on the month's bill, and returns how much
  * of it was. The limit is a promise about money, so the part past it (the end of a request that
  * was already running) is dropped, not billed. Inside the charge's transaction.
  */
-export async function addOverage(db: Queryable, userId: string, row: BillingRow, credits: number, forApps: boolean): Promise<number> {
+export async function addOverage(db: Queryable, workspaceId: WorkspaceId, row: BillingRow, credits: number, forApps: boolean): Promise<number> {
   if (credits <= 0) return 0
-  const o = await overageOf(db, userId, row)
+  const o = await overageOf(db, workspaceId, row)
   const billed = Math.min(credits, forApps ? o.appsLeft : o.left)
   if (billed <= 0) return 0
   const { start, end } = periodOf(row)
   const added = await db.query(
-    `INSERT INTO lb_overage(user_id, period_start, period_end, credits) VALUES ($1, $2, $3, $4)
-     ON CONFLICT (user_id, period_start) DO UPDATE SET credits = lb_overage.credits + excluded.credits, updated_at = ${NOW}
+    `INSERT INTO lb_overage(workspace_id, period_start, period_end, credits) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (workspace_id, period_start) DO UPDATE SET credits = lb_overage.credits + excluded.credits, updated_at = ${NOW}
        WHERE lb_overage.status = 'open' RETURNING credits`,
-    [userId, start.toISOString(), end.toISOString(), billed])
+    [workspaceId, start.toISOString(), end.toISOString(), billed])
   if (!added.rowCount) return 0
   const total = Number(added.rows[0].credits)
-  if (total >= o.limit) await alertOnce(db, userId, start, 'limit')
-  else if (total >= o.limit * 0.8) await alertOnce(db, userId, start, 'limit_near')
+  if (total >= o.limit) await alertOnce(db, workspaceId, start, 'limit')
+  else if (total >= o.limit * 0.8) await alertOnce(db, workspaceId, start, 'limit_near')
   return billed
 }
 
 export type UsageAlert = 'included_near' | 'included' | 'limit_near' | 'limit'
 
 /** Queues one notification per threshold per month; OverageService delivers it. */
-export async function alertOnce(db: Queryable, userId: string, periodStart: Date, level: UsageAlert) {
-  await db.query('INSERT INTO lb_usage_alerts(user_id, period_start, level) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
-    [userId, periodStart.toISOString(), level])
+export async function alertOnce(db: Queryable, workspaceId: WorkspaceId, periodStart: Date, level: UsageAlert) {
+  await db.query('INSERT INTO lb_usage_alerts(workspace_id, period_start, level) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+    [workspaceId, periodStart.toISOString(), level])
 }
 
 /** A paid month's allowance is nearly or entirely used, judged from the sum before and after a charge. */
-export async function alertIncluded(db: Queryable, userId: string, row: BillingRow, before: number, after: number) {
+export async function alertIncluded(db: Queryable, workspaceId: WorkspaceId, row: BillingRow, before: number, after: number) {
   if (effectivePlan(row) !== 'pro') return
   const { credits } = planOf('pro')
-  if (after >= credits) { if (before < credits) await alertOnce(db, userId, periodOf(row).start, 'included') }
-  else if (after >= credits * 0.8 && before < credits * 0.8) await alertOnce(db, userId, periodOf(row).start, 'included_near')
+  if (after >= credits) { if (before < credits) await alertOnce(db, workspaceId, periodOf(row).start, 'included') }
+  else if (after >= credits * 0.8 && before < credits * 0.8) await alertOnce(db, workspaceId, periodOf(row).start, 'included_near')
 }

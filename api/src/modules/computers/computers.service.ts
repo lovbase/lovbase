@@ -1,3 +1,4 @@
+import { WorkspacesService } from '../workspaces/workspaces.service'
 import type { UIMessage, UIMessageChunk } from 'ai'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Injectable } from '../../di'
@@ -83,6 +84,7 @@ export class ComputersService {
     private readonly apps: AppsService,
     private readonly sandbox: SandboxService,
     private readonly attachments: AttachmentsService,
+    private readonly workspaces: WorkspacesService,
   ) {}
 
   private get origin() { return new URL(this.cfg.env.BETTER_AUTH_URL).origin }
@@ -217,7 +219,7 @@ export class ComputersService {
     const run = (await this.pool.query(`SELECT * FROM lb_computer_runs WHERE run_id=$1 AND status='claimed'`, [runId])).rows[0] as RunRow | undefined
     if (!run || await this.jobs.cancelRequested(run.job_id)) throw new Unauthorized('This turn is over')
     const project = await this.projects.get(run.project_id)
-    if (project.owner_id !== run.user_id) throw new Unauthorized()
+    if (!await this.workspaces.forMember(run.user_id, project.workspace_id)) throw new Unauthorized()
     return this.agent.localTools(project, run.app_id, run.user_id, () => this.hold(run))
   }
 
