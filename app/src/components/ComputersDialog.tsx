@@ -68,8 +68,8 @@ export function ComputersDialog({ open, onOpenChange, computers, refresh, onConn
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] gap-5 overflow-y-auto bg-panel p-6 text-fg sm:max-w-xl">
         <div className="space-y-2 pr-8">
-          <DialogTitle>{t('computers.title', 'Use the AI on your computer')}</DialogTitle>
-          <DialogDescription className="leading-relaxed text-fg-dim">{t('computers.intro', 'Messages are answered by the Claude Code installed on your computer, with your own Claude account, and use none of your Lovbase usage. Your apps and data stay in Lovbase.')}</DialogDescription>
+          <DialogTitle>{t('computers.title', 'Build on your computer')}</DialogTitle>
+          <DialogDescription className="leading-relaxed text-fg-dim">{t('computers.intro', 'Claude Code on your computer writes, checks and builds your apps there, with your own Claude account and none of your Lovbase usage. The database, the preview and published apps stay in Lovbase.')}</DialogDescription>
         </div>
 
         {computers.length > 0 && (
@@ -97,9 +97,9 @@ export function ComputersDialog({ open, onOpenChange, computers, refresh, onConn
           </div>
         ) : (
           <div className="min-w-0 space-y-4 text-[13px]">
-            <Step number={1}><p>{t('computers.step1', 'Have Claude Code installed and signed in on a Mac or Linux computer.')}</p></Step>
+            <Step number={1}><p>{t('computers.step1', 'You need a Mac or Linux computer with Node.js 22.12 or newer, and Claude Code installed and signed in.')}</p></Step>
             <Step number={2}>
-              <p>{t('computers.step2', 'Run this in its terminal within ten minutes. It connects one computer.')}</p>
+              <p>{t('computers.step2', 'Run this in its terminal within ten minutes. The first time, it also downloads the sandbox.')}</p>
               {command ? <CopyBlock text={command} /> : !error && <div className="h-24 animate-pulse rounded-xl bg-panel-2" />}
             </Step>
             <Step number={3}><p>{t('computers.step3', 'Keep the terminal open while you build. If you close it, run the same command there to come back online.')}</p></Step>
@@ -107,7 +107,7 @@ export function ComputersDialog({ open, onOpenChange, computers, refresh, onConn
           </div>
         )}
         {error && <p role="alert" className="flex items-center gap-2 text-[13px] text-warn">{error}<Button variant="ghost" size="sm" onClick={() => setAttempt((n) => n + 1)}>{t('computers.retry', 'Try again')}</Button></p>}
-        <p className="border-t border-edge pt-4 text-xs leading-relaxed text-fg-dim">{t('computers.safety', 'Claude Code can only use Lovbase’s tools here. It cannot read your files or run commands on your computer.')}</p>
+        <p className="border-t border-edge pt-4 text-xs leading-relaxed text-fg-dim">{t('computers.safety', 'Your apps are kept in ~/.lovbase/projects. Commands run there in a sandbox: they cannot read or change anything else in your home folder, and can only download packages and components.')}</p>
       </DialogContent>
     </Dialog>
   )

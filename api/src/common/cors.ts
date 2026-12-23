@@ -6,8 +6,14 @@ export const DATA_CORS = {
   'Access-Control-Max-Age': '86400',
 } as const
 
-export const EVENT_CORS = {
-  'Access-Control-Allow-Origin': '*',
+/**
+ * A page being left sends its last event with `sendBeacon`, which always includes credentials, and
+ * browsers refuse `*` for those. Naming the origin is no wider: the endpoint reads no cookie.
+ */
+export const eventCors = (req: Request) => ({
+  'Access-Control-Allow-Origin': req.headers.get('origin') ?? '*',
+  'Access-Control-Allow-Credentials': 'true',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
-} as const
+  Vary: 'Origin',
+})

@@ -1,9 +1,10 @@
 import { LimitsService } from '../limits/limits.service'
-import { QuotaExceeded } from '../../common/errors'
+import { DomainError, QuotaExceeded } from '../../common/errors'
 import { Injectable, Optional } from '../../di'
 import { Logger } from '../../common/logger'
 import { hc, type ClientResponse } from 'hono/client'
 import type { SandboxApi } from '@lovbase/sandbox/api'
+import type { PageCheck } from '@lovbase/sandbox/browser-check'
 import { ConfigService } from '../../config/config.service'
 import { EventsService } from '../../common/events.service'
 import { parseActivity } from '../agent/boris'
@@ -34,6 +35,13 @@ export type RunBody = {
   workspaceId: string; apiToken: string; prompt: string
   llm: { baseUrl: string; apiKey: string; model: string }
   referenceIds?: string[]; fidelity?: boolean; referenceInstructions?: string
+}
+
+/** Where an app's saved source is, and whether a container's copy of it is out of date (AppsService). */
+export type SourceStore = {
+  loadSnapshot(appId: string): Promise<AppFile[] | null>
+  containerStale(appId: string): Promise<boolean>
+  containerRestored(appId: string): Promise<void>
 }
 
 @Injectable()
@@ -141,16 +149,42 @@ export class SandboxService {
   }
 
   /**
+   * Keep a build made on the user's own computer, as `snapshotBuild` keeps one made in a container.
+   * The body (`{ files: [{ path, content: base64 }] }`) is passed on as it arrives: it can be
+   * megabytes, and a Worker has little memory to hold it twice. Neither this nor `checkBuild`
+   * involves a container. Null when there is nowhere to keep builds.
+   */
+  async storeBuild(appId: string, body: ReadableStream<Uint8Array> | string) {
+    const res = await this.direct(`/builds/${appId}`, 'PUT', body)
+    if (res.status === 501) return null
+    const result = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null
+    if (!res.ok || !result?.ok) throw new DomainError(result?.error ?? `The build could not be stored (HTTP ${res.status})`)
+    return result
+  }
+
+  /** What a stored build throws when a browser opens it. */
+  async checkBuild(url: string): Promise<PageCheck> {
+    const res = await this.direct('/visit', 'POST', JSON.stringify({ url }))
+    if (!res.ok) throw new Error(`check HTTP ${res.status}`)
+    return await res.json() as PageCheck
+  }
+
+  private direct(path: string, method: string, body: ReadableStream<Uint8Array> | string) {
+    // Node asks for `duplex` with a streamed body; the type definitions do not know it.
+    const init: RequestInit & { duplex: 'half' } = {
+      method, body, duplex: 'half',
+      headers: { authorization: `Bearer ${this.cfg.env.SANDBOX_INTERNAL_TOKEN}`, 'content-type': 'application/json' },
+    }
+    return fetch(new URL(path, this.cfg.sandboxUrl), init)
+  }
+
+  /**
    * A PNG of a published app. Not under `/apps/:id` and not JSON, so it does not go through the
    * typed client: the thing being photographed is the copy in object storage, which outlives the
    * container, and asking for a container would wake one to photograph what it is not serving.
    */
   async thumb(url: string): Promise<Uint8Array | null> {
-    const res = await fetch(new URL('/thumb', this.cfg.sandboxUrl), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${this.cfg.env.SANDBOX_INTERNAL_TOKEN}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ url }),
-    })
+    const res = await this.direct('/thumb', 'POST', JSON.stringify({ url }))
     // 501 is the Docker runner saying it has no browser. That is a configuration, not a fault.
     if (res.status === 501) return null
     // 422 is a page that rendered as one flat colour; keeping the drawn wireframe beats storing it.
@@ -199,13 +233,21 @@ export class SandboxService {
    * Containers are ephemeral: the filesystem goes away when one is evicted, and the next request
    * would otherwise get a blank template. Call this before anything that needs the app's source.
    */
-  async restoreIfFresh(appId: string, load: () => Promise<AppFile[] | null>) {
+  async restoreIfFresh(appId: string, source: SourceStore) {
     try {
       const { fresh } = await this.state(appId)
-      if (!fresh) return false
-      const files = await load()
+      if (!fresh) {
+        if (!await source.containerStale(appId)) return false
+        // The source has moved on without this container (a turn on the user's own computer).
+        // Dropping the project drops the lease it knew as well, so claim that again.
+        await this.resetSource(appId)
+        const generation = this.generations.get(appId)
+        if (generation) await this.claimLease(appId, generation)
+      }
+      const files = await source.loadSnapshot(appId)
       if (!files?.length) return false
       await this.importFiles(appId, files)
+      await source.containerRestored(appId)
       return true
     } catch (err) {
       this.log.error(`restore failed: ${err instanceof Error ? err.message : String(err)}`)

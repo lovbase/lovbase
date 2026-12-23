@@ -83,7 +83,8 @@ export class AppsService {
     return app
   }
 
-  async saveSnapshot(appId: string, files: AppFile[]) {
+  /** `elsewhere`: the change was not made in the app's container, whose files are now out of date. */
+  async saveSnapshot(appId: string, files: AppFile[], { elsewhere = false } = {}) {
     if (files.length === 0) return
     // Read before the transaction: a `pool.query` inside one would wait for that very transaction.
     const app = await this.getByIdForQuota(appId)
@@ -105,7 +106,7 @@ export class AppsService {
       await client.query(`INSERT INTO lb_storage_files(key,workspace_id,project_id,category,bytes) VALUES($1,$2,$3,'source',$4)
         ON CONFLICT(key) DO UPDATE SET bytes=EXCLUDED.bytes,updated_at=${NOW}`,['source:' + appId,workspaceId,app.project_id,bytes])
       await writeSource(client, appId, files)
-      await client.query(`UPDATE lb_apps SET source_version = source_version + 1, runtime_state = 'live', updated_at = ${NOW} WHERE id = $1`, [appId])
+      await client.query(`UPDATE lb_apps SET source_version = source_version + 1, runtime_state = 'live', updated_at = ${NOW}${elsewhere ? ', container_stale = 1' : ''} WHERE id = $1`, [appId])
       if (delta > 0) await this.limits.assertAccount(workspaceId,client)
       await client.query('COMMIT')
     } catch (error) {
@@ -125,6 +126,15 @@ export class AppsService {
     await this.schema.ready()
     const r = await this.pool.query(`SELECT files FROM lb_app_files WHERE app_id = $1`, [appId])
     return readSource(this.pool, appId, r.rows[0]?.files)
+  }
+
+  /** Whether a container that still has files has older ones than are saved here. */
+  async containerStale(appId: string): Promise<boolean> {
+    return !!(await this.pool.query('SELECT 1 FROM lb_apps WHERE id = $1 AND container_stale = 1', [appId])).rowCount
+  }
+
+  async containerRestored(appId: string) {
+    await this.pool.query('UPDATE lb_apps SET container_stale = 0 WHERE id = $1 AND container_stale = 1', [appId])
   }
 
   /**

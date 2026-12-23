@@ -1,10 +1,10 @@
 import { Hono } from 'hono'
-import { snapshotHost } from '@lovbase/sandbox/snapshot-auth'
 import type { Container } from '../../di'
 import type { Ctx, HttpEnv } from '../../http/kit'
 import { ConfigService } from '../../config/config.service'
 import { AccessService } from '../auth/access.service'
 import { AppsService } from '../apps/apps.service'
+import { snapshotUrl } from './snapshot-url'
 
 /**
  * The last built copy of an app, served so that opening an old project needs no container.
@@ -35,8 +35,7 @@ export function snapshotRoutes(c: Container) {
     // Never execute application/imported HTML on the platform's authenticated origin.
     // Keep the build's existing /api/snap/<id>/ base on the isolated host too.
     if (!cfg.env.SANDBOX_INTERNAL_TOKEN) return ctx.text('Snapshot signing is not configured', 503)
-    const label = await snapshotHost(appId, cfg.env.SANDBOX_INTERNAL_TOKEN)
-    const target = new URL(`/api/snap/${appId}/${rel}`, cfg.appUrl(label))
+    const target = await snapshotUrl(cfg, appId, rel)
     target.search = url.search
     if (target.origin === new URL(cfg.env.BETTER_AUTH_URL).origin) return ctx.text('Separate preview origin required', 503)
     ctx.header('Cache-Control', 'no-store')

@@ -97,14 +97,12 @@ export class TurnService implements OnApplicationShutdown {
     this.live.set(runId, live)
 
     // The container starts coming up now, under the model's first tokens — see `AgentService.prepare`.
-    const ensureSource = this.agent.prepare(project, app.id)
+    // A turn on the user's own computer needs none: the source is there.
     const stream = 'open' in input ? null : await this.agent.stream(project, input.cfg, input.forModel, app.id, app.name, userId,
       (p) => { void this.conversation.saveProgress(project.id, p) },
       (credits) => { toolCredits += credits },
       () => { live.touched = true },
-      ensureSource, abort.signal, runId)
-    // A computer's tool calls arrive as requests of their own, and should find the app's source there.
-    if (!stream) await ensureSource()
+      this.agent.prepare(project, app.id), abort.signal, runId)
 
     // Every save of the transcript goes through one chain, so a slower partial save can never
     // land on top of the final one.

@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Container } from '../../di'
 import type { HttpEnv } from '../../http/kit'
-import { EVENT_CORS } from '../../common/cors'
+import { eventCors } from '../../common/cors'
 import { ProjectsService } from '../projects/projects.service'
 import { AnalyticsService, type EventIn } from './analytics.service'
 
@@ -9,14 +9,14 @@ import { AnalyticsService, type EventIn } from './analytics.service'
 export function analyticsEventsRoutes(c: Container) {
   const projects = c.get(ProjectsService), analytics = c.get(AnalyticsService)
   return new Hono<HttpEnv>()
-    .options('/', () => new Response(null, { status: 204, headers: EVENT_CORS }))
+    .options('/', (ctx) => new Response(null, { status: 204, headers: eventCors(ctx.req.raw) }))
     .post('/', async (ctx) => {
-      const req = ctx.req.raw
+      const req = ctx.req.raw, headers = eventCors(req)
       const project = await projects.find(ctx.req.param('workspaceId') ?? '')
-      if (!project) return new Response('unknown app', { status: 404, headers: EVENT_CORS })
+      if (!project) return new Response('unknown app', { status: 404, headers })
 
       let body: { events?: unknown }
-      try { body = JSON.parse(await req.text()) } catch { return new Response('bad json', { status: 400, headers: EVENT_CORS }) }
+      try { body = JSON.parse(await req.text()) } catch { return new Response('bad json', { status: 400, headers }) }
 
       const raw = Array.isArray(body.events) ? body.events.slice(0, 50) : []
       const events: EventIn[] = raw
@@ -31,7 +31,7 @@ export function analyticsEventsRoutes(c: Container) {
       const ua = req.headers.get('user-agent') ?? ''
       const country = req.headers.get('cf-ipcountry')
       await analytics.insert(project.id, await visitorId(req, project.id), country === 'XX' ? null : country, deviceOf(ua), events)
-      return new Response(null, { status: 204, headers: EVENT_CORS })
+      return new Response(null, { status: 204, headers })
     })
 }
 

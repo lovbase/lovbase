@@ -349,16 +349,24 @@ ZIP packages, supporting files and scripts are not imported. No extra agent tool
 
 Run `bun test api/tests/skills.test.ts` for format, persistence, isolation and agent-context checks.
 
-### Answering with the AI on your own computer
+### Building on your own computer
 
-In the chat box, open the model menu and choose **Connect a computer**. It gives you one command to run on
-a Mac or Linux computer that has [Claude Code](https://claude.com/claude-code) installed and signed in. While that command
-runs, messages sent with the computer chosen are answered by its Claude Code, on your own Claude account,
-and use no Lovbase credits. The project itself stays in Lovbase, so preview, undo and the transcript are the same.
+In the chat box, open the model menu and choose **Connect a computer**. It gives you one command to run on a
+Mac or Linux computer that has Node.js 22.12 or newer and [Claude Code](https://claude.com/claude-code) installed and
+signed in. While that command runs, messages sent with the computer chosen are handled there, both the AI and
+the sandbox: Claude Code edits the app in a folder, installs packages, type-checks and builds it. No cloud
+container and no Lovbase credits are used. The database, the transcript, the preview of the finished build and
+published apps stay in Lovbase.
 
-- The connector is one file without dependencies, [`app/public/connect.mjs`](./app/public/connect.mjs). It only makes outgoing requests.
-- Claude Code is started with its built-in tools, settings, hooks and other MCP servers switched off. It works
-  through Lovbase's own tools and cannot read files or run commands on the computer.
-- A turn may take 12 minutes. `edit_app` is not available in these turns.
+- The connector is one file, [`app/public/connect.mjs`](./app/public/connect.mjs), and only makes outgoing requests. On its first start
+  it installs [Anthropic's sandbox](https://github.com/anthropic-experimental/sandbox-runtime) and Bun into `~/.lovbase/tools`.
+- Apps are kept in `~/.lovbase/projects/<app>/app`. Changes made in Lovbase are fetched before each turn; if both sides
+  changed a file, the one in Lovbase wins. The source and the build are sent back when a turn ends or is stopped.
+- Commands run in the operating system's sandbox (Seatbelt, or bubblewrap on Linux: `apt install bubblewrap socat ripgrep`).
+  They cannot read or write anything else in your home folder and reach only `registry.npmjs.org` and `ui.shadcn.com`.
+  The connector tests this on every start and stops if it does not hold. Claude Code starts without your
+  settings, hooks and MCP servers, and its sign-in is kept from the commands it runs.
+- Each build is opened in a browser on the server. If it fails to build or throws, Claude Code gets the errors, twice at most.
+- A turn may take 12 minutes and an app's source or build 24 MB. `edit_app` is not available in these turns.
 - The server side is `api/src/modules/computers`. Another agent needs only its own reducer to the events in `turn-events.ts`.
 
