@@ -4,9 +4,9 @@ import { ArrowLeft, ArrowUpRight, Menu, X } from 'lucide-react'
 import { Logo } from '../Logo'
 import { ThemeToggle } from '../ThemeToggle'
 import { LocaleToggle } from '../LocaleToggle'
-import { teamKinds } from '@lovbase/core/teams'
+import { FOCUS_TEAM } from '@lovbase/core/teams'
 import { GITHUB_URL, LICENSE_NAME, LICENSE_URL } from '../../lib/github'
-import { useI18n, useT } from '../../lib/i18n'
+import { useT } from '../../lib/i18n'
 import { GitHubLink } from '../GitHubLink'
 
 export function Container({ className = '', children }: { className?: string; children: ReactNode }) {
@@ -70,7 +70,7 @@ export function MarketingHeader({ signedIn = false, showBack = false, onBack }: 
         )}
 
         <nav className="hidden md:flex items-center gap-6" aria-label={t('nav.aria.main', 'Main navigation')}>
-          <Link to="/" hash="teams" className={NAV_LINK}>{t('nav.teams', 'Who it is for')}</Link>
+          <Link to="/" hash="teams" className={NAV_LINK}>{t('nav.teams', 'What to build')}</Link>
           <Link to="/" hash="features" className={NAV_LINK}>{t('nav.features', 'Features')}</Link>
           <Link to="/templates" className={NAV_LINK}>{t('nav.templates', 'Templates')}</Link>
           <Link to="/pricing" className={NAV_LINK}>{t('nav.pricing', 'Pricing')}</Link>
@@ -106,7 +106,7 @@ export function MarketingHeader({ signedIn = false, showBack = false, onBack }: 
       {open && (
         <div className="md:hidden border-t border-edge bg-panel">
           <Container className="py-3 flex flex-col gap-1">
-            <Link to="/" hash="teams" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.teams', 'Who it is for')}</Link>
+            <Link to="/" hash="teams" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.teams', 'What to build')}</Link>
             <Link to="/" hash="features" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.features', 'Features')}</Link>
             <Link to="/templates" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.templates', 'Templates')}</Link>
             <Link to="/pricing" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.pricing', 'Pricing')}</Link>
@@ -121,7 +121,7 @@ export function MarketingHeader({ signedIn = false, showBack = false, onBack }: 
 }
 
 export function MarketingFooter() {
-  const { locale, t } = useI18n()
+  const t = useT()
   return (
     <footer className="border-t border-edge">
       <Container className="py-12">
@@ -132,12 +132,13 @@ export function MarketingFooter() {
               <span className="font-mono text-[15px] font-medium tracking-tight">lovbase</span>
             </div>
             <p className="text-[13px] leading-relaxed text-fg-dim mt-3">
-              {t('footer.blurb', 'The apps your small team runs on, built from a sentence or a spreadsheet and changed whenever the work does.')}
+              {t('footer.blurb', 'The tools your startup runs on, built from a sentence or a spreadsheet and changed whenever the work does.')}
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-10 gap-y-8 text-[13px]">
+          <div className="grid grid-cols-2 gap-x-10 gap-y-8 text-[13px]">
             <FooterCol title={t('footer.product', 'Product')}>
+              <li><Link to="/for/$teamId" params={{ teamId: FOCUS_TEAM.id }} className="text-fg-mid hover:text-fg transition-colors">{t('footer.startups', 'For startups')}</Link></li>
               <FooterHash hash="features">{t('nav.features', 'Features')}</FooterHash>
               <FooterTo to="/templates">{t('nav.templates', 'Templates')}</FooterTo>
               <FooterTo to="/pricing">{t('nav.pricing', 'Pricing')}</FooterTo>
@@ -149,11 +150,6 @@ export function MarketingFooter() {
                 GitHub <ArrowUpRight className="size-3" />
               </a></li>
             </FooterCol>
-            <FooterCol title={t('nav.teams', 'Who it is for')}>
-              {teamKinds.map((kind) => (
-                <li key={kind.id}><Link to="/for/$teamId" params={{ teamId: kind.id }} className="text-fg-mid hover:text-fg transition-colors">{kind.name[locale]}</Link></li>
-              ))}
-            </FooterCol>
           </div>
         </div>
 
@@ -164,7 +160,7 @@ export function MarketingFooter() {
               {t('footer.openSource', 'Open source under {license}').replace('{license}', LICENSE_NAME)}
             </a>
           </p>
-          <p className="text-[12px] text-fg-dim">{t('mk.footer.tag', 'Made for small teams')}</p>
+          <p className="text-[12px] text-fg-dim">{t('mk.footer.tag', 'Made for startups')}</p>
         </div>
       </Container>
     </footer>

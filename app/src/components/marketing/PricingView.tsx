@@ -230,7 +230,7 @@ export function PricingView({
         <Container className="pt-16 sm:pt-20 pb-14 text-center">
           <p className="eyebrow uppercase tracking-[.14em]">{t('nav.pricing', 'Pricing')}</p>
           <h1 className="font-display text-[34px] sm:text-[46px] font-semibold leading-[1.1] tracking-tight text-balance mt-3">
-            {t('pricing.hero.title', 'Priced for a small team')}
+            {t('pricing.hero.title', 'Priced for a startup')}
           </h1>
           <p className="text-[15px] leading-relaxed text-fg-mid mt-4 max-w-xl mx-auto text-balance">
             {t(

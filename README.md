@@ -4,7 +4,7 @@
 
 **English** · [简体中文](./README.zh-CN.md)
 
-The apps a small team or an early startup runs on: customers, stock, bookings, projects, hiring.
+The tools a startup of one to ten people runs on, whatever it makes: customers, feedback, investors, hiring.
 Describe what you need or bring the spreadsheet, get a real database with a working app on top —
 then change your mind, and keep every row you already had.
 
@@ -58,8 +58,8 @@ project database.
 
 | Route | What it is |
 |---|---|
-| `/` | The public site, with one page per kind of team at `/for/:id` (`core/src/teams.ts`) |
-| `/home` | A prompt box that starts building, first apps suggested for your kind of team, plus your projects (per-plan caps live in `core/src/plans.ts`) |
+| `/` | The public site, for startups; `/for/startups` and a few older team pages live at `/for/:id` (`core/src/teams.ts`) |
+| `/home` | A prompt box that starts building, first apps suggested for a startup, plus your projects (per-plan caps live in `core/src/plans.ts`) |
 | `/p/:id` | Builder: Agents / Preview / Database / Code |
 | `/s/:token` | Share link: no sign-in, can read and enter data, cannot change the schema |
 | `/settings` | BYOK: your own OpenAI-compatible endpoint and key (stored AES-GCM encrypted) |

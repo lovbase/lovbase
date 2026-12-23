@@ -4,7 +4,7 @@
 
 [English](./README.md) · **简体中文**
 
-给小团队和早期创业公司用的应用搭建工具:客户、库存、预约、项目、招聘。
+给 1–10 人创业团队用的应用搭建工具,行业不限:客户、反馈、投资人、招聘。
 说一句话或带上现有的表格,得到真实的数据库和可用的应用,改需求时已有数据一行不丢。
 
 > MVP 验证中。Lovbase 是托管服务([lovbase.dev](https://lovbase.dev)),**目前不支持自部署。**
@@ -46,8 +46,8 @@ Lovbase 展示给你的结构(`lb_projects.ir` / `ddl`)只是缓存,由 `core/sr
 
 | 路由 | 说明 |
 |---|---|
-| `/` | 公开官网,每类团队各有一页 `/for/:id`(`core/src/teams.ts`) |
-| `/home` | 提示框直接开建 + 按团队类型推荐的起步应用 + 项目列表(每个套餐的项目数上限在 `core/src/plans.ts`) |
+| `/` | 公开官网,面向创业团队;`/for/startups` 和几个旧的团队页在 `/for/:id`(`core/src/teams.ts`) |
+| `/home` | 提示框直接开建 + 给创业团队的起步应用 + 项目列表(每个套餐的项目数上限在 `core/src/plans.ts`) |
 | `/p/:id` | Builder:Agents / Preview / Database / Code 四个 tab |
 | `/s/:token` | 分享链接:无需登录,可查看和录入数据,不能改结构 |
 | `/settings` | BYOK:自己的 OpenAI 兼容端点 + key(AES-GCM 加密存储) |

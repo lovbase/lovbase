@@ -15,9 +15,9 @@ export function HeroPrompt({ signedIn = false }: { signedIn?: boolean }) {
   const [text, setText] = useState('')
   const examples = [
     t('mk.example.crm', 'Track our early customers and follow-ups'),
-    t('mk.example.stock', 'Stock and reorder points for our online store'),
-    t('mk.example.booking', 'Client projects, hours and budgets'),
-    t('mk.example.tickets', 'A support inbox with owners'),
+    t('mk.example.feedback', 'Customer feedback, and who asked for what'),
+    t('mk.example.investors', 'Investors, meetings and next steps'),
+    t('mk.example.hiring', 'Candidates for our first hires'),
   ]
 
   function go() {

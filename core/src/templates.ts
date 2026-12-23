@@ -159,8 +159,8 @@ export function templateById(id: string) {
   return templates.find((template) => template.id === id)
 }
 
-// What a small team reaches for first comes first, wherever the list is shown.
-const LISTED_ORDER: readonly string[] = ['crm', 'projects', 'inventory', 'helpdesk', 'booking', 'recruiting', 'ledger', 'product-3d']
+// What a startup reaches for first comes first, wherever the list is shown.
+const LISTED_ORDER: readonly string[] = ['crm', 'helpdesk', 'recruiting', 'projects', 'ledger', 'inventory', 'booking', 'product-3d']
 const rank = (id: string) => (LISTED_ORDER.includes(id) ? LISTED_ORDER.indexOf(id) : LISTED_ORDER.length)
 /** What the gallery, the landing page and the sitemap show. */
 export const listedTemplates = templates

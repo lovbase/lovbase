@@ -14,9 +14,9 @@ import { TeamsShowcase } from './TeamsShowcase'
 import { Container, MarketingFooter, MarketingHeader } from './MarketingChrome'
 
 /**
- * Who it is for: small teams and startups that run on spreadsheets and have no engineers to spare for
- * internal tools. One idea per screen, said plainly: what it is, what a team like yours builds first,
- * how the spreadsheet becomes a system, why changing it is safe, why it suits a small team, that the
+ * Who it is for: startups of one to ten people, in any industry, that run on spreadsheets while the way
+ * they work is still changing. One idea per screen, said plainly: what it is, what a startup builds first,
+ * how the spreadsheet becomes a system, why changing it is safe, why it suits a startup, that the
  * code is open, then templates, price and a last nudge. Architecture words stay out of the copy, and so does how the
  * price is made up: the numbers speak for themselves.
  */
@@ -32,13 +32,13 @@ export function Landing() {
       <section className="relative overflow-hidden">
         <Container className="pt-20 sm:pt-28 pb-16 sm:pb-20 text-center">
           <p className="text-[13px] text-fg-dim">
-            {t('mk.hero.kicker', 'Open source, for small teams and startups')}
+            {t('mk.hero.kicker', 'Open source, for startups')}
           </p>
           <h1 className="font-serif text-[44px] sm:text-[72px] leading-[1.08] whitespace-pre-line mt-5 max-w-4xl mx-auto">
-            {t('mk.hero.title', 'Your team’s own tools,\nworking today')}
+            {t('mk.hero.title', 'Your startup changes.\nYour tools keep up.')}
           </h1>
           <p className="text-[17px] sm:text-[19px] leading-[1.65] text-fg-mid mt-7 max-w-[42rem] mx-auto text-balance">
-            {t('mk.hero.sub', 'Describe how your team works, or bring the spreadsheet you already keep. Lovbase builds the app and the database behind it. When the way you work changes, your data stays.')}
+            {t('mk.hero.sub', 'Keep your first customers, their feedback and your investors in one place. Say what you need or bring your spreadsheet, and Lovbase builds the app. When the way you work changes, your data stays.')}
           </p>
           <div className="mt-10">
             <HeroPrompt />
@@ -51,7 +51,7 @@ export function Landing() {
         </Container>
       </section>
 
-      {/* ── What a team like yours builds first ── */}
+      {/* ── What a startup builds first ── */}
       <TeamsShowcase />
 
       {/* ── From the spreadsheet they already have ── */}
@@ -117,7 +117,7 @@ export function Landing() {
         <Container className="py-24 sm:py-28">
           <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
             <div className="max-w-xl">
-              <h2 className="font-serif text-[32px] sm:text-[40px] leading-[1.15]">{t('mk.pricing.title', 'Small bills for small teams')}</h2>
+              <h2 className="font-serif text-[32px] sm:text-[40px] leading-[1.15]">{t('mk.pricing.title', 'A small bill for a young company')}</h2>
               <p className="text-[16px] leading-[1.7] text-fg-mid mt-4">
                 {t('mk.pricing.sub', 'Start free. Pro is ${price} a month for the whole team with {n} of usage included. Past that you pay for what you use, up to a limit you set.')
                   .replace('{price}', String(PLANS.pro.price)).replace('{n}', usd(PLANS.pro.credits))}
@@ -190,10 +190,10 @@ function FromSheet() {
     <section className="border-t border-edge">
       <Container className="py-24 sm:py-28">
         <h2 className="font-serif text-[32px] sm:text-[40px] leading-[1.15] max-w-2xl text-balance">
-          {t('mk.sheet.title', 'Start from the spreadsheet you already keep')}
+          {t('mk.sheet.title', 'When the spreadsheet stops being enough')}
         </h2>
         <p className="text-[16px] leading-[1.7] text-fg-mid mt-4 max-w-xl">
-          {t('mk.sheet.sub', 'No rebuilding from scratch and no retyping. Your rows come with you.')}
+          {t('mk.sheet.sub', 'A sheet is fine until nobody is sure who follows up with whom. Turn it into an app with owners, statuses and next steps. Your rows come with you.')}
         </p>
         <ol className="grid md:grid-cols-3 gap-12 md:gap-10 mt-14">
           {steps.map((s, i) => (
