@@ -8,6 +8,7 @@ import { END, pack, safeRel, unpack, unpackBytes, type AppFile } from './pack'
 import { referenceDestination, type ReferenceCopyFile } from './reference-policy'
 import { SOURCE_SEARCH_SCRIPT, type SourceSearchInput, type SourceSearchResult } from './source-search'
 import { boundedExec, stopAgentScript } from './bounded-exec'
+import { checkPage } from './browser-check'
 
 type Llm = { baseUrl: string; apiKey: string; model: string }
 type Target = { workspaceId: string; apiToken: string }
@@ -143,6 +144,11 @@ export const sandboxApi = new Hono<Env>()
   .post('/apps/:id/preview', json<Target>(), async (c) => {
     await configure(c.var.sb, c.var.sandbox.config, c.req.valid('json'))
     return c.json(await c.var.sb.preview())
+  })
+  /** The preview loaded in a browser, and what it threw: see `checkPage`. */
+  .post('/apps/:id/check', json<Target>(), async (c) => {
+    await configure(c.var.sb, c.var.sandbox.config, c.req.valid('json'))
+    return c.json(await checkPage(c.var.sb, c.var.sandbox.visit))
   })
   .post('/apps/:id/build', async (c) => c.json(await build(c.var.sb)))
   .post('/apps/:id/copy-reference', json<{ files: ReferenceCopyFile[] }>(), async (c) => {

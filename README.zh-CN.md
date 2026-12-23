@@ -130,6 +130,7 @@ Durable Object。
 | 文件持久化 | R2 快照 + 平台数据库里的源码快照 | Docker 卷,容器重启不丢 |
 | 预览地址 | `5173-<id>-<token>.<域名>` | 宿主机随机端口(生产前面放 Caddy 做通配子域) |
 | 发布静态站 | R2 | 不支持(返回 501) |
+| 打开预览检查报错 | Browser Rendering | 只能收到你已打开的预览上报的错误 |
 | 隔离 | Cloudflare 托管 | 容器;多租户请给 Docker 装 gVisor(runsc) |
 | 启动 | `cd sandbox && bun run dev` | `bun run runner` |
 

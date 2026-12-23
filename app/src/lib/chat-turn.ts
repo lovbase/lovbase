@@ -63,7 +63,7 @@ export function tally(parts: ToolUIPart[]): Tally {
       case 'tool-search_app_files': case 'tool-list_app_files': out.searched++; break
       case 'tool-query': if (asObject(p.output).kind === 'ddl') out.schema++; else out.sql++; break
       case 'tool-propose_schema': out.schema++; break
-      case 'tool-run_app_command': out.commands++; break
+      case 'tool-run_app_command': case 'tool-check_app_preview': out.commands++; break
       case 'tool-edit_app': out.builds++; break
       // Looking before acting: a step, but nothing a summary of the work needs to name.
       case 'tool-get_schema': case 'tool-load_skill': break

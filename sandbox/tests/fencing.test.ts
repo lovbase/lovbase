@@ -14,6 +14,7 @@ function fixture() {
     async listFiles() { return [] },
     async preview() { return { previewUrl: 'http://preview.test' } },
     async logs() { return { running: false } },
+    async devLog() { return '' },
     async stop() { stopped++ },
     async destroy() {},
   }

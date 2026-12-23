@@ -7,6 +7,7 @@ import Docker from 'dockerode'
 import { Hono } from 'hono'
 import { APP, notFound, onError, sandboxApi } from '../src/app'
 import type { SandboxBackend, SandboxCtx } from '../src/backend'
+import { DEV_ENV } from '../src/browser-check'
 import { writeDockerFile } from './write-file'
 
 const docker = new Docker(process.env.DOCKER_HOST ? undefined : { socketPath: process.env.DOCKER_SOCKET ?? '/var/run/docker.sock' })
@@ -164,7 +165,7 @@ function dockerBackend(id: string): SandboxBackend {
       const c = await container()
       // Bracket one character so pgrep does not match the shell command running this check.
       const running = await sh(`pgrep -f "0.0.0.0 --por[t] 5173" >/dev/null && echo yes || echo no`)
-      if (running.stdout.trim() !== 'yes') await sh(`cd ${APP} && (nohup bun run dev > /tmp/vite.log 2>&1 &)`)
+      if (running.stdout.trim() !== 'yes') await sh(`cd ${APP} && (nohup bun run dev > /tmp/vite.log 2>&1 &)`, { env: DEV_ENV })
       const info = await c.inspect()
       const hostPort = info.NetworkSettings.Ports['5173/tcp']?.[0]?.HostPort
       const url = `http://${PREVIEW_HOST}:${hostPort}/`
@@ -180,6 +181,9 @@ function dockerBackend(id: string): SandboxBackend {
       // server running.
       const r = await sh('tail -c 4000 /tmp/vite.log 2>/dev/null; pgrep -f "0.0.0.0 --por[t] 5173" >/dev/null && echo __RUNNING__')
       return { running: r.stdout.includes('__RUNNING__'), stdout: r.stdout.replace('__RUNNING__', '').trim() }
+    },
+    async devLog() {
+      return (await sh('pgrep -f "0.0.0.0 --por[t] 5173" >/dev/null && cat /tmp/vite.log 2>/dev/null || true')).stdout
     },
     async stop() {
       // Stopped, not removed: the filesystem is what makes starting it again cheap.

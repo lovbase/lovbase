@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test'
 import { appFileTools, applySourceEdits, readSourceSlice } from '../src/modules/agent/app-file-tools'
 
-function fixture() {
+function fixture(checkPage?: () => Promise<any>) {
   let source = new Map([['src/a.ts', 'const color = "red";\nconst link = "old";'], ['src/b.ts', 'const size = 1;']])
   let saved = new Map(source)
   const writes: string[] = []
   const commands: string[] = []
   const tools = appFileTools({
-    appId: 'a', ensureSource: async () => {},
+    appId: 'a', ensureSource: async () => {}, checkPage,
     sandbox: {
       readFile: async (_: string, path: string) => {
         if (!source.has(path)) throw new Error('not found')
@@ -92,4 +92,35 @@ test('final batch formats and checks once; simultaneous legacy edits cannot lose
   expect(result.ok).toBe(true)
   expect(result.checks).toHaveLength(2)
   expect(f.commands).toEqual(['bun run format', 'bun run typecheck'])
+})
+
+const clean = { opened: true, errors: [], earlier: [] }
+const crashed = { opened: true, errors: [{ kind: 'error', message: "TypeError: Cannot read properties of undefined (reading 'map')" }], earlier: [] }
+const batch = (check: string, find = '= 1') => ({ files: [{ path: 'src/b.ts', edits: [{ find, replace: '= 2' }] }], check })
+
+test('a checked batch opens the preview, and what the page threw fails it', async () => {
+  const passing = await execute(fixture(async () => clean).tools.edit_app_files, batch('typecheck'))
+  expect(passing.ok).toBe(true)
+  expect(passing.checks.at(-1)).toMatchObject({ command: 'open preview', ok: true })
+  const failing = await execute(fixture(async () => crashed).tools.edit_app_files, batch('typecheck'))
+  expect(failing.ok).toBe(false)
+  expect(failing.checks.at(-1)).toMatchObject({ ok: false, errors: crashed.errors })
+})
+
+test('the preview is only opened for a batch that was checked and applied', async () => {
+  let opened = 0
+  const f = fixture(async () => { opened++; return clean })
+  await execute(f.tools.edit_app_files, batch('none'))
+  await execute(f.tools.edit_app_files, batch('typecheck', 'missing'))
+  expect(opened).toBe(0)
+})
+
+test('a preview nobody could open is neither a pass nor a failure of the app', async () => {
+  const down = fixture(async () => { throw new Error('sandbox HTTP 500') })
+  const edited = await execute(down.tools.edit_app_files, batch('typecheck'))
+  expect(edited.ok).toBe(true)
+  expect(edited.checks.at(-1)).toEqual({ command: 'open preview', unavailable: 'sandbox HTTP 500' })
+  const unopened = await execute(fixture(async () => ({ opened: false, errors: [], earlier: [] })).tools.check_app_preview, {})
+  expect(unopened).not.toHaveProperty('ok')
+  expect((await execute(fixture(async () => crashed).tools.check_app_preview, {})).ok).toBe(false)
 })

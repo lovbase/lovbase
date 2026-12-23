@@ -7,6 +7,7 @@ import { servePublished, snapshotCacheControl } from './published-static'
 import { verifySnapshotHost } from './snapshot-auth'
 import puppeteer from '@cloudflare/puppeteer'
 import { mimeFor, shq, type SandboxBackend, type SandboxCtx, type StaticStore } from './backend'
+import { DEV_ENV, type BrowserError, type PageVisit } from './browser-check'
 import { ProjectDb } from './project-db'
 import { PlatformDb } from './platform-db'
 import { EventsHub, RunStream } from './runtime-objects'
@@ -138,6 +139,7 @@ const app = new Hono<{ Bindings: Env; Variables: { sandbox: SandboxCtx } }>()
       config: { apiUrl: env.LOVBASE_API_URL, publicApiUrl: env.LOVBASE_PUBLIC_API_URL, httpProxy: env.SANDBOX_HTTP_PROXY || undefined },
       store: env.APPS && r2Store(env.APPS),
       shoot: env.BROWSER && ((url) => screenshot(env.BROWSER!, url)),
+      visit: env.BROWSER && ((url) => visitPage(env.BROWSER!, url)),
       // Idle containers are the one cost that runs away on its own: every build leaves one warm.
       // Anything actually working renews this through its own requests — a build execs into its
       // container every two seconds — so the window only has to outlast the gaps in real work.
@@ -205,6 +207,39 @@ async function screenshot(browser: Fetcher, url: string): Promise<ArrayBuffer | 
 }
 
 /**
+ * Load a preview and collect what it throws, for the agent that just changed it.
+ *
+ * `load` and then a quiet network, the second one bounded: an app that polls or holds a stream
+ * open never goes quiet, and that is no reason to report nothing. The last pause lets the page's
+ * reports reach the dev server's log, which is read as soon as this returns.
+ */
+async function visitPage(browser: Fetcher, url: string): Promise<PageVisit> {
+  const b = await puppeteer.launch(browser)
+  try {
+    const page = await b.newPage()
+    const errors: BrowserError[] = []
+    page.on('pageerror', (e) => { errors.push({ kind: 'error', message: e.stack || e.message }) })
+    page.on('console', (m) => {
+      // A failed request is logged here as well, without its URL; what the app does about it matters.
+      if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push({ kind: 'console', message: m.text() })
+    })
+    await page.setViewport({ width: 1280, height: 800 })
+    const response = await page.goto(url, { waitUntil: 'load', timeout: 20_000 })
+    // An error page loads without throwing anything, and would pass for an app with no errors.
+    if (!response?.ok()) throw new Error(`the preview answered HTTP ${response?.status() ?? 'nothing'}`)
+    await page.waitForNetworkIdle({ idleTime: 500, timeout: 6_000 }).catch(() => { /* never quiet */ })
+    await new Promise((r) => setTimeout(r, 500))
+    const blank = await page.evaluate(BLANK_SOURCE).catch(() => false) === true
+    return { errors, blank }
+  } finally {
+    await b.close().catch(() => {})
+  }
+}
+
+/** Source, like `FLAT_SOURCE` below: no text and nothing drawn, a loading skeleton not counted as blank. */
+const BLANK_SOURCE = `!document.body.innerText.trim() && !document.querySelector('canvas,img,svg,video,iframe,[data-slot=skeleton]')`
+
+/**
  * Whether a screenshot is one colour, measured as the spread of luminance over a 64×40 thumbnail.
  * Decoded in a blank tab of the same browser, since the Worker has no image decoder of its own.
  * Real pages measured 14 and up (a mostly white form included); a failed WebGL app measured 0.
@@ -261,7 +296,7 @@ function cloudflareBackend(sb: Sandbox, hostname: string): SandboxBackend {
       const procs = await sb.listProcesses()
       let dev = procs.find((p) => p.id === 'vite' && p.status === 'running')
       if (!dev) {
-        dev = await sb.startProcess('bun run dev', { cwd: APP, processId: 'vite' })
+        dev = await sb.startProcess('bun run dev', { cwd: APP, processId: 'vite', env: DEV_ENV })
         await dev.waitForPort(5173, { timeout: 60_000 })
       }
       const { url } = await sb.exposePort(5173, { hostname, name: 'vite' })
@@ -272,6 +307,10 @@ function cloudflareBackend(sb: Sandbox, hostname: string): SandboxBackend {
       if (!p) return { running: false }
       const l = await sb.getProcessLogs('vite')
       return { running: p.status === 'running', stdout: l.stdout.slice(-4000), stderr: l.stderr.slice(-4000) }
+    },
+    async devLog() {
+      // Vite's logger writes errors to stderr, and that is where forwarded browser errors go too.
+      return (await sb.getProcess('vite')) ? (await sb.getProcessLogs('vite')).stderr : ''
     },
     setEnv: (vars) => sb.setEnvVars(vars),
     /** Best effort: a container that is already gone must not turn a stop into an error. */
