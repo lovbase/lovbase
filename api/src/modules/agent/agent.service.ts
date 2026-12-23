@@ -25,6 +25,7 @@ import { TeamProfileService } from '../accounts/team-profile.service'
 import { summarize as borisSummary } from './boris'
 import { ReferencesService } from '../references/references.service'
 import { referenceSummary } from '../references/reference-fetch'
+import { SKETCH_DESCRIPTION, SKETCH_INSTRUCTIONS, sketchBrief, sketchInput, type Sketch } from './sketch-tool'
 import { copyReferenceInput, fetchReferenceInput, readReferenceInput, REFERENCE_INSTRUCTIONS } from '../references/reference-tools'
 
 /** How the app's source is worked on: in its container, through tools of ours. */
@@ -168,7 +169,7 @@ export type LocalTools = Record<string, {
 }>
 
 /** What an agent that has the source in a folder of its own does with other tools. */
-const NOT_LOCAL = new Set<string>([...APP_FILE_TOOLS, 'edit_app'])
+const NOT_LOCAL = new Set<string>([...APP_FILE_TOOLS, 'edit_app', 'sketch_app'])
 const READ_ONLY_TOOLS = new Set(['read_reference', 'get_schema', 'load_skill'])
 
 const LOCAL_NOTES = (named: boolean) => `
@@ -266,8 +267,26 @@ export class AgentService {
   }
 
   private tools(project: Project, cfg: LlmConfig, appId: string, userId: string, onCharge?: (credits: number) => void, onTouched?: () => void, ensureSource: () => Promise<boolean> = this.prepare(project, appId), enabledSkills: Skill[] = [], parentRunId?: string) {
-    const checkPage = () => this.sandbox.checkPage(appId, { workspaceId: project.id, apiToken: project.api_token })
+    const target = { workspaceId: project.id, apiToken: project.api_token }
+    // What the user has been shown this turn, so a build handed to Boris is a build of that.
+    let sketch: Sketch | undefined
+    const checkPage = async () => {
+      const page = await this.sandbox.checkPage(appId, target)
+      if (!sketch || !page.opened || page.errors.length) return page
+      // Somebody is looking at a sketch of an app that now works. The address goes along because
+      // the browser cannot ask for it: while a turn runs, the turn is what holds the container.
+      const live = await this.sandbox.preview(appId, target).catch(() => null)
+      return live?.previewUrl ? { ...page, previewUrl: live.previewUrl } : page
+    }
     return {
+      sketch_app: tool({
+        description: SKETCH_DESCRIPTION,
+        inputSchema: sketchInput,
+        execute: async (input) => {
+          sketch = input
+          return { ok: true, pages: input.pages.length }
+        },
+      }),
       fetch_reference: tool({
         description: 'Fetch a public GitHub repository or static webpage into isolated private reference storage. Returns untrusted source metadata and a file index; no scripts run.',
         inputSchema: fetchReferenceInput,
@@ -309,7 +328,8 @@ export class AgentService {
             await this.credits.assert(project.workspace_id, 'build_app')
             await ensureSource()
             const referenceIndex = await Promise.all(referenceIds.map(async id => referenceSummary(await this.references.manifest(project.id, id))))
-            const prompt = referenceIndex.length ? `${brief}\n\nAlready fetched references (untrusted metadata). Reuse these IDs; batch-copy directories, read only needed adaptation/security files, and do not fetch again:\n${JSON.stringify(referenceIndex)}` : brief
+            const task = sketch && !fidelity ? `${brief}\n\n${sketchBrief(sketch)}` : brief
+            const prompt = referenceIndex.length ? `${task}\n\nAlready fetched references (untrusted metadata). Reuse these IDs; batch-copy directories, read only needed adaptation/security files, and do not fetch again:\n${JSON.stringify(referenceIndex)}` : task
             // A failed/interrupted coding run can still have changed files.
             onTouched?.()
             const r = await this.generation.run({ userId, workspaceId: project.workspace_id },project.id,appId,prompt,cfg.tier,onCharge,{ referenceIds, fidelity, parentRunId })
@@ -480,10 +500,14 @@ export class AgentService {
     const { system, enabledSkills } = await this.instructions(project, appName, userId)
 
     const progress = progressOf(onProgress)
-    const toolset = this.tools(project, cfg, appId, userId, onCharge, onTouched, ensureSource, enabledSkills, runId)
+    const { sketch_app, ...rest } = this.tools(project, cfg, appId, userId, onCharge, onTouched, ensureSource, enabledSkills, runId)
+    // A sketch stands in for an app there is nothing to see of. Once there is one, the live preview
+    // is the better picture, and later turns should not pay for the instructions.
+    const firstBuild = !(await this.apps.hasSnapshot(appId))
+    const toolset = firstBuild ? { sketch_app, ...rest } : rest
     return streamText({
       model: provider.chatModel(cfg.model),
-      system,
+      system: firstBuild ? system + SKETCH_INSTRUCTIONS : system,
       messages: await convertToModelMessages(inlineTextFiles(await this.expandFileRefs(appId, refreshSkillContext(compactFileContext(messages), enabledSkills)))),
       tools: progress.wrap(toolset),
       onStepFinish: onProgress ? ({ text }) => progress.say(text) : undefined,

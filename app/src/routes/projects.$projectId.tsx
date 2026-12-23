@@ -14,6 +14,7 @@ import { Sidebar } from '../components/Sidebar'
 import { ShareChip } from '../components/ShareChip'
 import { AgentsTab } from '../components/AgentsTab'
 import type { Focus } from '../components/Workspace'
+import type { AppSketch } from '../lib/sketch'
 import { Workspace } from '../components/Workspace'
 import { ResizeHandle, useResizable } from '../lib/use-resizable'
 import { CHAT_WIDTH, writeLayout } from '../lib/layout-prefs'
@@ -94,6 +95,7 @@ function Builder() {
   const [focus, setFocus] = useState<Focus | null>(null)
   const [building, setBuilding] = useState(false)
   const [working, setWorking] = useState(false)
+  const [sketch, setSketch] = useState<AppSketch | null>(null)
   const chat = useResizable(
     layout.chatWidth, CHAT_WIDTH.min, CHAT_WIDTH.max, 'right',
     (w) => writeLayout({ chatWidth: w }),
@@ -156,7 +158,7 @@ function Builder() {
 
       <CheckoutNotice sessionId={Route.useSearch().checkout} canceled={Route.useSearch().canceled} />
       <main className="flex-1 min-h-0">
-        <Workspace state={state} appId={appId} previewUrl={previewUrl} onPreviewUrl={setPreviewUrl} refreshKey={previewNonce} focus={focus} building={building} working={working}
+        <Workspace state={state} appId={appId} previewUrl={previewUrl} onPreviewUrl={setPreviewUrl} refreshKey={previewNonce} focus={focus} building={building} working={working} sketch={sketch}
           onSelectApp={(id) => navigate({ to: '/projects/$projectId', params: { projectId }, search: { app: id }, replace: true })} />
       </main>
       </div>
@@ -182,7 +184,7 @@ function Builder() {
         <AgentsTab state={state} appId={appId} initialPrompt={prompt} initialFiles={files}
           onPreview={setPreviewUrl} onAppChanged={() => setPreviewNonce((n) => n + 1)}
           onFocus={(pane, file) => setFocus({ pane, file, n: Date.now() })}
-          onBuilding={setBuilding} onWorking={setWorking} />
+          onBuilding={setBuilding} onWorking={setWorking} onSketch={setSketch} />
         </div>
         </div>
       </aside>

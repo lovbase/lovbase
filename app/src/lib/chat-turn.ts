@@ -66,7 +66,7 @@ export function tally(parts: ToolUIPart[]): Tally {
       case 'tool-run_app_command': case 'tool-check_app_preview': out.commands++; break
       case 'tool-edit_app': out.builds++; break
       // Looking before acting: a step, but nothing a summary of the work needs to name.
-      case 'tool-get_schema': case 'tool-load_skill': break
+      case 'tool-get_schema': case 'tool-load_skill': case 'tool-sketch_app': break
       default: out.other++
     }
   }
@@ -172,6 +172,8 @@ export function targetOf(p: ToolUIPart): string {
     case 'tool-run_app_command': return str(input.command)
     case 'tool-load_skill': return str(input.name) || str(asObject(p.output).name)
     case 'tool-fetch_reference': return str(input.url)
+    case 'tool-sketch_app':
+      return (Array.isArray(input.pages) ? input.pages : []).map((page: unknown) => str(asObject(page).title)).filter(Boolean).join(' · ')
   }
   return ''
 }
