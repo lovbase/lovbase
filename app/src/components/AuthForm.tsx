@@ -64,7 +64,10 @@ export function AuthForm({ mode, options, oauthError, returnTo }: { mode: 'login
     // form floating alone in the middle of a screen says nothing about what it signs you in to.
     // Below lg there is no room for both, and the form is the half that has a job.
     <div className="min-h-screen bg-panel text-fg antialiased lg:grid lg:grid-cols-[1.1fr_minmax(26rem,0.9fr)]">
-      <div className="hidden lg:block border-r border-edge"><AuthShowcase /></div>
+      <div className="hidden lg:block border-r border-edge">
+        {/* Held to the screen, so a form taller than it scrolls past rather than dragging this off centre. */}
+        <div className="sticky top-0 h-screen"><AuthShowcase /></div>
+      </div>
 
       <div className="min-h-screen lg:min-h-0 flex flex-col items-center justify-center px-4 py-10">
       <div className="w-full max-w-[22.5rem]">
