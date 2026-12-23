@@ -5,13 +5,9 @@ import { Logo } from '../Logo'
 import { ThemeToggle } from '../ThemeToggle'
 import { LocaleToggle } from '../LocaleToggle'
 import { teamKinds } from '@lovbase/core/teams'
+import { GITHUB_URL } from '../../lib/github'
 import { useI18n, useT } from '../../lib/i18n'
-
-/** Repo URL. One place, so swapping the org/name later is a single edit. */
-// The repo is not published yet. Set VITE_GITHUB_URL to switch every GitHub link on;
-// until then they are hidden rather than pointing at a 404.
-export const GITHUB_URL = import.meta.env.VITE_GITHUB_URL ?? ''
-export const hasGithub = !!GITHUB_URL
+import { GitHubLink } from '../GitHubLink'
 
 export function Container({ className = '', children }: { className?: string; children: ReactNode }) {
   return <div className={`mx-auto w-full max-w-6xl px-5 sm:px-6 ${className}`}>{children}</div>
@@ -81,6 +77,7 @@ export function MarketingHeader({ signedIn = false, showBack = false, onBack }: 
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
+          <GitHubLink from="header" className="hidden lg:inline-flex h-8 px-3 rounded-full border border-edge hover:border-edge-strong text-[13px]" />
           <LocaleToggle className="hidden sm:inline-flex" seoUrl />
           <ThemeToggle />
           {signedIn ? (
@@ -114,6 +111,7 @@ export function MarketingHeader({ signedIn = false, showBack = false, onBack }: 
             <Link to="/templates" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.templates', 'Templates')}</Link>
             <Link to="/pricing" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.pricing', 'Pricing')}</Link>
             <Link to="/login" onClick={() => setOpen(false)} className="py-2 text-[14px] text-fg-mid hover:text-fg">{t('nav.login', 'Log in')}</Link>
+            <GitHubLink from="menu" className="py-2 text-[14px]" />
             <LocaleToggle className="sm:hidden self-start mt-1" seoUrl />
           </Container>
         </div>
@@ -147,11 +145,9 @@ export function MarketingFooter() {
             <FooterCol title={t('footer.getStarted', 'Get started')}>
               <FooterTo to="/signup">{t('footer.signup', 'Sign up')}</FooterTo>
               <FooterTo to="/login">{t('nav.login', 'Log in')}</FooterTo>
-              {hasGithub && (
-                <li><a href={GITHUB_URL} target="_blank" rel="noreferrer" className="text-fg-mid hover:text-fg transition-colors inline-flex items-center gap-1">
-                  GitHub <ArrowUpRight className="size-3" />
-                </a></li>
-              )}
+              <li><a href={GITHUB_URL} target="_blank" rel="noreferrer" className="text-fg-mid hover:text-fg transition-colors inline-flex items-center gap-1">
+                GitHub <ArrowUpRight className="size-3" />
+              </a></li>
             </FooterCol>
             <FooterCol title={t('nav.teams', 'Who it is for')}>
               {teamKinds.map((kind) => (
