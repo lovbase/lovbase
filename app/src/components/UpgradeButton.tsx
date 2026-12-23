@@ -1,33 +1,23 @@
 import type { ReactNode } from 'react'
-import { Link, useRouter } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
+import type { Workspace } from '@lovbase/api'
 import { useT } from '../lib/i18n'
+import { canUpgrade } from '../lib/workspace'
 
-/** Only Free has a plan above it. From Pro on, more use is paid for as it happens. */
-export const canUpgradeFrom = (plan?: string | null) => (plan ?? 'free') === 'free'
-
-/** Menu actions share the same destination as visible upgrade links. */
-export function useUpgrade(plan: string) {
-  const router = useRouter()
-  return {
-    open: () => {
-      if (canUpgradeFrom(plan)) void router.navigate({ to: '/pricing' })
-    },
-  }
-}
-
+/** Shown to the people who can act on it: owners of a workspace on Free. */
 export function UpgradeButton({
-  plan,
+  workspace,
   source,
   className,
   children,
 }: {
-  plan: string
+  workspace: Pick<Workspace, 'plan' | 'role'>
   source: string
   className?: string
   children?: ReactNode
 }) {
   const t = useT()
-  if (!canUpgradeFrom(plan)) return null
+  if (!canUpgrade(workspace)) return null
   return (
     <Link to="/pricing" data-upgrade-source={source} className={className}>
       {children ?? t('nav.upgrade', 'Upgrade')}

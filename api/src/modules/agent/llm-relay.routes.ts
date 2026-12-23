@@ -16,7 +16,7 @@ export function llmRelayRoutes(c: Container) {
     if (!run) return ctx.json({ error: { message: 'Active generation authorization required' } }, 401)
     const tail = new URL(req.url).pathname.replace(/^\/api\/llm\/v1\/?/, '')
     if (req.method !== 'POST' || tail !== 'chat/completions') return ctx.body(null, 404)
-    const cfg = await llm.configFor(run.user_id, run.tier)
+    const cfg = await llm.configFor({ userId: run.user_id, workspaceId: run.workspace_id }, run.tier)
     if (!cfg || cfg.model !== run.model || (cfg.source === 'user') !== run.byok)
       return ctx.json({ error: { message: 'Model entitlement changed; start a new generation' } }, 409)
     let body: any

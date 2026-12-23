@@ -21,6 +21,7 @@ export const Route = createFileRoute('/robots.txt')({
             'Disallow: /login',
             'Disallow: /signup',
             'Disallow: /share/',
+            'Disallow: /invite/',
             `Sitemap: ${origin}/sitemap.xml`,
             '',
           ].join('\n'),

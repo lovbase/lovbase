@@ -9,13 +9,25 @@
 | 一次性欢迎用量 / One-time welcome usage | $0.70 | — |
 | 模型档位 / Model tiers | 快速、标准 / Fast, Standard | 全部，含高级 / All, Advanced included |
 | 项目 / Projects | 10 | 不限 / Unlimited |
-| 账号存储 / Account storage | 200 MB | 含 5,000 MB，超出计入用量 / 5,000 MB included, then usage |
+| 一起搭建的人数 / People building | 1 | 不限 / Unlimited |
+| 存储 / Storage | 200 MB | 含 5,000 MB，超出计入用量 / 5,000 MB included, then usage |
 | 发布应用 / Published apps | 1 | 不限 / Unlimited |
 | 应用数据 API(每月)/ App data API (monthly) | 5 万次调用 · 写 5 万行 · 读 2,000 万行 | 50 万次调用 · 写 20 万行 · 读 1 亿行 |
 | BYOK、自选子域名、完整导出 / Exclusive capabilities | — | 支持 / Included |
 | 生成队列 / Generation queue | 普通 / Standard | 优先 / Priority |
 
-Pro $9/月或 $96/年，年付也按月提供用量。额度包与 Business 不再出售，已购买的余额仍然有效。到期不删除已有项目、数据或发布文件。超过 Free 项目、容量或发布数量限制时，限制新增、写入或再次发布；查询、删除、结构清理仍可进行。到期停用 BYOK 及完整下载；普通 SQL/源码查看编辑仍保留，但新增内容受容量限制。
+按工作区收费，不按人数。Pro $9/月或 $96/年，年付也按月提供用量。额度包与 Business 不再出售，已购买的余额仍然有效。到期不删除已有项目、数据或发布文件。超过 Free 项目、容量或发布数量限制时，限制新增、写入或再次发布；查询、删除、结构清理仍可进行。到期停用 BYOK 及完整下载；普通 SQL/源码查看编辑仍保留，但新增内容受容量限制。
+
+## Workspaces
+
+The workspace (`lb_workspaces`) owns projects, folders and published apps, and it is what pays: the plan, Stripe customer and subscription, allowance, prepaid balance, spending limit, storage and app traffic are all its own. There is no charge per person. What stays with a person: sign-in, notifications, their own model key, and their computers.
+
+- **Personal workspace**: made with the account by a trigger on `"user"`, under the person's id. It has the Free plan and the welcome credits. It is for one person until it is on Pro.
+- **Other workspaces**: anyone can make one (at most three without a plan). It has no free allowance and no welcome credits, and takes projects only once it is subscribed, so making workspaces does not multiply the free plan.
+- **Roles**: members build and publish. Owners also manage billing, members and the name, and delete projects. A workspace always keeps an owner; a personal one keeps the person it was made for.
+- **Invitations**: a link that works for 7 days, one per workspace, for Pro only. Only its hash is stored. Removing someone also ends the link.
+- **Ledger**: `lb_credits.workspace_id` is who paid and `user_id` is whose work it was; owners see 30 days of it per member.
+- **From before**: `toWorkspacesBefore` and `toWorkspacesAfter` in `modules/workspaces/schema.ts` move accounts to their personal workspace once (`lb_schema_once`). The old billing columns on `"user"` are no longer read.
 
 Plans are evaluated server-side on every protected action. Expiry preserves existing projects, data and published pages; Free limits govern growth and exclusive features stop. Annual Pro renews its credit allowance monthly. Purchased wallet credits survive plan changes.
 
@@ -23,14 +35,14 @@ Plans are evaluated server-side on every protected action. Expiry preserves exis
 
 1 credit is $0.01, and the interface shows dollars. Every charge is paid in this order: the month's allowance, the prepaid balance (packs sold earlier, gifts), then the month's bill. What the bill cannot take stops the work.
 
-- **Who is billed**: a Pro account with an `active` Stripe subscription, `user.spend_limit` above 0, no refund debt and no unpaid earlier month. Free, admin-made plans and `past_due` subscriptions are never billed; they stop at the allowance.
-- **Limit**: one of `OVERAGE_LIMITS` ($0, $10, $20, $50, $100). Those above $20 (`OVERAGE_FIRST_LIMIT`) open once the card has paid a second time: a paid renewal (`user.stripe_renewed_at`), or a paid invoice with usage on it, which a yearly plan reaches first. A subscription bought after this release starts at $20, because its Checkout stated the terms (`metadata.usage`). **Subscriptions from before have no limit set and are not billed until the owner chooses one in Settings.**
+- **Who is billed**: a Pro workspace with an `active` Stripe subscription, `lb_workspaces.spend_limit` above 0, no refund debt and no unpaid earlier month. Free, admin-made plans and `past_due` subscriptions are never billed; they stop at the allowance.
+- **Limit**: one of `OVERAGE_LIMITS` ($0, $10, $20, $50, $100). Those above $20 (`OVERAGE_FIRST_LIMIT`) open once the card has paid a second time: a paid renewal (`lb_workspaces.stripe_renewed_at`), or a paid invoice with usage on it, which a yearly plan reaches first. A new subscription starts at $20, because its Checkout stated the terms (`metadata.usage`).
 - **At the limit**: building stops. App traffic and storage may use `OVERAGE_APP_RESERVE` ($5) more. The part of a running request past the limit is dropped, not billed.
-- **Storage**: `StorageUsageService` measures each paid account once per UTC day and charges the part past the plan as a thirtieth of a month (kind `storage`). A day nothing can pay for is let go, not charged later. New data is refused when nothing is left to pay with, or when a month of the stored excess would cost more than the account can pay in a month (allowance, prepaid balance, limit and reserve).
-- **Ledger**: `lb_credits.overage_credits` says how much of a charge went on the bill; `lb_overage` has one row per account and billing month: `open` → `billing` → `invoiced` → `paid`, `failed` or `waived`.
+- **Storage**: `StorageUsageService` measures each paid workspace once per UTC day and charges the part past the plan as a thirtieth of a month (kind `storage`). A day nothing can pay for is let go, not charged later. New data is refused when nothing is left to pay with, or when a month of the stored excess would cost more than the workspace can pay in a month (allowance, prepaid balance, limit and reserve).
+- **Ledger**: `lb_credits.overage_credits` says how much of a charge went on the bill; `lb_overage` has one row per workspace and billing month: `open` → `billing` → `invoiced` → `paid`, `failed` or `waived`.
 - **Collecting** (`OverageService`, every minute and on `invoice.*` webhooks): a monthly plan gets one extra line on the draft of its renewal invoice (`invoice.created`). If that has not happened 72 hours after the month ended, and for every yearly plan, the month gets an invoice of its own on the subscription's card, two hours after the month ends and once it comes to $5. After a subscription ends, anything from $0.50 is invoiced and less is waived. Stripe's own retries apply; until a failed invoice is paid, nothing more is billed past the plan.
 - **Refunds**: a full refund that revokes Pro waives usage that has not been invoiced yet.
-- **Alerts**: a push notification at 80% and 100% of the allowance, and of the limit, once each per month. Only accounts that turned notifications on receive them.
+- **Alerts**: a push notification at 80% and 100% of the allowance, and of the limit, once each per month. It goes to the owners who turned notifications on.
 
 ## 不亏本的保证与免费体验 / The no-loss guarantee and the free experience
 
@@ -42,7 +54,7 @@ Plans are evaluated server-side on every protected action. Expiry preserves exis
 
 免费体验：
 
-- **欢迎额度**：新的免费账号（从未扣过额度、没有任何赠送或购买、没有欠款）第一次发起工作或查看余额时，一次性获得 70 额度（`FREE_WELCOME_CREDITS`）。额度进钱包、不过期，按 `welcome:<userId>` 幂等。按 10-30 的 20 次请求样本，用标准档按整轮计费约 57 额度，所以第一个月的 100 额度足够完整做出第一个应用，再改几次。
+- **欢迎额度**：新的免费账号（从未扣过额度、没有任何赠送或购买、没有欠款）第一次发起工作或查看余额时，一次性获得 70 额度（`FREE_WELCOME_CREDITS`）。额度进钱包、不过期，按 `welcome:<workspaceId>` 幂等；只有个人工作区有。按 10-30 的 20 次请求样本，用标准档按整轮计费约 57 额度，所以第一个月的 100 额度足够完整做出第一个应用，再改几次。
 - **档位**：免费最高到标准档（`PlanSpec.maxTier`）。请求更高档时自动降到套餐允许的最高档；平台默认是高级档时，免费用户默认用标准档。选择器里仍列出高级档，加锁并链接到价格页。如果平台只配置了高于套餐上限的档位，就用其中最便宜的一档，避免免费用户完全不能用。
 - **按整轮取整**：一轮里的每个模型请求不再各自向上取整到 1 额度。改为按整轮累计未取整的额度，每个请求只付把整轮向上取整的总数推高的那一步（`runCredits`，`lb_model_requests.raw_credits`）。整轮仍然至少 1 额度，所有扣费之和正好等于总数向上取整，平台收入不会少于成本加成。同一个样本用快速档，从 20 额度降到 3。
 
@@ -50,7 +62,9 @@ Plans are evaluated server-side on every protected action. Expiry preserves exis
 
 Paid plans are capped at 35% of their yearly-price revenue when fully spent; one free account at $0.50 a month plus a one-time $1 welcome; all free accounts together at `FREE_MONTHLY_BUDGET_USD` of real provider and container spend, after which free work pauses until next month while paid work and purchased credits continue. New free accounts get 70 one-time welcome credits, run up to the Standard tier, and are charged per run rather than per request, so a cheap model costs its tokens, not its rounding.
 
-## 账号容量 / Account storage
+## 容量 / Storage
+
+容量按工作区合计。
 
 - 数据库：每个项目独立 SQLite 数据库的文件大小。每次写入或结构变更后由项目库上报，记为 `lb_storage_files` 中 `database:<projectId>` 一项。写入前检查账号容量；纯 DELETE 在超额时仍允许执行，但 SQLite 释放的页可能不会立即缩小文件；删除表/项目可直接清理。
 - 文件清单：持久化源码按解码后的实际字节计量，附件（含 data URL 内联）、头像、封面、构建快照与发布文件均计入。构建和发布为独立副本，分别计量。
@@ -97,7 +111,7 @@ Project data no longer lives in the platform database; each project has its own 
 
 响应 `Cache-Control: no-store`，流式传输并处理断开。源码采用 repeatable-read 游标逐文件读取，避免同时加载整个项目；现有 JSON 快照格式意味着单个文件仍需一次解码到内存。SQL 转储由项目数据库直接生成，不依赖 `pg_dump` 等外部客户端。
 
-Authenticated owner-only downloads provide a SQLite schema/data dump (`sqlite3 new.db < project.sql`) and a source ZIP for all project apps. SQL excludes platform accounts. Source includes lockfiles and binary resources, excludes known secret/dependency/cache paths, and reads one file at a time. No external dump client is required.
+Downloads for members of the project's workspace provide a SQLite schema/data dump (`sqlite3 new.db < project.sql`) and a source ZIP for all project apps. SQL excludes platform accounts. Source includes lockfiles and binary resources, excludes known secret/dependency/cache paths, and reads one file at a time. No external dump client is required.
 
 ## 生成排队与计费 / Scheduling and billing
 
@@ -113,7 +127,7 @@ Pro has priority without preempting active work; Free ages into the same priorit
 
 ## 支付与本地验证 / Payment and validation
 
-所有升级入口统一进入 `/pricing?billing=monthly`；在价格页选择 $25/月或 $240/年，再调用 Stripe Checkout。Pro 的 Business 意向也在价格页登记，Business 显示当前套餐。返回路径限制为站内主页、设置、价格和项目页（保留 app 参数）；价格页支付保留 `billing=monthly|yearly`，成功后等待服务端确认并刷新权益。支付配置与 Stripe CLI 步骤见 README。
+所有升级入口统一进入 `/pricing?billing=monthly`；在价格页选择 $9/月或 $96/年，再调用 Stripe Checkout。Pro 的 Business 意向也在价格页登记，Business 显示当前套餐。返回路径限制为站内主页、设置、价格和项目页（保留 app 参数）；价格页支付保留 `billing=monthly|yearly`，成功后等待服务端确认并刷新权益。支付配置与 Stripe CLI 步骤见 README。
 
 价格页提供固定可见的「返回上一页」按钮，使用记录的站内来源地址；无来源时返回 `/home`。支付成功或取消先返回价格页，再由返回按钮回到来源页面。每个标签页使用 `sessionStorage` 最多保留 30 个外围页面的位置，URL 中的付款结果参数不拆分位置记录；月付/年付共用价格页位置。只记录窗口和 `data-page-scroll` 标记的设置、项目列表、后台容器，不记录聊天区、代码区或沙箱 iframe。存储只包含地址、坐标，不存聊天记录、源码或页面 HTML；存储不可用时在当前运行期间降级为内存。站内业务数据继续使用 Router 的默认 SWR 缓存，跨站整页返回重新加载数据后恢复坐标。
 

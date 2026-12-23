@@ -24,12 +24,12 @@ export function AdminRefunds({ data }: { data: Overview }) {
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
-  async function forgiveUser(userId: string, email: string, debt: number) {
+  async function forgiveDebt(workspaceId: string, email: string, debt: number) {
     const reason = await dialogs.prompt({ title: t('refund.forgive', 'Forgive refund debt'), description: `${email} · ${debt}`, label: t('refund.reason', 'Review reason') })
     if (!reason?.trim()) return
     if (!await dialogs.confirm({ title: t('refund.confirmForgive', 'Confirm forgiving this debt? This creates a separate admin ledger entry.') })) return
     setBusy(true); setError('')
-    try { await forgive({ data: { userId, amount: debt, key: crypto.randomUUID(), reason, confirmed: true } }); await router.invalidate() }
+    try { await forgive({ data: { workspaceId, amount: debt, key: crypto.randomUUID(), reason, confirmed: true } }); await router.invalidate() }
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
@@ -54,7 +54,7 @@ export function AdminRefunds({ data }: { data: Overview }) {
     {data.refunds.length === 0 && <p className="text-xs text-fg-dim">{t('refund.empty', 'No refunds recorded.')}</p>}
     {data.debts.map(d => <div key={d.id} className="flex items-center justify-between gap-3 border-t border-edge pt-3 text-xs">
       <span>{d.email} · {t('refund.debt', 'Outstanding refund debt')}: {d.credit_debt}</span>
-      <Button variant="outline" disabled={busy} onClick={() => forgiveUser(d.id, d.email, d.credit_debt)}>{t('refund.forgive', 'Forgive refund debt')}</Button>
+      <Button variant="outline" disabled={busy} onClick={() => forgiveDebt(d.id, d.email ?? d.id, d.credit_debt)}>{t('refund.forgive', 'Forgive refund debt')}</Button>
     </div>)}
     {data.actions.map(a => <div key={a.action_key} className="border-t border-edge/60 pt-3 text-xs flex items-center justify-between gap-3">
       <div className="min-w-0"><p className="break-all">{a.action_key} · {a.kind} · {a.status} ({a.attempts})</p>
@@ -67,7 +67,7 @@ export function AdminRefunds({ data }: { data: Overview }) {
     </div>}
     <details className="border-t border-edge pt-3 text-xs space-y-2">
       <summary className="cursor-pointer">{t('refund.ledger', 'Debt and review audit trail')}</summary>
-      {data.ledger.map(e => <p key={e.entry_key} className="break-all text-fg-dim">{e.email ?? e.user_id} · {e.delta > 0 ? '+' : ''}{e.delta} · {e.reason} · {e.actor ?? 'system'} · {new Date(e.created_at).toLocaleString()} · {e.entry_key}</p>)}
+      {data.ledger.map(e => <p key={e.entry_key} className="break-all text-fg-dim">{e.email ?? e.workspace_id} · {e.delta > 0 ? '+' : ''}{e.delta} · {e.reason} · {e.actor ?? 'system'} · {new Date(e.created_at).toLocaleString()} · {e.entry_key}</p>)}
       {data.audit.map((e, index) => <p key={`${e.action_key}:${e.created_at}:${index}`} className="break-all text-fg-dim">{e.action_key} · {e.operation} · {e.reason} · {e.actor} · {new Date(e.created_at).toLocaleString()}</p>)}
     </details>
   </section>

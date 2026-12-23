@@ -9,9 +9,9 @@ export async function templateProject(
   projectId: string,
   templateId: string,
   notFound: string,
-): Promise<Pick<Project, 'id' | 'owner_id' | 'read_only'>> {
+): Promise<Pick<Project, 'id' | 'workspace_id' | 'read_only'>> {
   const r = await pool.query(
-    `SELECT p.id, p.owner_id, p.read_only FROM lb_projects p
+    `SELECT p.id, p.workspace_id, p.read_only FROM lb_projects p
        JOIN lb_template_instances t ON t.project_id = p.id
       WHERE p.id = $1 AND t.template_id = $2 AND t.version = 1`,
     [projectId, templateId],

@@ -1,3 +1,4 @@
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { PLANS } from '@lovbase/core/plans'
@@ -38,15 +39,12 @@ describe('3D template on the platform database + per-project SQLite', () => {
   async function user() {
     const id = `studio-test-${randomUUID()}`
     users.push(id)
-    await pool.query(
-      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',$3,$3)',
-      [id, `${id}@example.invalid`, new Date().toISOString()],
-    )
+    await addPerson(pool, id, { plan: 'pro' })
     return id
   }
   async function fixture(locale: 'zh' | 'en' = 'zh') {
     const userId = await user()
-    const created = await templates.create(userId, { templateId: 'product-3d', version: 1, name: 'Studio test', locale, requestId: randomUUID() })
+    const created = await templates.create(alone(userId), { templateId: 'product-3d', version: 1, name: 'Studio test', locale, requestId: randomUUID() })
     ids.add(created.projectId)
     const state = await service.read(created.projectId)
     const selection = {
@@ -115,10 +113,10 @@ describe('3D template on the platform database + per-project SQLite', () => {
 
   test('expired Pro uses Free project limits when copying the template', async () => {
     const { id, userId } = await fixture()
-    for (let n = 1; n < PLANS.free.projects!; n++) ids.add((await projects.create(userId)).id)
-    await pool.query(`UPDATE "user" SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`, [userId, new Date(Date.now() - 1000).toISOString()])
+    for (let n = 1; n < PLANS.free.projects!; n++) ids.add((await projects.create(alone(userId))).id)
+    await pool.query(`UPDATE lb_workspaces SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`, [userId, new Date(Date.now() - 1000).toISOString()])
     await expect(
-      templates.create(userId, { templateId: 'product-3d', version: 1, name: 'Over limit', locale: 'zh', requestId: randomUUID() }),
+      templates.create(alone(userId), { templateId: 'product-3d', version: 1, name: 'Over limit', locale: 'zh', requestId: randomUUID() }),
     ).rejects.toThrow('Project limit reached')
     expect((await service.read(id)).products).toHaveLength(1)
   })

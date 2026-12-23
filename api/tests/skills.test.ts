@@ -1,3 +1,4 @@
+import { WorkspacesService } from '../src/modules/workspaces/workspaces.service'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -20,7 +21,7 @@ let count = 0
 async function fixture() {
   const id = `skilltest${++count}`, userId = `${id}user`
   await pool.query('INSERT INTO "user"(id,name,email,"createdAt","updatedAt") VALUES($1,$1,$2,$3,$3)', [userId, `${id}@test.invalid`, new Date().toISOString()])
-  await pool.query('INSERT INTO lb_projects(id,owner_id,ir) VALUES($1,$2,$3)', [id, userId, '{"entities":[]}'])
+  await pool.query('INSERT INTO lb_projects(id,workspace_id,ir) VALUES($1,$2,$3)', [id, userId, '{"entities":[]}'])
   const project = (await new ProjectsService(pool, schema, {} as any, {} as any).get(id))
   return { project, user: { id: userId } } as ProjectCtx
 }
@@ -83,7 +84,7 @@ describe('project skills and personal preferences', () => {
   test('existing access checks and service boundaries reject unauthorized and cross-project operations', async () => {
     const ctx = await fixture(), other = await fixture()
     const access = new AccessService({ api: { getSession: async () => ({ user: { id: other.user.id, email: 'other@test.invalid' } }) } } as any,
-      { get: async () => ({ isAdmin: false, plan: 'free' }) } as any, { find: async () => ctx.project } as any, {} as any, { adminEmails: [] } as any)
+      { get: async () => ({ isAdmin: false }) } as any, { find: async () => ctx.project } as any, {} as any, { adminEmails: [] } as any, new WorkspacesService(pool, schema))
     await expect(access.requireProject(new Headers(), ctx.project.id)).rejects.toThrow('Project not found')
     const forged = { ...ctx, user: other.user }
     await expect(service.catalogue(forged)).rejects.toThrow('Project not found')

@@ -18,3 +18,9 @@ test('login return URLs cannot escape the current origin',() => {
   for (const value of ['https://evil.test','//evil.test','/\\evil.test','/\nevil.test',null]) expect(safeReturnTo(value)).toBe('/home')
   expect(safeReturnTo('/projects/abc?app=1')).toBe('/projects/abc?app=1')
 })
+test('login leads back to a workspace invitation', () => {
+  const invite = `/invite/${'aB3_-'.repeat(6)}xy`
+  expect(authReturn(invite)).toBe(invite)
+  expect(authReturn(`${invite}?next=https://evil.test`)).toBe(invite)
+  for (const value of ['/invite/short', `${invite}/more`, `https://evil.test${invite}`]) expect(authReturn(value)).toBeUndefined()
+})

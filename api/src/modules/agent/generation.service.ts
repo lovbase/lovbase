@@ -1,3 +1,4 @@
+import type { Actor, WorkspaceId } from '../workspaces/workspace.types'
 import { ModelMeterService, type ModelContext } from '../billing/model-meter.service'
 import type { LlmConfig } from '../llm/llm.service'
 import { LimitsService } from '../limits/limits.service'
@@ -21,6 +22,7 @@ import { REFERENCE_INSTRUCTIONS } from '../references/reference-tools'
 type Run = {
   id: string
   user_id: string
+  workspace_id: WorkspaceId
   project_id: string
   app_id: string
   model: string
@@ -59,13 +61,14 @@ export class GenerationService {
     if (signature.length !== expected.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(expected)))
       return null
     const r = await this.pool.query(
-      "SELECT * FROM lb_generation_runs WHERE id=$1 AND status='running' AND created_at>$2",
+      `SELECT g.*,p.workspace_id FROM lb_generation_runs g JOIN lb_projects p ON p.id=g.project_id
+        WHERE g.id=$1 AND g.status='running' AND g.created_at>$2`,
       [id, isoIn(-RUN_WINDOW_MS)],
     )
     return r.rows[0] ? { ...r.rows[0], byok: bool(r.rows[0].byok) } : null
   }
   async run(
-    userId: string,
+    { userId, workspaceId }: Actor,
     projectId: string,
     appId: string,
     prompt: string,
@@ -73,13 +76,13 @@ export class GenerationService {
     onCharge?: (n: number) => void,
     referenceOptions: { referenceIds?: string[]; fidelity?: boolean; parentRunId?: string } = {},
   ) {
-    await this.limits.assertAccount(userId)
-    try { await this.credits.assert(userId, 'build_app') }
+    await this.limits.assertAccount(workspaceId)
+    try { await this.credits.assert(workspaceId, 'build_app') }
     catch (error) {
       if (isOutOfCredits(error) && referenceOptions.parentRunId) await this.jobs?.markCreditExhausted(referenceOptions.parentRunId)
       throw error
     }
-    const cfg = await this.llm.configFor(userId, tier)
+    const cfg = await this.llm.configFor({ userId, workspaceId }, tier)
     if (!cfg) throw new DomainError('No model configured')
     const id = randomUUID(),
       started = Date.now()
@@ -116,7 +119,7 @@ export class GenerationService {
   async beginRequest(run: Run) {
     try {
       if (await this.jobs?.creditExhausted(run.id)) throw new Error('out_of_credits')
-      await this.credits.assert(run.user_id, 'build_app')
+      await this.credits.assert(run.workspace_id, 'build_app')
     } catch (error) {
       if (isOutOfCredits(error)) {
         await this.jobs?.markCreditExhausted(run.id)
@@ -147,11 +150,13 @@ export class GenerationService {
     await this.settleRequest(id)
   }
   private async settleRequest(id: string) {
-    const r = await this.pool.query("SELECT * FROM lb_model_requests WHERE id=$1 AND status='measured'", [id]),
+    const r = await this.pool.query(`SELECT m.*,p.workspace_id FROM lb_model_requests m JOIN lb_projects p ON p.id=m.project_id
+      WHERE m.id=$1 AND m.status='measured'`, [id]),
       row = r.rows[0]
     if (!row) return
     if (
-      await this.credits.charge(row.user_id, {
+      await this.credits.charge(row.workspace_id, {
+        userId: row.user_id,
         kind: row.kind ?? 'build_app',
         idempotencyKey: 'model:' + id,
         credits: row.credits,
@@ -167,12 +172,14 @@ export class GenerationService {
   }
   private async settleRun(id: string) {
     const r = await this.pool.query(
-        'SELECT * FROM lb_generation_runs WHERE id=$1 AND container_ms IS NOT NULL',
+        `SELECT g.*,p.workspace_id FROM lb_generation_runs g JOIN lb_projects p ON p.id=g.project_id
+          WHERE g.id=$1 AND g.container_ms IS NOT NULL`,
         [id],
       ),
       row = r.rows[0]
     if (!row) return
-    await this.credits.charge(row.user_id, {
+    await this.credits.charge(row.workspace_id, {
+      userId: row.user_id,
       kind: 'build_app',
       idempotencyKey: 'container:' + id,
       credits: row.container_credits,

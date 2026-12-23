@@ -1,3 +1,4 @@
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -32,11 +33,8 @@ describe('Ledger template books on per-project SQLite', () => {
   async function fixture() {
     const userId = `ledger-test-${randomUUID()}`
     users.push(userId)
-    await pool.query(
-      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',$3,$3)',
-      [userId, `${userId}@example.invalid`, new Date().toISOString()],
-    )
-    const created = await templates.create(userId, {
+    await addPerson(pool, userId, { plan: 'pro' })
+    const created = await templates.create(alone(userId), {
       templateId: 'ledger',
       version: 1,
       name: 'Ledger test',
@@ -52,7 +50,7 @@ describe('Ledger template books on per-project SQLite', () => {
     service.command(id, { requestId: randomUUID(), ...input })
   // Runs the way the SQL console and data API reach the project: app scope, one atomic batch.
   const asApp = async (id: string, statements: { sql: string; params?: unknown[] }[]) =>
-    data.batch({ id, owner_id: users[0]!, read_only: false }, statements, 'app')
+    data.batch({ id, workspace_id: users[0]!, read_only: false }, statements, 'app')
   beforeAll(() => schema.ready(), 30000)
   afterAll(async () => {
     for (const id of ids) await projects.remove(id).catch(() => {})
@@ -204,7 +202,7 @@ describe('Ledger template books on per-project SQLite', () => {
     expect(demo.entries.length).toBeGreaterThan(60)
     await expect(command(demoId, { action: 'set-rate', currency: 'EUR', rate: 1 })).rejects.toThrow('read_only')
     await expect(
-      data.query({ id: demoId, owner_id: 'demo', read_only: true }, `INSERT INTO fx_rates(id,currency,rate) VALUES('x','GBP',1)`, [], 'app'),
+      data.query({ id: demoId, workspace_id: 'demo', read_only: true }, `INSERT INTO fx_rates(id,currency,rate) VALUES('x','GBP',1)`, [], 'app'),
     ).rejects.toThrow('read_only')
     await expect(service.read('notaledger1')).rejects.toThrow('ledger_not_found')
   })

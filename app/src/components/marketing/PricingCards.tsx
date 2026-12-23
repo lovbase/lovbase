@@ -4,9 +4,11 @@ import { useServerFn } from '@tanstack/react-start'
 import { startCheckout } from '../../functions/account'
 import { Check } from 'lucide-react'
 import { usd } from '@lovbase/core/billing'
+import type { Workspace } from '@lovbase/api'
 import { OFFERED_PLANS, PLANS, type Plan, type PlanSpec } from '@lovbase/core/plans'
 import { useT } from '../../lib/i18n'
 import { savePagePosition } from '../../lib/page-navigation'
+import { workspaceName } from '../../lib/workspace'
 import { track } from '../../lib/posthog'
 
 export type Billing = 'monthly' | 'yearly'
@@ -59,7 +61,7 @@ export function BillingToggle({ value, onChange }: { value: Billing; onChange: (
   )
 }
 
-export type Viewer = { signedIn: boolean; plan: string | null; billing?: { enabled: boolean; monthly: boolean; yearly: boolean } }
+export type Viewer = { signedIn: boolean; plan: string | null; workspace: Workspace | null; billing?: { enabled: boolean; monthly: boolean; yearly: boolean } }
 
 /** What is on sale, plus the plan the viewer is on when that one no longer is. */
 export const plansFor = (viewer?: Viewer): Plan[] =>
@@ -106,7 +108,7 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
 
       <div className="mt-5 flex items-end gap-1.5">
         <span className="font-display text-[38px] font-semibold leading-none tracking-tight">${price}</span>
-        <span className="text-[13px] text-fg-dim pb-1">{t('pricing.card.perMonth', '/ mo')}</span>
+        <span className="text-[13px] text-fg-dim pb-1">{price === 0 ? t('pricing.card.perMonth', '/ mo') : t('pricing.card.perWorkspace', '/ mo per workspace')}</span>
       </div>
       <p className="text-[12px] text-fg-dim mt-1.5 h-4">
         {price === 0
@@ -116,7 +118,7 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
             : t('pricing.card.billedMonthly', 'Billed monthly, cancel anytime')}
       </p>
 
-      {/* Checkout is server-authorized; an account an admin put on Business already has all of Pro. */}
+      {/* Checkout is server-authorized; a workspace an admin put on Business already has all of Pro. */}
       {(() => {
         const cls = `mt-5 inline-flex items-center justify-center py-2.5 rounded-lg text-[13.5px] font-medium transition-colors ${
           featured ? 'bg-fg text-panel hover:opacity-85' : 'border border-edge text-fg-mid hover:text-fg hover:border-edge-strong'}`
@@ -129,6 +131,10 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
           return <Link to="/signup" search={plan.id === 'pro' ? { returnTo: `/pricing?plan=pro&billing=${billing}` } : {}} className={cls} onClick={() => plan.id === 'pro' && track('billing_option_clicked', { ...props, stage: 'signup_redirect' })}>{plan.id === 'free' ? t('cta.startFree', 'Start free') : choose}</Link>
         }
         if (plan.id === 'free') return <Link to="/home" className={cls}>{t('nav.workspace', 'Open workspace')}</Link>
+        const { workspace } = viewer
+        if (!workspace) return null
+        const forName = t('pricing.card.for', 'For {name}').replace('{name}', workspaceName(workspace, t))
+        if (workspace.role !== 'owner') return <span className="mt-5 text-center py-2.5 rounded-lg text-[13px] border border-edge bg-panel-2 text-fg-dim">{t('pricing.card.ownersOnly', 'An owner of {name} can subscribe').replace('{name}', workspaceName(workspace, t))}</span>
         const available = !!viewer.billing?.[billing]
         return <div>
           <button type="button" disabled={busy || !available} className={`${cls} w-full cursor-pointer disabled:opacity-70 disabled:cursor-default`}
@@ -136,7 +142,7 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
               setBusy(true); setError('')
               track('billing_option_clicked', { ...props, stage: 'checkout_attempt' })
               try {
-                const r = await checkout({ data: { plan: 'pro', yearly: billing === 'yearly', returnPath: `/pricing?billing=${billing}` } })
+                const r = await checkout({ data: { workspaceId: workspace.id, plan: 'pro', yearly: billing === 'yearly', returnPath: `/pricing?billing=${billing}` } })
                 track('billing_checkout_created', props)
                 savePagePosition()
                 location.href = r.url
@@ -148,6 +154,7 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
             }}>
             {busy ? t('billing.opening', 'Opening checkout…') : !available ? t('billing.unavailable', 'Payments coming soon') : choose}
           </button>
+          <p className="mt-2 text-center text-[12px] text-fg-dim truncate">{forName}</p>
           {error && <p role="alert" className="mt-2 text-[12px] text-red-500">{error}</p>}
         </div>
       })()}

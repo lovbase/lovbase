@@ -448,8 +448,10 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                   : t('chat.outOfCredits.hint', 'Allow more usage in Settings to continue now, or wait for the next period. This message was not started.')}</p>}
               {/* A paid plan goes on by allowing more this month; Free has nothing to bill, so it upgrades. */}
               <div className="mt-3 flex items-center gap-2">
-                {(state.user?.plan ?? 'free') === 'free'
-                  ? <UpgradeButton plan="free" source="out_of_credits"
+                {state.user.role !== 'owner'
+                  ? <p className="text-[12.5px] text-fg-mid">{t('chat.askOwner', 'An owner of this workspace can change its plan and spending limit.')}</p>
+                  : state.user.plan === 'free'
+                  ? <UpgradeButton workspace={state.user} source="out_of_credits"
                       className="inline-block px-3.5 py-1.5 text-[12.5px] rounded-lg bg-fg text-ink font-medium">{t('chat.seePlans', 'See plans')}</UpgradeButton>
                   : <Button size="sm" onClick={() => openSettings('billing')}>{t('chat.raiseLimit', 'Set spending limit')}</Button>}
               </div>

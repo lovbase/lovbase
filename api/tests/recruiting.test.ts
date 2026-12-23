@@ -1,3 +1,4 @@
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -38,15 +39,12 @@ describe('Recruiting template on per-project SQLite', () => {
   const ids = new Set<string>()
   const read = (id: string) => templates.readTables(id, 'recruiting') as Promise<unknown> as Promise<RecruitingData>
   const owners = new Map<string, string>()
-  const ref = (id: string, readOnly = false) => ({ id, owner_id: owners.get(id) ?? 'demo', read_only: readOnly })
+  const ref = (id: string, readOnly = false) => ({ id, workspace_id: owners.get(id) ?? 'demo', read_only: readOnly })
   async function fixture() {
     const userId = `recruiting-test-${randomUUID()}`
     users.push(userId)
-    await pool.query(
-      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',$3,$3)',
-      [userId, `${userId}@example.invalid`, new Date().toISOString()],
-    )
-    const created = await templates.create(userId, {
+    await addPerson(pool, userId, { plan: 'pro' })
+    const created = await templates.create(alone(userId), {
       templateId: 'recruiting',
       version: 1,
       name: 'Recruiting test',

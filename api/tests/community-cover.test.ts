@@ -1,3 +1,5 @@
+import { WorkspacesService } from '../src/modules/workspaces/workspaces.service'
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -45,23 +47,20 @@ describe('community templates on the platform database + per-project SQLite', ()
   const projects = new ProjectsService(pool, schema, data, limits)
   const apps = new AppsService(pool, schema, limits)
   const storage = memoryStorage()
-  const community = new CommunityTemplatesService(pool, schema, projects, apps, data, storage)
+  const community = new CommunityTemplatesService(pool, schema, projects, apps, data, storage, new WorkspacesService(pool, schema))
   const userIds: string[] = []
   const projectIds: string[] = []
 
   async function user() {
     const id = `community-test-${randomUUID()}`
     userIds.push(id)
-    await pool.query(
-      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$2,$3,\'pro\',$4,$4)',
-      [id, '', `${id}@example.invalid`, new Date().toISOString()],
-    )
+    await addPerson(pool, id, { plan: 'pro' })
     return id
   }
   const userId = `cover-test-${randomUUID()}`
 
   async function published(cover: string | null, owner = userId) {
-    const project = await projects.create(owner)
+    const project = await projects.create(alone(owner))
     projectIds.push(project.id)
     const app = await apps.create(project.id, 'Cover test')
     const id = 't' + randomUUID().slice(0, 11)
@@ -78,10 +77,7 @@ describe('community templates on the platform database + per-project SQLite', ()
 
   beforeAll(async () => {
     await schema.ready()
-    await pool.query(
-      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',$3,$3)',
-      [userId, `${userId}@example.invalid`, new Date().toISOString()],
-    )
+    await addPerson(pool, userId, { plan: 'pro' })
     userIds.push(userId)
   }, 30000)
   afterAll(async () => {
@@ -141,9 +137,9 @@ describe('community templates on the platform database + per-project SQLite', ()
 
   test('publish snapshots schema and source; review; remix recreates both without rows', async () => {
     const owner = await user()
-    const project = await projects.create(owner)
+    const project = await projects.create(alone(owner))
     projectIds.push(project.id)
-    const ref = { id: project.id, owner_id: owner, read_only: false }
+    const ref = { id: project.id, workspace_id: owner, read_only: false }
     await data.batch(ref, [
       { sql: `CREATE TABLE customers (id TEXT PRIMARY KEY, created_at TEXT, name TEXT NOT NULL, tier TEXT)` },
       { sql: `CREATE TABLE orders (id TEXT PRIMARY KEY, created_at TEXT, customer_id TEXT REFERENCES customers(id), total REAL)` },
@@ -168,7 +164,7 @@ describe('community templates on the platform database + per-project SQLite', ()
     const mine = await community.forApp(owner, project.id)
     expect(mine).toMatchObject({ id, name: 'Shop', status: 'pending', tags: ['crm'], tables: 2, featured: false, categoryId: 'commerce', author: owner.split('@')[0] })
     expect((await community.gallery()).some((t) => t.id === id)).toBe(false)
-    await expect(community.use(userId, id, 'Nope', randomUUID())).rejects.toThrow('Template not found')
+    await expect(community.use(alone(userId), id, 'Nope', randomUUID())).rejects.toThrow('Template not found')
     await expect(community.decide(id, 'admin@x', { featured: true })).rejects.toThrow('Approve the template before featuring it')
     await community.decide(id, 'admin@x', { status: 'approved' })
     await community.decide(id, 'admin@x', { featured: true, tags: [' Shop ', 'shop', 'B2B'] })
@@ -178,12 +174,12 @@ describe('community templates on the platform database + per-project SQLite', ()
 
     const remixer = await user()
     const requestId = randomUUID()
-    const { projectId } = await community.use(remixer, id, 'My shop', requestId)
+    const { projectId } = await community.use(alone(remixer), id, 'My shop', requestId)
     projectIds.push(projectId)
-    expect(await community.use(remixer, id, 'My shop', requestId)).toEqual({ projectId })
+    expect(await community.use(alone(remixer), id, 'My shop', requestId)).toEqual({ projectId })
     expect((await community.get(id)).uses).toBe(1)
     const copy = await projects.get(projectId)
-    expect(copy.owner_id).toBe(remixer)
+    expect(copy.workspace_id).toBe(remixer)
     expect(copy.name).toBe('My shop')
     expect(copy.ddl).toContain('CREATE INDEX orders_customer')
     const customers = copy.ir.entities.find((e) => e.dbName === 'customers')!
@@ -201,7 +197,7 @@ describe('community templates on the platform database + per-project SQLite', ()
 
   test('a template published before the move (IR only, migrated) still remixes', async () => {
     const owner = await user()
-    const project = await projects.create(owner)
+    const project = await projects.create(alone(owner))
     projectIds.push(project.id)
     const ir = {
       version: 1, appName: 'Old', entities: [
@@ -228,7 +224,7 @@ describe('community templates on the platform database + per-project SQLite', ()
     expect((await community.gallery()).find((t) => t.id === id)?.tables).toBe(2)
 
     const remixer = await user()
-    const { projectId } = await community.use(remixer, id, 'Remixed', randomUUID())
+    const { projectId } = await community.use(alone(remixer), id, 'Remixed', randomUUID())
     projectIds.push(projectId)
     const copy = await projects.get(projectId)
     const orders = copy.ir.entities.find((e) => e.dbName === 'orders')!
@@ -249,7 +245,7 @@ describe('community templates on the platform database + per-project SQLite', ()
       [id, owner, 'b' + randomUUID().slice(0, 11)],
     )
     const remixer = await user()
-    await expect(community.use(remixer, id, 'x', randomUUID())).rejects.toThrow()
-    expect(Number((await pool.query('SELECT count(*) n FROM lb_projects WHERE owner_id=$1', [remixer])).rows[0].n)).toBe(0)
+    await expect(community.use(alone(remixer), id, 'x', randomUUID())).rejects.toThrow()
+    expect(Number((await pool.query('SELECT count(*) n FROM lb_projects WHERE workspace_id=$1', [remixer])).rows[0].n)).toBe(0)
   })
 })

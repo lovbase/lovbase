@@ -1,3 +1,5 @@
+import type { WorkspaceId } from '../workspaces/workspace.types'
+import { FIRST_OWNER } from '../workspaces/workspaces.service'
 import { Injectable } from '../../di'
 import { Stripe } from 'stripe'
 import { InjectPool, type Pool, type PoolClient } from '../../database/pool.provider'
@@ -16,6 +18,9 @@ class Review extends Error {}
 export type ChargeFacts = { charge: Stripe.Charge; refunds: Stripe.Refund[] }
 
 /** Inbox/outbox: no remote call is required to acknowledge a verified refund webhook. */
+/** Who to write to about workspace `w`. */
+const OWNER_EMAIL = `(SELECT email FROM "user" WHERE id=${FIRST_OWNER})`
+
 @Injectable()
 export class RefundsService {
   private client?: Stripe
@@ -37,9 +42,9 @@ export class RefundsService {
     finally { db.release() }
   }
 
-  private async action(db: PoolClient, key: string, kind: string, userId: string | null, payload: object) {
-    await db.query(`INSERT INTO lb_billing_actions(action_key,kind,user_id,payload) VALUES($1,$2,$3,$4)
-      ON CONFLICT DO NOTHING`, [key, kind, userId, JSON.stringify(payload)])
+  private async action(db: PoolClient, key: string, kind: string, workspaceId: WorkspaceId | null, payload: object) {
+    await db.query(`INSERT INTO lb_billing_actions(action_key,kind,workspace_id,payload) VALUES($1,$2,$3,$4)
+      ON CONFLICT DO NOTHING`, [key, kind, workspaceId, JSON.stringify(payload)])
   }
 
   async accept(event: Stripe.Event) {
@@ -85,13 +90,13 @@ export class RefundsService {
   }
 
   /** Called inside the caller's transaction, including when a refunded Checkout arrives late. */
-  async applyPackFacts(db: PoolClient, userId: string, facts: ChargeFacts) {
+  async applyPackFacts(db: PoolClient, workspaceId: WorkspaceId, facts: ChargeFacts) {
     const { charge, refunds } = facts
     const cumulative = refunds.filter(r => r.status === 'succeeded').reduce((sum, r) => sum + r.amount, 0)
-    await this.recordFacts(db, userId, facts)
+    await this.recordFacts(db, workspaceId, facts)
     const grants = await db.query(`SELECT g.*,l.id AS lot_id,l.remaining,l.revoked,l.credits AS lot_credits
       FROM lb_credit_grants g LEFT JOIN lb_wallet_lots l ON l.grant_id=g.id
-      WHERE g.user_id=$1 AND (g.stripe_charge_id=$2 OR g.stripe_payment_intent_id=$3)`, [userId, charge.id, idOf(charge.payment_intent) ?? null])
+      WHERE g.workspace_id=$1 AND (g.stripe_charge_id=$2 OR g.stripe_payment_intent_id=$3)`, [workspaceId, charge.id, idOf(charge.payment_intent) ?? null])
     if (!grants.rowCount) return false
     if (grants.rowCount !== 1) throw new Review('Ambiguous purchase association')
     const grant = grants.rows[0]
@@ -107,28 +112,28 @@ export class RefundsService {
     const refund = refunds.filter(r => r.status === 'succeeded').toSorted((a, b) => b.created - a.created || b.id.localeCompare(a.id))[0]
     const unused = Math.min(delta, grant.remaining), debt = delta - unused
     const reversal = await db.query(`INSERT INTO lb_credit_reversals
-      (user_id,refund_id,grant_id,granted_credits,target_credits,revoked_unused_credits,used_credits,debt_credits)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$7) RETURNING id`, [userId, refund.id, grant.id, grant.credits, target, unused, debt])
+      (workspace_id,refund_id,grant_id,granted_credits,target_credits,revoked_unused_credits,used_credits,debt_credits)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$7) RETURNING id`, [workspaceId, refund.id, grant.id, grant.credits, target, unused, debt])
     await db.query('UPDATE lb_wallet_lots SET remaining=remaining-$2,revoked=revoked+$2 WHERE id=$1', [grant.lot_id, unused])
     if (debt) {
-      await db.query(`INSERT INTO lb_credit_debt_entries(entry_key,user_id,delta,reversal_id,reason)
-        VALUES($1,$2,$3,$4,'refunded purchased credits already used')`, [`reversal:${reversal.rows[0].id}`, userId, debt, reversal.rows[0].id])
-      await db.query('UPDATE "user" SET credit_debt=credit_debt+$2 WHERE id=$1', [userId, debt])
+      await db.query(`INSERT INTO lb_credit_debt_entries(entry_key,workspace_id,delta,reversal_id,reason)
+        VALUES($1,$2,$3,$4,'refunded purchased credits already used')`, [`reversal:${reversal.rows[0].id}`, workspaceId, debt, reversal.rows[0].id])
+      await db.query('UPDATE lb_workspaces SET credit_debt=credit_debt+$2 WHERE id=$1', [workspaceId, debt])
     }
-    await refreshWallet(db, userId)
+    await refreshWallet(db, workspaceId)
     return true
   }
 
-  private async recordFacts(db: PoolClient, userId: string | null, facts: ChargeFacts) {
+  private async recordFacts(db: PoolClient, workspaceId: WorkspaceId | null, facts: ChargeFacts) {
     for (const refund of facts.refunds) {
       await db.query(`INSERT INTO lb_billing_refunds(stripe_refund_id,stripe_charge_id,stripe_payment_intent_id,
-        stripe_account_id,stripe_mode,user_id,amount_cents,original_amount_cents,cumulative_refunded_cents,status)
+        stripe_account_id,stripe_mode,workspace_id,amount_cents,original_amount_cents,cumulative_refunded_cents,status)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(stripe_refund_id) DO UPDATE SET
         status=CASE WHEN lb_billing_refunds.status='succeeded' THEN 'succeeded' ELSE excluded.status END,
-        user_id=coalesce(lb_billing_refunds.user_id,excluded.user_id),
+        workspace_id=coalesce(lb_billing_refunds.workspace_id,excluded.workspace_id),
         cumulative_refunded_cents=max(lb_billing_refunds.cumulative_refunded_cents,excluded.cumulative_refunded_cents),updated_at=${NOW}`,
       [refund.id, facts.charge.id, idOf(facts.charge.payment_intent) ?? null, this.cfg.env.STRIPE_ACCOUNT_ID,
-        this.cfg.env.STRIPE_MODE, userId, refund.amount, facts.charge.amount, facts.charge.amount_refunded, refund.status ?? 'unknown'])
+        this.cfg.env.STRIPE_MODE, workspaceId, refund.amount, facts.charge.amount, facts.charge.amount_refunded, refund.status ?? 'unknown'])
     }
   }
 
@@ -149,17 +154,17 @@ export class RefundsService {
     return { invoiceId: invoice.id, subscriptionId }
   }
 
-  private async revokePro(db: PoolClient, userId: string, chargeId: string, invoiceId: string, subId: string, reason: string) {
-    await db.query(`INSERT INTO lb_subscription_revocations(subscription_id,user_id,invoice_id,charge_id,reason)
-      VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [subId, userId, invoiceId, chargeId, reason])
+  private async revokePro(db: PoolClient, workspaceId: WorkspaceId, chargeId: string, invoiceId: string, subId: string, reason: string) {
+    await db.query(`INSERT INTO lb_subscription_revocations(subscription_id,workspace_id,invoice_id,charge_id,reason)
+      VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [subId, workspaceId, invoiceId, chargeId, reason])
     // A refund for an old subscription must not revoke a replacement subscription or manual Business.
-    const revoked = await db.query(`UPDATE "user" SET plan='free',stripe_paid_until=${NOW},stripe_status='canceled',
+    const revoked = await db.query(`UPDATE lb_workspaces SET plan='free',stripe_paid_until=${NOW},stripe_status='canceled',
       stripe_entitlement_revoked_at=${NOW},stripe_cancel_at_period_end=0
-      WHERE id=$1 AND stripe_subscription_id=$2 AND plan<>'business'`, [userId, subId])
+      WHERE id=$1 AND stripe_subscription_id=$2 AND plan<>'business'`, [workspaceId, subId])
     // Money went back in full, so the month's usage past the plan is not collected either.
-    if (revoked.rowCount) await db.query(`UPDATE lb_overage SET status='waived',updated_at=${NOW} WHERE user_id=$1 AND status='open'`, [userId])
-    await this.action(db, `cancel:${subId}`, 'cancel_subscription', userId, { subscriptionId: subId })
-    await this.action(db, `queue:${subId}`, 'refresh_queue', userId, {})
+    if (revoked.rowCount) await db.query(`UPDATE lb_overage SET status='waived',updated_at=${NOW} WHERE workspace_id=$1 AND status='open'`, [workspaceId])
+    await this.action(db, `cancel:${subId}`, 'cancel_subscription', workspaceId, { subscriptionId: subId })
+    await this.action(db, `queue:${subId}`, 'refresh_queue', workspaceId, {})
   }
 
   private async processEvent(payload: { id: string; type: string; account: string; mode: string }, actionKey: string) {
@@ -179,18 +184,18 @@ export class RefundsService {
     }
     if (!chargeId) throw new Review('No associated charge')
     const facts = await this.facts(chargeId)
-    const user = await this.pool.query('SELECT * FROM "user" WHERE stripe_customer_id=$1', [idOf(facts.charge.customer) ?? null])
-    const row = user.rows[0]
+    const found = await this.pool.query('SELECT * FROM lb_workspaces WHERE stripe_customer_id=$1', [idOf(facts.charge.customer) ?? null])
+    const row = found.rows[0]
     if (!row || row.stripe_account_id !== payload.account || row.stripe_mode !== payload.mode) {
       await this.transaction(db => this.recordFacts(db, null, facts))
       throw new Review('No verified local customer association')
     }
     await this.transaction(async db => {
       await this.recordFacts(db, row.id, facts)
-      await db.query('UPDATE lb_billing_actions SET user_id=$2 WHERE action_key=$1', [actionKey, row.id])
+      await db.query('UPDATE lb_billing_actions SET workspace_id=$2 WHERE action_key=$1', [actionKey, row.id])
     })
     // Resolve network state before opening a DB transaction; the durable outbox retries failures.
-    const pack = await this.pool.query(`SELECT id FROM lb_credit_grants WHERE user_id=$1 AND
+    const pack = await this.pool.query(`SELECT id FROM lb_credit_grants WHERE workspace_id=$1 AND
       (stripe_charge_id=$2 OR stripe_payment_intent_id=$3)`, [row.id, chargeId, idOf(facts.charge.payment_intent) ?? null])
     let invoice: { invoiceId: string; subscriptionId: string } | undefined, review: string | undefined
     if (!pack.rowCount) {
@@ -201,7 +206,7 @@ export class RefundsService {
         if (pi) {
           const checkouts = await this.stripe.checkout.sessions.list({ payment_intent: pi, limit: 2 })
           const checkout = !checkouts.has_more && checkouts.data.length === 1 ? checkouts.data[0] : undefined
-          if (checkout?.mode === 'payment' && checkout.payment_status === 'paid' && checkout.metadata?.userId === row.id && packOf(checkout.metadata?.target ?? '')) {
+          if (checkout?.mode === 'payment' && checkout.payment_status === 'paid' && checkout.metadata?.workspaceId === row.id && packOf(checkout.metadata?.target ?? '')) {
             const historical = await this.pool.query('SELECT id FROM lb_credit_grants WHERE ref=$1', [checkout.id])
             // A refund can arrive before the paid Checkout. Let that webhook establish provenance,
             // then retry automatically; an existing unassociated historical grant still needs review.
@@ -211,7 +216,7 @@ export class RefundsService {
         review = error.message
       }
     }
-    // Serialized with every other wallet transaction: no per-user or per-charge lock is needed.
+    // Serialized with every other wallet transaction: no per-workspace or per-charge lock is needed.
     await this.transaction(async db => {
       await this.recordFacts(db, row.id, facts)
       if (pack.rowCount) {
@@ -243,7 +248,7 @@ export class RefundsService {
         if (action.kind === 'refund_event') await this.processEvent(action.payload, action.action_key)
         else if (action.kind === 'cancel_subscription') {
           const sub = await this.stripe.subscriptions.retrieve(action.payload.subscriptionId)
-          const binding = (await this.pool.query('SELECT stripe_customer_id,stripe_account_id,stripe_mode FROM "user" WHERE id=$1', [action.user_id])).rows[0]
+          const binding = (await this.pool.query('SELECT stripe_customer_id,stripe_account_id,stripe_mode FROM lb_workspaces WHERE id=$1', [action.workspace_id])).rows[0]
           const account = await this.stripe.accounts.retrieve(null)
           if (account.id !== this.cfg.env.STRIPE_ACCOUNT_ID || binding?.stripe_account_id !== account.id || binding?.stripe_mode !== this.cfg.env.STRIPE_MODE
             || idOf(sub.customer) !== binding?.stripe_customer_id
@@ -269,24 +274,24 @@ export class RefundsService {
   async overview() {
     await this.schema.ready()
     const [refunds, actions, debts, historical, ledger, audit] = await Promise.all([
-      this.pool.query(`SELECT f.*,u.email,g.credits AS purchased_credits,
+      this.pool.query(`SELECT f.*,${OWNER_EMAIL} AS email,g.credits AS purchased_credits,
         (SELECT coalesce(sum(revoked_unused_credits),0) FROM lb_credit_reversals WHERE grant_id=g.id) AS revoked,
         (SELECT coalesce(sum(debt_credits),0) FROM lb_credit_reversals WHERE grant_id=g.id) AS debt_created,
         l.consumed,l.debt_settled,s.subscription_id AS revoked_subscription
-        FROM lb_billing_refunds f LEFT JOIN "user" u ON u.id=f.user_id
+        FROM lb_billing_refunds f LEFT JOIN lb_workspaces w ON w.id=f.workspace_id
         LEFT JOIN lb_credit_grants g ON g.stripe_charge_id=f.stripe_charge_id
         LEFT JOIN lb_wallet_lots l ON l.grant_id=g.id
         LEFT JOIN lb_subscription_revocations s ON s.charge_id=f.stripe_charge_id
         ORDER BY f.updated_at DESC LIMIT 100`),
-      this.pool.query(`SELECT action_key,kind,user_id,status,attempts,review_reason,created_at,updated_at
+      this.pool.query(`SELECT action_key,kind,workspace_id,status,attempts,review_reason,created_at,updated_at
         FROM lb_billing_actions ORDER BY CASE status WHEN 'manual_review' THEN 0 WHEN 'pending' THEN 1 WHEN 'running' THEN 2 ELSE 3 END,updated_at DESC LIMIT 100`),
-      this.pool.query(`SELECT id,email,credit_debt,paid_credit_locked FROM "user" WHERE credit_debt>0 ORDER BY email`),
-      this.pool.query(`SELECT CAST(g.id AS TEXT) AS id,g.user_id,u.email,g.ref,g.credits,g.amount_usd,g.created_at
-        FROM lb_credit_grants g JOIN "user" u ON u.id=g.user_id
+      this.pool.query(`SELECT w.id,${OWNER_EMAIL} AS email,w.credit_debt,w.paid_credit_locked FROM lb_workspaces w WHERE credit_debt>0 ORDER BY email`),
+      this.pool.query(`SELECT CAST(g.id AS TEXT) AS id,g.workspace_id,${OWNER_EMAIL} AS email,g.ref,g.credits,g.amount_usd,g.created_at
+        FROM lb_credit_grants g JOIN lb_workspaces w ON w.id=g.workspace_id
         LEFT JOIN lb_wallet_lots l ON l.grant_id=g.id
         WHERE g.source='purchase' AND (g.stripe_charge_id IS NULL OR l.id IS NULL) ORDER BY g.created_at, g.rowid LIMIT 100`),
-      this.pool.query(`SELECT d.entry_key,d.user_id,u.email,d.delta,d.actor,d.reason,d.created_at
-        FROM lb_credit_debt_entries d LEFT JOIN "user" u ON u.id=d.user_id ORDER BY d.created_at DESC, d.rowid DESC LIMIT 100`),
+      this.pool.query(`SELECT d.entry_key,d.workspace_id,${OWNER_EMAIL} AS email,d.delta,d.actor,d.reason,d.created_at
+        FROM lb_credit_debt_entries d LEFT JOIN lb_workspaces w ON w.id=d.workspace_id ORDER BY d.created_at DESC, d.rowid DESC LIMIT 100`),
       this.pool.query(`SELECT action_key,actor,operation,reason,created_at FROM lb_billing_admin_audit ORDER BY created_at DESC, rowid DESC LIMIT 100`),
     ])
     // RPC-safe values; do not expose event payloads or credentials.
@@ -295,10 +300,10 @@ export class RefundsService {
     for (const g of historical.rows) g.amount_usd = Number(g.amount_usd).toFixed(2)
     return JSON.parse(JSON.stringify({ refunds: refunds.rows, actions: actions.rows, debts: debts.rows, historical: historical.rows, ledger: ledger.rows, audit: audit.rows })) as {
       refunds: Array<{ stripe_refund_id: string; stripe_charge_id: string; email: string | null; amount_cents: number; original_amount_cents: number; cumulative_refunded_cents: number; status: string; purchased_credits: number | null; revoked: number; debt_created: number; consumed: number | null; debt_settled: number | null; revoked_subscription: string | null; created_at: string }>
-      actions: Array<{ action_key: string; kind: string; user_id: string | null; status: string; attempts: number; review_reason: string | null; updated_at: string }>
-      debts: Array<{ id: string; email: string; credit_debt: number; paid_credit_locked: boolean }>
-      historical: Array<{ id: string; user_id: string; email: string; ref: string | null; credits: number; amount_usd: string; created_at: string }>
-      ledger: Array<{ entry_key: string; user_id: string; email: string | null; delta: number; actor: string | null; reason: string; created_at: string }>
+      actions: Array<{ action_key: string; kind: string; workspace_id: string | null; status: string; attempts: number; review_reason: string | null; updated_at: string }>
+      debts: Array<{ id: string; email: string | null; credit_debt: number; paid_credit_locked: boolean }>
+      historical: Array<{ id: string; workspace_id: string; email: string | null; ref: string | null; credits: number; amount_usd: string; created_at: string }>
+      ledger: Array<{ entry_key: string; workspace_id: string; email: string | null; delta: number; actor: string | null; reason: string; created_at: string }>
       audit: Array<{ action_key: string; actor: string; operation: string; reason: string; created_at: string }>
     }
   }
@@ -314,16 +319,16 @@ export class RefundsService {
     })
   }
 
-  async forgiveDebt(userId: string, amount: number, key: string, actor: string, reason: string) {
+  async forgiveDebt(workspaceId: WorkspaceId, amount: number, key: string, actor: string, reason: string) {
     await this.schema.ready()
     if (!Number.isSafeInteger(amount) || amount <= 0 || !reason.trim()) throw new DomainError('Positive credits and review reason required')
     await this.transaction(async db => {
       if (bool((await db.query('SELECT paused FROM lb_billing_control WHERE id=1')).rows[0]?.paused)) throw new DomainError('Billing maintenance: wallet changes are paused')
-      const u = await db.query('SELECT credit_debt FROM "user" WHERE id=$1', [userId])
+      const u = await db.query('SELECT credit_debt FROM lb_workspaces WHERE id=$1', [workspaceId])
       if ((await db.query('SELECT entry_key FROM lb_credit_debt_entries WHERE entry_key=$1', [`admin:${key}`])).rowCount) return
       if (!u.rows[0] || amount > u.rows[0].credit_debt) throw new DomainError('Adjustment exceeds outstanding debt')
-      await db.query(`INSERT INTO lb_credit_debt_entries(entry_key,user_id,delta,actor,reason) VALUES($1,$2,$3,$4,$5)`, [`admin:${key}`, userId, -amount, actor, reason.slice(0, 500)])
-      await db.query('UPDATE "user" SET credit_debt=credit_debt-$2,paid_credit_locked=((credit_debt-$2)>0) WHERE id=$1', [userId, amount])
+      await db.query(`INSERT INTO lb_credit_debt_entries(entry_key,workspace_id,delta,actor,reason) VALUES($1,$2,$3,$4,$5)`, [`admin:${key}`, workspaceId, -amount, actor, reason.slice(0, 500)])
+      await db.query('UPDATE lb_workspaces SET credit_debt=credit_debt-$2,paid_credit_locked=((credit_debt-$2)>0) WHERE id=$1', [workspaceId, amount])
     })
   }
 }

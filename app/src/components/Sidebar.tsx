@@ -1,4 +1,8 @@
-import { UpgradeButton, canUpgradeFrom, useUpgrade } from './UpgradeButton'
+import type { Workspace } from '@lovbase/api'
+import { UpgradeButton } from './UpgradeButton'
+import { WorkspaceSwitcher } from './WorkspaceSwitcher'
+import { Badge } from './Badge'
+import { canUpgrade as canUpgradeOf, workspaceName } from '../lib/workspace'
 import { useEffect, useState, type ReactNode } from 'react'
 import { writeLayout } from '../lib/layout-prefs'
 import { Avatar } from './Avatar'
@@ -53,8 +57,9 @@ function Fold({ show, children }: { show: boolean; children: ReactNode }) {
   )
 }
 
-export function Sidebar({ user, credits, projects, folders, used, limit, active, view = 'all', onProject = false, projectId }: {
-  user: { name: string; email: string; image?: string | null; isAdmin?: boolean; plan?: string }
+export function Sidebar({ user, workspaces, credits, projects, folders, used, limit, active, view = 'all', onProject = false, projectId }: {
+  user: { name: string; email: string; image?: string | null; isAdmin?: boolean; workspace: Workspace }
+  workspaces: Workspace[]
   credits?: MeterBalance
   projects: SidebarProject[]
   folders: SidebarFolder[]
@@ -65,6 +70,7 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
   onProject?: boolean
   projectId?: string
 }) {
+  const { workspace } = user
   // The plan card is a nudge; someone who has read it can fold it to one line. Per browser only.
   const [meterHidden, setMeterHidden] = useState(false)
   useEffect(() => { try { setMeterHidden(localStorage.getItem(METER_KEY) === '1') } catch {} }, [])
@@ -74,12 +80,12 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
   const router = useRouter()
   const t = useT()
   // The sidebar renders on every signed-in page, so it is where the session becomes a person.
-  useEffect(() => { identify({ id: user.email, email: user.email, plan: user.plan, isAdmin: user.isAdmin }) }, [user.email, user.plan])
-  const planName = planOf(user.plan).name
-  const canUpgrade = canUpgradeFrom(user.plan)
+  useEffect(() => { identify({ id: user.email, email: user.email, plan: workspace.plan, isAdmin: user.isAdmin }) }, [user.email, workspace.plan])
+  const planName = planOf(workspace.plan).name
+  const canUpgrade = canUpgradeOf(workspace)
   // "3/10 projects", or just "3 projects" on a plan that does not count them.
   const usedOf = limit === null ? String(used) : `${used}/${limit}`
-  const upgrade = useUpgrade(user.plan ?? 'free')
+  const toPricing = () => void router.navigate({ to: '/pricing' })
   const createF = useServerFn(folderCreate)
   const renameF = useServerFn(folderRename)
   const deleteF = useServerFn(folderDelete)
@@ -132,9 +138,9 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
   }
   return (
     <>
-    <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} projects={projects} isAdmin={!!user.isAdmin} ownerName={user.name || user.email} />
+    <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} projects={projects} isAdmin={!!user.isAdmin} ownerName={workspaceName(workspace, t)} />
     <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} projectId={projectId} />
-    <SettingsDialog used={used} limit={limit} />
+    <SettingsDialog workspaceId={workspace.id} used={used} limit={limit} />
     {/* The way back in. Fixed, because every page that has a sidebar scrolls its own content. */}
     <button onClick={() => setDrawer(true)} title={t('nav.menu', 'Menu')}
       className={`sm:hidden fixed top-2.5 left-2.5 z-40 size-9 grid place-items-center rounded-lg border border-edge bg-panel/90 backdrop-blur text-fg-mid
@@ -167,6 +173,8 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
           <X className="size-4" />
         </button>
       </div>
+
+      <div className="px-2 pb-2 shrink-0"><WorkspaceSwitcher workspace={workspace} workspaces={workspaces} open={open} onProject={onProject} /></div>
 
       <nav className="px-2 space-y-0.5">
         <Row on={active === 'home'} icon={<Home className="size-4 shrink-0" />} text={t('nav.home', 'Home')} to="/home" />
@@ -261,13 +269,13 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
               </div>
             )}
             {canUpgrade
-              ? <UpgradeButton plan={user.plan ?? 'free'} source="sidebar" className="mt-3 w-full inline-flex items-center justify-center h-8 rounded-lg bg-fg text-ink text-[12.5px] font-medium hover:opacity-90 transition-opacity">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton>
+              ? <UpgradeButton workspace={workspace} source="sidebar" className="mt-3 w-full inline-flex items-center justify-center h-8 rounded-lg bg-fg text-ink text-[12.5px] font-medium hover:opacity-90 transition-opacity">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton>
               : <button onClick={() => openSettings('billing')} className="mt-3 w-full inline-flex items-center justify-center h-8 rounded-lg border border-edge text-fg-mid hover:text-fg text-[12.5px] cursor-pointer">{t('nav.usage', 'Usage')}</button>}
           </div>
         </Fold>
         <Fold show={!open}>
           <Tooltip>
-            <TooltipTrigger render={<button aria-label={canUpgrade ? t('nav.upgradePlan', 'Upgrade plan') : t('nav.usage', 'Usage')} onClick={() => canUpgrade ? upgrade.open() : openSettings('billing')} className="h-9 w-10 grid place-items-center rounded-lg text-fg-mid hover:text-fg hover:bg-panel-2 cursor-pointer" />}><Sparkles className="size-4" /></TooltipTrigger>
+            <TooltipTrigger render={<button aria-label={canUpgrade ? t('nav.upgradePlan', 'Upgrade plan') : t('nav.usage', 'Usage')} onClick={() => canUpgrade ? toPricing() : openSettings('billing')} className="h-9 w-10 grid place-items-center rounded-lg text-fg-mid hover:text-fg hover:bg-panel-2 cursor-pointer" />}><Sparkles className="size-4" /></TooltipTrigger>
             <TooltipContent side="right">{credits ? meterLabel(credits, t) : canUpgrade ? t('nav.upgradePlan', 'Upgrade plan') : t('nav.usage', 'Usage')}</TooltipContent>
           </Tooltip>
         </Fold>
@@ -277,8 +285,8 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
           <DropdownMenuTrigger render={<button className={`h-11 flex items-center rounded-lg transition-colors cursor-pointer text-left overflow-hidden whitespace-nowrap ${open ? 'w-full gap-2.5 px-2 border border-edge bg-panel hover:border-edge-strong' : 'w-10 mx-auto justify-center hover:bg-panel-2'}`} />}>
             <Avatar src={user.image} seed={user.email} name={user.name || user.email} size={24} />
             <span className={`flex-1 min-w-0 ${open ? '' : 'hidden'} ${fade}`}>
-              <span className="block text-[13px] font-medium truncate leading-tight">{t('nav.ownersLovbase', "{name}'s Lovbase").replace('{name}', user.name || user.email)}</span>
-              <span className="block text-[11px] text-fg-dim leading-tight">{planName} · {usedOf} {t('nav.projectsUnit', 'projects')}</span>
+              <span className="block text-[13px] font-medium truncate leading-tight">{user.name || user.email}</span>
+              {user.name && <span className="block text-[11px] text-fg-dim truncate leading-tight">{user.email}</span>}
             </span>
             <ChevronsUpDown className={`size-4 text-fg-dim shrink-0 ${open ? '' : 'hidden'} ${fade}`} />
           </DropdownMenuTrigger>
@@ -288,8 +296,8 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
               <DropdownMenuLabel className="flex items-center gap-2.5 px-2 pt-1.5 pb-2 text-fg">
                 <Avatar src={user.image} seed={user.email} name={user.name || user.email} size={28} className="rounded-md" />
                 <span className="min-w-0">
-                  <span className="block text-[13px] font-medium truncate leading-tight">{t('nav.ownersLovbase', "{name}'s Lovbase").replace('{name}', user.name || user.email)}</span>
-                  <span className="block text-[11.5px] text-fg-dim font-normal leading-tight mt-0.5">{t('nav.planMember', '{plan} · 1 member').replace('{plan}', planName)}</span>
+                  <span className="block text-[13px] font-medium truncate leading-tight">{user.name || user.email}</span>
+                  {user.name && <span className="block text-[11.5px] text-fg-dim font-normal truncate leading-tight mt-0.5">{user.email}</span>}
                 </span>
               </DropdownMenuLabel>
               {limit !== null && <div className="px-2 pb-2">
@@ -302,7 +310,7 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
             {user.isAdmin && <DropdownMenuItem render={<Link to="/admin" />} className={MENU_ITEM}><ShieldCheck /> {t('nav.admin', 'Admin')}</DropdownMenuItem>}
             {canUpgrade && (
               // The accent is set explicitly: the item's highlighted state recolours descendants.
-              <DropdownMenuItem onClick={upgrade.open} className={MENU_ITEM} style={{ color: 'var(--t-accent)' }}>
+              <DropdownMenuItem onClick={toPricing} className={MENU_ITEM} style={{ color: 'var(--t-accent)' }}>
                 <Zap style={{ color: 'var(--t-accent)' }} /> {t('nav.upgradePlan', 'Upgrade plan')}
               </DropdownMenuItem>
             )}
@@ -349,8 +357,8 @@ function meterOf(b: MeterBalance) {
   }
   // The balance is already net of what it has paid for, so capacity is "allowance + balance left"
   // and the bar fills with how much of that is gone.
-  const total = Math.max(1, b.included + b.bonus)
-  return { past: false, value: b.left, total, pct: Math.min(100, Math.round(((total - b.left) / total) * 100)), low: b.left <= total * 0.2 }
+  const total = Math.max(0, b.included + b.bonus)
+  return { past: false, value: b.left, total, pct: total ? Math.min(100, Math.round(((total - b.left) / total) * 100)) : 100, low: b.left <= total * 0.2 }
 }
 
 const meterLabel = (b: MeterBalance, t: (k: string, f: string) => string) => {
@@ -376,17 +384,5 @@ function UsageMeter({ balance, t }: { balance: MeterBalance; t: (k: string, f: s
         <div className={`h-full rounded-full transition-[width] duration-500 ${low ? 'bg-warn' : 'bg-fg'}`} style={{ width: `${pct}%` }} />
       </div>
     </>
-  )
-}
-
-/** A coloured initial. The hue is a hash of the name, so a project keeps its colour for life. */
-function Badge({ name }: { name: string }) {
-  let h = 0
-  for (const ch of name) h = (h * 31 + ch.codePointAt(0)!) % 360
-  return (
-    <span className="size-5 shrink-0 grid place-items-center rounded-md text-[10.5px] font-semibold"
-      style={{ background: `hsl(${h} 85% 94%)`, color: `hsl(${h} 60% 40%)` }}>
-      {[...name][0]?.toUpperCase()}
-    </span>
   )
 }

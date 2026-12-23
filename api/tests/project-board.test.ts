@@ -1,3 +1,4 @@
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -46,17 +47,14 @@ describe('Project Board template on per-project SQLite', () => {
   const ids = new Set<string>()
 
   async function ref(id: string) {
-    const row = (await pool.query('SELECT id, owner_id, read_only FROM lb_projects WHERE id=$1', [id])).rows[0]
-    return { id: String(row.id), owner_id: String(row.owner_id), read_only: !!Number(row.read_only) }
+    const row = (await pool.query('SELECT id, workspace_id, read_only FROM lb_projects WHERE id=$1', [id])).rows[0]
+    return { id: String(row.id), workspace_id: String(row.workspace_id), read_only: !!Number(row.read_only) }
   }
   async function fixture() {
     const userId = `projects-test-${randomUUID()}`
     users.push(userId)
-    await pool.query(
-      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',$3,$3)',
-      [userId, `${userId}@example.invalid`, new Date().toISOString()],
-    )
-    const created = await templates.create(userId, {
+    await addPerson(pool, userId, { plan: 'pro' })
+    const created = await templates.create(alone(userId), {
       templateId: 'projects',
       version: 1,
       name: 'Board test',

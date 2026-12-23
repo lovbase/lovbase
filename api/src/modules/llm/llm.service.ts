@@ -3,11 +3,11 @@ import { RatesService } from '../billing/rates.service'
 import { priceKey, publicPrices, type PublicPrice } from './public-prices'
 import { Injectable } from '../../di'
 import OpenAI from 'openai'
-import { planOf } from '@lovbase/core/plans'
 import { TIERS, TIER_LABEL, tierFor, type Tier } from '@lovbase/core/billing'
 import { ConfigService } from '../../config/config.service'
 import { CryptoService } from '../crypto/crypto.service'
-import { AccountsService } from '../accounts/accounts.service'
+import { LimitsService } from '../limits/limits.service'
+import type { Actor, WorkspaceId } from '../workspaces/workspace.types'
 import { SettingsService } from '../accounts/settings.service'
 import { UserSettingsService } from '../accounts/user-settings.service'
 import { publicFetch } from '../../common/public-fetch'
@@ -110,7 +110,7 @@ export class LlmService {
   constructor(
     private readonly cfg: ConfigService,
     private readonly crypto: CryptoService,
-    private readonly accounts: AccountsService,
+    private readonly limits: LimitsService,
     private readonly settings: SettingsService,
     private readonly userSettings: UserSettingsService,
     private readonly meter: ModelMeterService,
@@ -186,7 +186,6 @@ export class LlmService {
     return this.fromEnv()
   }
 
-  /** True when the account's plan includes bringing your own model. */
   /** True when the user has a stored key that can no longer be decrypted and must be re-entered. */
   async byokUnreadable(userId: string): Promise<boolean> {
     const s = await this.userSettings.get(userId)
@@ -194,15 +193,15 @@ export class LlmService {
     return (await this.crypto.tryDecrypt(s.llm_api_key_enc)) === null
   }
 
-  async canByok(userId: string): Promise<boolean> {
-    const acct = await this.accounts.get(userId)
-    return planOf(acct?.plan).byok
+  async canByok(workspaceId: WorkspaceId): Promise<boolean> {
+    return (await this.limits.plan(workspaceId)).byok
   }
 
-  async configFor(userId: string, tier?: Tier): Promise<LlmConfig | null> {
+  /** The model for work someone does in a workspace: their own key where its plan allows one, or the platform's. */
+  async configFor({ userId, workspaceId }: Actor, tier?: Tier): Promise<LlmConfig | null> {
     // A downgrade must stop honouring a stored key, and a tier above the plan must not run, so
     // the plan is checked on every call rather than only at save time.
-    const plan = planOf((await this.accounts.get(userId))?.plan)
+    const plan = await this.limits.plan(workspaceId)
     if (!plan.byok) return this.platformConfig(tier, plan.maxTier)
     const s = await this.userSettings.get(userId)
     if (s?.llm_base_url && s.llm_model) {
@@ -256,8 +255,8 @@ export class LlmService {
    * socket, no redirects — otherwise "fetch models" would be a way to probe the internal network.
    * An empty key means the one they saved.
    */
-  async userCatalog(userId: string, baseURL: string, apiKey: string): Promise<LlmCatalogEntry[]> {
-    if (!(await this.canByok(userId))) throw new Error('LIMIT:Bringing your own model is a feature of the Pro plan and above')
+  async userCatalog({ userId, workspaceId }: Actor, baseURL: string, apiKey: string): Promise<LlmCatalogEntry[]> {
+    if (!(await this.canByok(workspaceId))) throw new Error('LIMIT:Bringing your own model is a feature of the Pro plan and above')
     if (!apiKey) {
       const enc = (await this.userSettings.get(userId))?.llm_api_key_enc
       const saved = enc ? await this.crypto.tryDecrypt(enc) : null

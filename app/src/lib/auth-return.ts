@@ -27,7 +27,11 @@ export function authReturn(value: unknown): string | undefined {
     if (url.pathname === '/pricing' && url.searchParams.get('plan') === 'pro')
       return `/pricing?plan=pro&billing=${url.searchParams.get('billing') === 'yearly' ? 'yearly' : 'monthly'}`
   }
-  return templateReturn(value)
+  const template = templateReturn(value)
+  if (template) return template
+  const url = new URL(safeReturnTo(value), 'https://lovbase.invalid')
+  if (/^\/invite\/[A-Za-z0-9_-]{32}$/.test(url.pathname)) return url.pathname
+  return undefined
 }
 export function authSearch(s: Record<string, unknown>): { error?: string; returnTo?: string } {
   return { error: typeof s.error === 'string' ? s.error : undefined, returnTo: authReturn(s.returnTo) }

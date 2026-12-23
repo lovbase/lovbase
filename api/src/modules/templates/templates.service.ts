@@ -1,16 +1,15 @@
-import { effectivePlan } from '@lovbase/core/billing'
+import type { Actor, WorkspaceId } from '../workspaces/workspace.types'
 import { LimitsService } from '../limits/limits.service'
 import { Injectable } from '../../di'
 import { z } from 'zod'
 import { emptyIR } from '@lovbase/core/ir'
-import { planOf } from '@lovbase/core/plans'
 import { templates, type TemplateId } from '@lovbase/core/templates'
 import type { Cell, TemplateRows } from '@lovbase/core/template-data'
 import { InjectPool, type Pool, type Queryable } from '../../database/pool.provider'
 import { bool } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { randomId } from '../../common/ids'
-import { DomainError, NotFound, PlanLimit } from '../../common/errors'
+import { DomainError, NotFound } from '../../common/errors'
 import { ProjectDataService } from '../projectdb/project-data.service'
 import { ProjectDbService } from '../projectdb/project-db.service'
 import type { AppFile } from '../apps/apps.service'
@@ -28,7 +27,7 @@ export type RemixInput = z.infer<typeof remixInput>
 export const DEMO_PROJECT = 'templateinventoryv1'
 
 type Template = ReturnType<typeof templateDefinition>
-const DEMO_OWNER = '__templates__'
+const DEMO_OWNER = '__templates__' as WorkspaceId
 
 /**
  * Projects made from a template. The platform's rows (project, app, source files) are written to
@@ -48,7 +47,7 @@ export class TemplatesService {
     private readonly db: ProjectDbService,
   ) {}
 
-  async create(userId: string, raw: RemixInput) {
+  async create({ userId, workspaceId }: Actor, raw: RemixInput) {
     const input = remixInput.parse(raw)
     const template = templateDefinition(input.templateId, input.version)
     // Loaded before the transaction (later calls hit the cache): no file I/O while it holds the database.
@@ -70,18 +69,12 @@ export class TemplatesService {
         await c.query('COMMIT')
         return { projectId: prior.rows[0].project_id as string, appId: prior.rows[0].project_id as string }
       }
-      const account = await c.query('SELECT * FROM "user" WHERE id=$1', [userId])
-      if (!account.rows[0]) throw new NotFound('Account not found')
-      const count = await c.query('SELECT count(*) AS n FROM lb_projects WHERE owner_id=$1', [userId])
-      const cap = planOf(effectivePlan(account.rows[0])).projects
-      if (cap !== null && count.rows[0].n >= cap)
-        throw new PlanLimit('Project limit reached')
-      await this.limits.lock(c, userId)
-      await this.limits.assertAccount(userId, c)
-      await this.insertProject(c, id, userId, input.name, false)
+      await this.limits.assertNewProject(workspaceId, c)
+      await this.limits.assertAccount(workspaceId, c)
+      await this.insertProject(c, id, { userId, workspaceId }, input.name, false)
       await this.insertInstance(c, id, userId, input.locale, false, input.requestId, template)
-      await this.insertApp(c, id, userId, input.name, input.locale, template)
-      await this.limits.assertAccount(userId, c)
+      await this.insertApp(c, id, workspaceId, input.name, input.locale, template)
+      await this.limits.assertAccount(workspaceId, c)
       await c.query('COMMIT')
     } catch (err) {
       await c.query('ROLLBACK')
@@ -90,9 +83,9 @@ export class TemplatesService {
       c.release()
     }
     try {
-      await this.data.template({ id, owner_id: userId, read_only: false }, template.id, 'install', input.locale)
+      await this.data.template({ id, workspace_id: workspaceId, read_only: false }, template.id, 'install', input.locale)
       // The sample data counts too: a project that lands over the quota is not made.
-      await this.limits.assertAccount(userId)
+      await this.limits.assertAccount(workspaceId)
     } catch (err) {
       await this.discard(id).catch(() => {})
       throw err
@@ -127,7 +120,7 @@ export class TemplatesService {
     if (prior.rowCount && Number(prior.rows[0].seed_revision) === template.seedRevision) return demoId
     // Leftovers of an attempt that failed part-way, or the stale demo.
     await this.discard(demoId)
-    await this.insertProject(this.pool, demoId, DEMO_OWNER, template.name.en, true)
+    await this.insertProject(this.pool, demoId, { userId: DEMO_OWNER, workspaceId: DEMO_OWNER }, template.name.en, true)
     // Straight to the database: the demo belongs to no account, so it has no storage to record.
     await this.db.call(demoId, { op: 'template', template: template.id, action: 'install', locale: 'en' })
     await this.data.refresh(demoId)
@@ -145,13 +138,13 @@ export class TemplatesService {
     if (!template.tables) throw new NotFound('Template version not found')
     await this.schema.ready()
     const meta = await this.pool.query(
-      `SELECT p.id, p.owner_id, p.read_only FROM lb_projects p JOIN lb_template_instances t ON t.project_id=p.id
+      `SELECT p.id, p.workspace_id, p.read_only FROM lb_projects p JOIN lb_template_instances t ON t.project_id=p.id
         WHERE p.id=$1 AND t.template_id=$2`,
       [projectId, templateId],
     )
     const project = meta.rows[0]
     if (!project) throw new NotFound('template_project_not_found')
-    const ref = { id: String(project.id), owner_id: String(project.owner_id), read_only: bool(project.read_only) }
+    const ref = { id: String(project.id), workspace_id: project.workspace_id as WorkspaceId, read_only: bool(project.read_only) }
     const data: TemplateRows = { readOnly: ref.read_only }
     for (const table of template.tables) {
       const result = await this.data.query(ref, `SELECT * FROM "${table}" ORDER BY created_at, id LIMIT 1001`, [], 'app')
@@ -161,10 +154,10 @@ export class TemplatesService {
     return data
   }
 
-  private async insertProject(c: Queryable, id: string, userId: string, name: string, demo: boolean) {
+  private async insertProject(c: Queryable, id: string, { userId, workspaceId }: Actor, name: string, demo: boolean) {
     await c.query(
-      `INSERT INTO lb_projects(id,owner_id,name,ir,ddl,api_token,read_only) VALUES($1,$2,$3,$4,'',$5,$6)`,
-      [id, userId, name, JSON.stringify({ ...emptyIR(), appName: name }), demo ? null : 'lb_' + randomId(32), demo],
+      `INSERT INTO lb_projects(id,workspace_id,created_by,name,ir,ddl,api_token,read_only) VALUES($1,$2,$3,$4,$5,'',$6,$7)`,
+      [id, workspaceId, userId, name, JSON.stringify({ ...emptyIR(), appName: name }), demo ? null : 'lb_' + randomId(32), demo],
     )
   }
 
@@ -177,7 +170,7 @@ export class TemplatesService {
     )
   }
 
-  private async insertApp(c: Queryable, id: string, userId: string, name: string, locale: string, template: Template) {
+  private async insertApp(c: Queryable, id: string, workspaceId: WorkspaceId, name: string, locale: string, template: Template) {
     await c.query(
       `INSERT INTO lb_apps(id,project_id,name,source_version,runtime_state) VALUES($1,$1,$2,1,'cold')`,
       [id, name],
@@ -188,8 +181,8 @@ export class TemplatesService {
     await writeSource(c, id, files)
     const bytes = files.reduce((n, f) => n + Buffer.byteLength(f.content, f.encoding === 'base64' ? 'base64' : 'utf8'), 0)
     await c.query(
-      `INSERT INTO lb_storage_files(key,user_id,project_id,category,bytes) VALUES($1,$2,$3,'source',$4)`,
-      ['source:' + id, userId, id, bytes],
+      `INSERT INTO lb_storage_files(key,workspace_id,project_id,category,bytes) VALUES($1,$2,$3,'source',$4)`,
+      ['source:' + id, workspaceId, id, bytes],
     )
   }
 

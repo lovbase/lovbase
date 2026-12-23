@@ -4,18 +4,22 @@ import { z } from 'zod'
 import {
   BillingService, ConfigService, CreditsService, CryptoService, LlmService, OverageService, UserSettingsService, svc,
 } from '@lovbase/api'
-import { currentUser, requireAdmin, requireUser } from './_ctx'
+import { currentUser, requireOwner, requireUser, requireWorkspace } from './_ctx'
+
+const inWorkspace = z.object({ workspaceId: z.string().min(1).max(64) })
 
 // ── Settings (BYOK) ──
 
-export const getSettings = createServerFn().handler(async () => {
-  const { user } = await requireUser()
+export const getSettings = createServerFn()
+  .validator(inWorkspace)
+  .handler(async ({ data }) => {
+  const { user } = await requireWorkspace(data.workspaceId)
   const llm = await svc(LlmService)
   const s = await (await svc(UserSettingsService)).get(user.id)
-  const cfg = await llm.configFor(user.id)
+  const cfg = await llm.configFor({ userId: user.id, workspaceId: user.workspace.id })
   return {
     user,
-    canByok: await llm.canByok(user.id),
+    canByok: await llm.canByok(user.workspace.id),
     // A stored key encrypted under a previous BETTER_AUTH_SECRET can never be read again; say so
     // instead of letting it look like the key is working.
     keyUnreadable: await llm.byokUnreadable(user.id),
@@ -28,15 +32,15 @@ export const getSettings = createServerFn().handler(async () => {
 })
 
 export const saveSettings = createServerFn({ method: 'POST' })
-  .validator((d: { baseUrl: string; apiKey: string; model: string }) => {
+  .validator((d: { workspaceId: string; baseUrl: string; apiKey: string; model: string }) => {
     const baseUrl = d.baseUrl.trim().replace(/\/+$/, '')
     if (!/^https?:\/\//.test(baseUrl)) throw new Error('The baseURL has to start with http(s)://')
     if (!d.model.trim()) throw new Error('The model name cannot be empty')
-    return { baseUrl, apiKey: d.apiKey.trim(), model: d.model.trim() }
+    return { workspaceId: String(d.workspaceId), baseUrl, apiKey: d.apiKey.trim(), model: d.model.trim() }
   })
   .handler(async ({ data }) => {
-    const { user } = await requireUser()
-    if (!(await (await svc(LlmService)).canByok(user.id))) throw new Error('LIMIT:Bringing your own model is a feature of the Pro plan and above')
+    const { user } = await requireWorkspace(data.workspaceId)
+    if (!(await (await svc(LlmService)).canByok(user.workspace.id))) throw new Error('LIMIT:Bringing your own model is a feature of the Pro plan and above')
     const settings = await svc(UserSettingsService)
     const prev = await settings.get(user.id)
     // Empty key field on save = keep the stored key.
@@ -47,13 +51,13 @@ export const saveSettings = createServerFn({ method: 'POST' })
 
 /** BYOK: the model list at the user's endpoint, with the key in the form or the saved one. */
 export const listMyModels = createServerFn({ method: 'POST' })
-  .validator(z.object({
+  .validator(inWorkspace.extend({
     baseUrl: z.string().trim().transform((s) => s.replace(/\/+$/, '')).pipe(z.string().regex(/^https:\/\//, 'The baseURL has to start with https://')),
     apiKey: z.string().trim().max(500),
   }))
   .handler(async ({ data }) => {
-    const { user } = await requireUser()
-    return (await svc(LlmService)).userCatalog(user.id, data.baseUrl, data.apiKey)
+    const { user } = await requireWorkspace(data.workspaceId)
+    return (await svc(LlmService)).userCatalog({ userId: user.id, workspaceId: user.workspace.id }, data.baseUrl, data.apiKey)
   })
 
 export const clearSettings = createServerFn({ method: 'POST' }).handler(async () => {
@@ -64,51 +68,44 @@ export const clearSettings = createServerFn({ method: 'POST' }).handler(async ()
 
 // ── Usage and billing ──
 
-/** Balance, recent usage and what went into the wallet — everything the account page shows. */
-export const myCredits = createServerFn().handler(async () => {
-  const { user } = await requireUser()
+/** Balance, recent usage and what went into the wallet: everything the billing panel shows. */
+export const myCredits = createServerFn()
+  .validator(inWorkspace)
+  .handler(async ({ data }) => {
+  const { user } = await requireWorkspace(data.workspaceId)
+  const workspaceId = user.workspace.id
   const credits = await svc(CreditsService)
-  // A new free account sees its welcome credits on the first look, not only after its first turn.
-  await credits.ensureWelcome(user.id)
+  // A new account sees its welcome credits on the first look, not only after its first turn.
+  await credits.ensureWelcome(workspaceId)
   const [balance, rows, grants] = await Promise.all([
-    credits.balanceOf(user.id), credits.usageOf(user.id, 30), credits.grantsOf(user.id, 5),
+    credits.balanceOf(workspaceId), credits.usageOf(workspaceId, 30), credits.grantsOf(workspaceId, 5),
   ])
   const billing = await svc(BillingService)
-  return { balance, rows, grants, billing: billing.availability, subscription: await billing.subscriptionOf(user.id) }
+  return { balance, rows, grants, billing: billing.availability, subscription: await billing.subscriptionOf(workspaceId) }
 })
-
-/** One user's credit history, for the admin drawer and the account page. */
-export const usageDetail = createServerFn({ method: 'POST' })
-  .validator((d: { userId?: string; days?: number }) => d)
-  .handler(async ({ data }) => {
-    const { user: me } = await requireUser()
-    const target = data.userId && data.userId !== me.id ? (await requireAdmin(), data.userId) : me.id
-    const credits = await svc(CreditsService)
-    const [rows, balance] = await Promise.all([credits.usageOf(target, data.days ?? 30), credits.balanceOf(target)])
-    return { rows, balance }
-  })
 
 /** Public input is limited to product choices; return URLs always come from server config. */
 export const startCheckout = createServerFn({ method: 'POST' })
-  .validator(z.object({ plan: z.literal('pro'), yearly: z.boolean().default(false), returnPath: z.string().optional() }))
+  .validator(inWorkspace.extend({ plan: z.literal('pro'), yearly: z.boolean().default(false), returnPath: z.string().optional() }))
   .handler(async ({ data }) => {
-    const { user } = await requireUser()
-    return { url: await (await svc(BillingService)).checkoutUrl(user, data.plan, data.yearly, data.returnPath) }
+    const { user } = await requireOwner(data.workspaceId)
+    return { url: await (await svc(BillingService)).checkoutUrl(user.workspace.id, user.email, data.plan, data.yearly, data.returnPath) }
   })
 
 /** How much usage past the plan may be billed each month, in credits; 0 turns it off. */
 export const setSpendLimit = createServerFn({ method: 'POST' })
-  .validator(z.object({ limit: z.number().int() }))
+  .validator(inWorkspace.extend({ limit: z.number().int() }))
   .handler(async ({ data }) => {
-    const { user } = await requireUser()
-    await (await svc(OverageService)).setLimit(user.id, data.limit)
+    const { user } = await requireOwner(data.workspaceId)
+    await (await svc(OverageService)).setLimit(user.workspace.id, data.limit)
     return { ok: true }
   })
 
 export const billingPortal = createServerFn({ method: 'POST' })
-  .handler(async () => {
-    const { user } = await requireUser()
-    return { url: await (await svc(BillingService)).portalUrl(user.id) }
+  .validator(inWorkspace)
+  .handler(async ({ data }) => {
+    const { user } = await requireOwner(data.workspaceId)
+    return { url: await (await svc(BillingService)).portalUrl(user.workspace.id) }
   })
 
 export const paymentStatus = createServerFn({ method: 'POST' })
@@ -126,17 +123,19 @@ export const paymentStatus = createServerFn({ method: 'POST' })
 export const viewer = createServerFn().handler(async () => {
   const me = await currentUser()
   const billing = (await svc(BillingService)).availability
-  return me ? { signedIn: true as const, plan: me.plan as string, billing } : { signedIn: false as const, plan: null, billing }
+  return me ? { signedIn: true as const, plan: me.workspace.plan as string, workspace: me.workspace, billing } : { signedIn: false as const, plan: null, workspace: null, billing }
 })
 
 /** What the sign-in page may offer. Public: it is read before anyone has signed in. */
 export const authOptions = createServerFn().handler(async () => (await svc(ConfigService)).authOptions)
 
-export const accountStorage = createServerFn().handler(async () => {
-  const {user} = await requireUser()
+export const workspaceStorage = createServerFn()
+  .validator(inWorkspace)
+  .handler(async ({ data }) => {
+  const { user } = await requireWorkspace(data.workspaceId)
   const [storage, dataApi] = await Promise.all([
-    (await svc(LimitsService)).usage(user.id),
-    (await svc(DataUsageService)).usage(user.id),
+    (await svc(LimitsService)).usage(user.workspace.id),
+    (await svc(DataUsageService)).usage(user.workspace.id),
   ])
   return { ...storage, dataApi }
 })

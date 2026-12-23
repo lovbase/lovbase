@@ -5,7 +5,7 @@ import { DomainError, NotFound } from '../../common/errors'
 import { ProjectDataService } from '../projectdb/project-data.service'
 import type { Project } from '../projects/project.types'
 
-type ProjectRef = Pick<Project, 'id' | 'owner_id' | 'read_only'>
+type ProjectRef = Pick<Project, 'id' | 'workspace_id' | 'read_only'>
 
 /**
  * Row CRUD for the builder's table view and shared apps, by entity and field id (`table`,

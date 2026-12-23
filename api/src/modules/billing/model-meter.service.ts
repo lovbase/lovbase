@@ -1,3 +1,4 @@
+import type { Actor } from '../workspaces/workspace.types'
 import { LimitsService } from '../limits/limits.service'
 import { Forbidden } from '../../common/errors'
 import { Injectable, Optional } from '../../di'
@@ -11,7 +12,7 @@ import { usageObserver } from '../agent/model-usage'
 import { measureRequest } from './run-rounding'
 import type { LlmConfig } from '../llm/llm.service'
 
-export type ModelContext = { userId: string; projectId: string; runId: string; onCharge?: (credits: number) => void }
+export type ModelContext = Actor & { projectId: string; runId: string; onCharge?: (credits: number) => void }
 
 /** The same measured, durable request ledger for chat, schema retries and internal completions. */
 @Injectable()
@@ -57,11 +58,11 @@ export class ModelMeterService {
 
   fetchFor(cfg: LlmConfig, ctx: ModelContext): typeof fetch {
     return async (input, init) => {
-      if (cfg.source === 'user' && !(await this.limits.plan(ctx.userId)).byok)
+      if (cfg.source === 'user' && !(await this.limits.plan(ctx.workspaceId)).byok)
         throw new Forbidden('BYOK entitlement expired')
       // Once this turn hit the paywall, a top-up must not silently restart SDK retries.
       if (await this.jobs?.creditExhausted(ctx.runId)) throw new Error('out_of_credits')
-      try { await this.credits.assert(ctx.userId, 'message') }
+      try { await this.credits.assert(ctx.workspaceId, 'message') }
       catch (error) {
         if (isOutOfCredits(error)) await this.jobs?.markCreditExhausted(ctx.runId)
         throw error
@@ -91,7 +92,8 @@ export class ModelMeterService {
         charge.credits = await measureRequest(this.pool, { id, runId: ctx.runId, usage, charge })
         // If the ledger debit fails, the measured row is retried by the minute reconciler.
         try {
-          const charged = await this.credits.charge(ctx.userId, {
+          const charged = await this.credits.charge(ctx.workspaceId, {
+            userId: ctx.userId,
             kind: 'message',
             idempotencyKey: 'model:' + id,
             credits: charge.credits,

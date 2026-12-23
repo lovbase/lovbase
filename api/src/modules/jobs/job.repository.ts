@@ -1,3 +1,4 @@
+import { inMemberWorkspace } from '../workspaces/workspaces.service'
 import { LimitsService } from '../limits/limits.service'
 import { generationPriority } from '@lovbase/core/entitlements'
 import { Injectable, Optional } from '../../di'
@@ -63,7 +64,7 @@ export class JobRepository {
     const client = await this.pool.connect()
     const id = 'j' + randomId(15)
     const runId = 'r' + randomId(15)
-    const priority = generationPriority((await this.limits.plan(input.userId)).id,Date.now())
+    const priority = generationPriority((await this.planOf(input.projectId)).id,Date.now())
     const messages = dropEmptyTurns(input.turn.messages) as TurnJobInput['messages']
     const turn = { ...input.turn, messages }
     try {
@@ -205,10 +206,11 @@ export class JobRepository {
     return null
   }
 
+  private async planOf(projectId: string) { return this.limits.plan(await this.limits.owner(projectId)) }
   async priorityFor(id: string) {
     const row = await this.get(id)
     if (!row) return 2
-    const priority = generationPriority((await this.limits.plan(row.user_id)).id,new Date(row.created_at).getTime())
+    const priority = generationPriority((await this.planOf(row.project_id)).id,new Date(row.created_at).getTime())
     await this.pool.query('UPDATE lb_jobs SET priority=$2 WHERE id=$1',[id,priority])
     return priority
   }
@@ -298,7 +300,7 @@ export class JobRepository {
       a.name AS "appName",p.name AS "projectName",j.result->>'notification' AS kind,
       j.finished_at AS "finishedAt"
       FROM lb_jobs j JOIN lb_apps a ON a.id=j.app_id JOIN lb_projects p ON p.id=j.project_id
-      WHERE j.user_id=$1 AND p.owner_id=$1 AND j.notification_read_at IS NULL
+      WHERE j.user_id=$1 AND ${inMemberWorkspace('p', '$1')} AND j.notification_read_at IS NULL
         AND j.result->>'notification' IN ('completed','failed')
       ORDER BY j.finished_at DESC,j.id DESC LIMIT 20`, [userId])
     return result.rows as { id: string; projectId: string; appId: string; appName: string; projectName: string; kind: 'completed' | 'failed'; finishedAt: string }[]
@@ -313,7 +315,7 @@ export class JobRepository {
   async readAllNotifications(userId: string) {
     await this.schema.ready()
     const result = await this.pool.query(`UPDATE lb_jobs SET notification_read_at=${NOW}
-      WHERE user_id=$1 AND project_id IN (SELECT id FROM lb_projects WHERE owner_id=$1)
+      WHERE user_id=$1 AND project_id IN (SELECT p.id FROM lb_projects p WHERE ${inMemberWorkspace('p', '$1')})
         AND notification_read_at IS NULL AND result->>'notification' IN ('completed','failed')
       RETURNING id`, [userId])
     const ids = (result.rows as { id: string }[]).map(row => row.id)

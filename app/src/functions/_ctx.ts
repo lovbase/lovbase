@@ -26,6 +26,11 @@ const access = () => svc(AccessService)
 
 export const currentUser = async () => (await access()).currentUser(headers())
 export const requireUser = (): Promise<UserCtx> => toLogin(async () => (await access()).requireUser(headers()))
+/** Settings, billing and members name their workspace: the active one may have changed in another tab. */
+export const requireWorkspace = (workspaceId: string): Promise<UserCtx> =>
+  toLogin(async () => (await access()).requireWorkspace(headers(), workspaceId))
+export const requireOwner = (workspaceId: string): Promise<UserCtx> =>
+  toLogin(async () => (await access()).requireOwner(headers(), workspaceId))
 export const requireAdmin = (): Promise<UserCtx> => toLogin(async () => (await access()).requireAdmin(headers()))
 export const requireProject = (projectId: string): Promise<ProjectCtx> =>
   toLogin(async () => (await access()).requireProject(headers(), projectId))

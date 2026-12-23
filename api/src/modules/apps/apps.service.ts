@@ -63,8 +63,8 @@ export class AppsService {
   }
 
   async remove(projectId: string, appId: string) {
-    const userId = await this.limits.owner(projectId)
-    await this.limits.transaction(userId, async db => {
+    const workspaceId = await this.limits.owner(projectId)
+    await this.limits.transaction(workspaceId, async db => {
       const app = await db.query('SELECT id FROM lb_apps WHERE id=$1 AND project_id=$2',[appId,projectId])
       if (!app.rowCount) throw new NotFound('App not found')
       await db.query('DELETE FROM lb_app_files WHERE app_id=$1',[appId])
@@ -91,8 +91,7 @@ export class AppsService {
     const client = await this.pool.connect()
     try {
       await client.query('BEGIN')
-      const userId = await this.limits.owner(app.project_id,client)
-      await this.limits.lock(client,userId)
+      const workspaceId = await this.limits.owner(app.project_id,client)
       const saved = await client.query('SELECT files FROM lb_app_files WHERE app_id=$1', [appId])
       const previousFiles = saved.rows[0] ? (await readSource(client, appId, saved.rows[0].files)) ?? [] : null
       if (previousFiles && canonicalSource(previousFiles) === canonicalSource(files)) {
@@ -102,12 +101,12 @@ export class AppsService {
       const recorded = await client.query(`SELECT bytes FROM lb_storage_files WHERE key='source:'||$1`, [appId])
       const previousBytes = recorded.rows[0] ? Number(recorded.rows[0].bytes) : sourceBytes(previousFiles ?? [])
       const delta = bytes - previousBytes
-      if (delta > 0) await this.limits.assertAccount(userId,client,delta)
-      await client.query(`INSERT INTO lb_storage_files(key,user_id,project_id,category,bytes) VALUES($1,$2,$3,'source',$4)
-        ON CONFLICT(key) DO UPDATE SET bytes=EXCLUDED.bytes,updated_at=${NOW}`,['source:' + appId,userId,app.project_id,bytes])
+      if (delta > 0) await this.limits.assertAccount(workspaceId,client,delta)
+      await client.query(`INSERT INTO lb_storage_files(key,workspace_id,project_id,category,bytes) VALUES($1,$2,$3,'source',$4)
+        ON CONFLICT(key) DO UPDATE SET bytes=EXCLUDED.bytes,updated_at=${NOW}`,['source:' + appId,workspaceId,app.project_id,bytes])
       await writeSource(client, appId, files)
       await client.query(`UPDATE lb_apps SET source_version = source_version + 1, runtime_state = 'live', updated_at = ${NOW} WHERE id = $1`, [appId])
-      if (delta > 0) await this.limits.assertAccount(userId,client)
+      if (delta > 0) await this.limits.assertAccount(workspaceId,client)
       await client.query('COMMIT')
     } catch (error) {
       await client.query('ROLLBACK')

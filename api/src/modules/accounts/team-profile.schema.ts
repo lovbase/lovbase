@@ -4,7 +4,7 @@ import { NOW } from '../../database/sql'
 // (what to suggest) and the agent (who it is building for).
 export const teamProfileSchema = [
   `CREATE TABLE IF NOT EXISTS lb_team_profiles (
-    user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+    workspace_id TEXT PRIMARY KEY REFERENCES lb_workspaces(id) ON DELETE CASCADE,
     name TEXT NOT NULL DEFAULT '',
     kind TEXT,
     currency TEXT,

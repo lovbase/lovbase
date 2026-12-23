@@ -13,14 +13,14 @@ import { Group, Item } from './settings-rows'
 const NONE = 'none'
 
 /** What the agent should know about the team. Nothing here is required. */
-export function TeamPanel() {
+export function TeamPanel({ workspaceId }: { workspaceId: string }) {
   const { locale, t } = useI18n()
   const router = useRouter()
   const load = useServerFn(getTeam)
   const save = useServerFn(saveTeam)
   const [team, setTeam] = useState<TeamProfile | null>(null)
   const [state, setState] = useState<'idle' | 'busy' | 'saved' | 'error'>('idle')
-  useEffect(() => { void load().then(setTeam).catch(() => setState('error')) }, [load])
+  useEffect(() => { void load({ data: { workspaceId } }).then(setTeam).catch(() => setState('error')) }, [load, workspaceId])
 
   const change = (patch: Partial<TeamProfile>) => { setTeam((prev) => prev && { ...prev, ...patch }); setState('idle') }
   const kindName = (id: string) => (id === NONE ? t('team.unset', 'Not set')
@@ -31,7 +31,7 @@ export function TeamPanel() {
     if (!team || state === 'busy') return
     setState('busy')
     try {
-      setTeam(await save({ data: team }))
+      setTeam(await save({ data: { workspaceId, ...team } }))
       setState('saved')
       void router.invalidate()
     } catch { setState('error') }

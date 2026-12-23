@@ -1,3 +1,4 @@
+import { WorkspacesService } from '../src/modules/workspaces/workspaces.service'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -60,7 +61,7 @@ beforeAll(async () => {
     localTools: async () => tools,
   }
   computers = new ComputersService(pool, schema, cfg, new EventsService(), jobs as any, store, agent as any,
-    { get: async (id: string) => ({ id, owner_id: 'owner' }) } as any, {} as any, { configured: false } as any, { rehydrate: async (m: unknown) => m } as any)
+    { get: async (id: string) => ({ id, workspace_id: 'owner' }) } as any, {} as any, { configured: false } as any, { rehydrate: async (m: unknown) => m } as any, new WorkspacesService(pool, schema))
   app.route('/api/computers', computersRoutes(new Container().provide(ComputersService, () => computers)))
 })
 afterAll(async () => { await server.stop(true); await pool.end() })

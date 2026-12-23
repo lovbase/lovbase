@@ -56,6 +56,10 @@ const firstWord = (sql: string) => /^\s*([a-z]+)/i.exec(codeOnly(sql))?.[1]?.toL
 const WRITES = new Set(['insert', 'update', 'delete', 'replace'])
 const DDL = new Set(['create', 'alter', 'drop'])
 
+// The start of a comment that marks a statement to run once, before its name: see `migrate`.
+export const ONCE = '/* once:'
+const onceName = (sql: string) => sql.startsWith(ONCE) ? sql.slice(ONCE.length, sql.indexOf(' */')) : undefined
+
 export class PlatformServer {
   private holder: string | null = null
   private readonly waiting: (() => void)[] = []
@@ -93,7 +97,9 @@ export class PlatformServer {
    * Runs the schema's statements unless `version` is already recorded, then records it. All of it
    * happens here, in one call without an await in between: a caller that goes away cannot leave it
    * half done, and a schema change costs one round trip instead of one per statement.
-   * Every statement must be safe to run again.
+   * Every statement must be safe to run again, except those marked `once`. They bring over a
+   * database made by an older version: each name runs in one successful migration only, and a
+   * statement about a table or column that is not there has nothing to do and is skipped.
    */
   async migrate(version: string, statements: readonly string[]) {
     const mine = `migrate:${crypto.randomUUID()}`
@@ -101,14 +107,24 @@ export class PlatformServer {
     try {
       this.engine.exec(`CREATE TABLE IF NOT EXISTS lb_schema_version (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)`)
       if (this.engine.exec(`SELECT value FROM lb_schema_version WHERE id = 1`).rows[0]?.value === version) return
+      this.engine.exec(`CREATE TABLE IF NOT EXISTS lb_schema_once (name TEXT PRIMARY KEY)`)
+      const done = new Set(this.engine.exec(`SELECT name FROM lb_schema_once`).rows.map((r) => String(r.name)))
+      const names = new Set<string>()
       try {
         for (const sql of statements) {
+          const name = onceName(sql)
+          if (name !== undefined) {
+            if (done.has(name)) continue
+            names.add(name)
+          }
           try { this.engine.exec(sql) } catch (err) {
+            if (name !== undefined && /no such (table|column)/i.test(String((err as Error)?.message ?? err))) continue
             // SQLite has no `ADD COLUMN IF NOT EXISTS`: a column added by an earlier run is already there.
             if (/^\s*ALTER TABLE \S+ ADD COLUMN/i.test(sql) && /duplicate column name/i.test(String((err as Error)?.message ?? err))) continue
             throw err
           }
         }
+        for (const name of names) this.engine.exec(`INSERT OR IGNORE INTO lb_schema_once (name) VALUES (?)`, [name])
       } finally {
         // Once for the lot, and also after a failure: whatever did change has to be accounted for.
         this.opts.onSchemaChange?.()

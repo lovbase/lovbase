@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
-import { Cpu, CreditCard, SlidersHorizontal, User, Users, X } from 'lucide-react'
-import { accountStorage, billingPortal, getSettings, myCredits, setSpendLimit } from '../functions'
+import { Building2, Cpu, CreditCard, SlidersHorizontal, User, Users, X } from 'lucide-react'
+import { billingPortal, getSettings, myCredits, setSpendLimit, workspaceStorage } from '../functions'
 import { usd, USAGE_PRICES } from '@lovbase/core/billing'
 import { OVERAGE_APP_RESERVE, OVERAGE_LIMITS, OVERAGE_MIN_INVOICE, planOf } from '@lovbase/core/plans'
 import { Button } from '@/components/ui/button'
@@ -18,10 +18,12 @@ import { LocaleToggle } from './LocaleToggle'
 import { UpgradeButton } from './UpgradeButton'
 import { ByokSettings } from './ByokSettings'
 import { TeamPanel } from './TeamSettings'
+import { WorkspacePanel } from './WorkspaceSettings'
+import { workspaceName } from '../lib/workspace'
 import { Group, Item } from './settings-rows'
 import { fmtCount, fmtStorage } from './marketing/PricingCards'
 
-export const SETTINGS_TABS = ['account', 'team', 'preferences', 'billing', 'model'] as const
+export const SETTINGS_TABS = ['account', 'preferences', 'workspace', 'team', 'billing', 'model'] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
 
 const OPEN_EVENT = 'lovbase:settings'
@@ -42,26 +44,26 @@ export function settingsUrl(tab: SettingsTab, rest = '') {
 type Data = {
   llm: Awaited<ReturnType<typeof getSettings>>
   credits: Awaited<ReturnType<typeof myCredits>>
-  storage: Awaited<ReturnType<typeof accountStorage>>
+  storage: Awaited<ReturnType<typeof workspaceStorage>>
 }
 
 /** Mounted once, in the sidebar, so every signed-in page can open it. */
-export function SettingsDialog({ used, limit }: { used: number; limit: number | null }) {
+export function SettingsDialog({ workspaceId, used, limit }: { workspaceId: string; used: number; limit: number | null }) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<SettingsTab>('account')
   const [data, setData] = useState<Data | null>(null)
   const loadSettings = useServerFn(getSettings)
   const loadCredits = useServerFn(myCredits)
-  const loadStorage = useServerFn(accountStorage)
+  const loadStorage = useServerFn(workspaceStorage)
 
   const load = useCallback(async () => {
-    const [llm, credits, storage] = await Promise.all([loadSettings(), loadCredits(), loadStorage()])
+    const [llm, credits, storage] = await Promise.all([loadSettings({ data: { workspaceId } }), loadCredits({ data: { workspaceId } }), loadStorage({ data: { workspaceId } })])
     setData({ llm, credits, storage })
-  }, [loadSettings, loadCredits, loadStorage])
+  }, [loadSettings, loadCredits, loadStorage, workspaceId])
 
   useEffect(() => {
-    const show = (next: SettingsTab) => { setTab(next); setOpen(true); void load() }
+    const show = (next: SettingsTab) => { setTab(next); setData(null); setOpen(true); void load() }
     const onEvent = (e: Event) => show((e as CustomEvent<{ tab?: SettingsTab }>).detail?.tab ?? 'account')
     window.addEventListener(OPEN_EVENT, onEvent)
     // Arriving from a link: open, then drop the parameter so a reload does not reopen it.
@@ -78,8 +80,9 @@ export function SettingsDialog({ used, limit }: { used: number; limit: number | 
 
   const nav: { id: SettingsTab; label: string; icon: ReactNode }[] = [
     { id: 'account', label: t('settings.tab.account', 'Account'), icon: <User /> },
-    { id: 'team', label: t('settings.tab.team', 'Your team'), icon: <Users /> },
     { id: 'preferences', label: t('settings.tab.preferences', 'Preferences'), icon: <SlidersHorizontal /> },
+    { id: 'workspace', label: t('settings.workspace', 'Workspace'), icon: <Users /> },
+    { id: 'team', label: t('settings.tab.team', 'About your team'), icon: <Building2 /> },
     { id: 'billing', label: t('settings.tab.billing', 'Plan & usage'), icon: <CreditCard /> },
     { id: 'model', label: t('settings.tab.model', 'Model'), icon: <Cpu /> },
   ]
@@ -90,7 +93,9 @@ export function SettingsDialog({ used, limit }: { used: number; limit: number | 
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/40 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0" />
         <DialogPrimitive.Popup className="fixed z-50 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] max-w-[1040px] h-[min(760px,calc(100vh-2rem))] rounded-2xl bg-panel text-fg ring-1 ring-foreground/10 shadow-2xl overflow-hidden flex max-sm:flex-col outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-[.98] data-closed:animate-out data-closed:fade-out-0">
-          <nav className="sm:w-56 shrink-0 bg-ink/60 sm:border-r border-edge p-3 flex flex-col gap-1 max-sm:flex-row max-sm:overflow-x-auto max-sm:border-b">
+          {/* On a phone the tabs scroll beside the close button, not under it. */}
+          <div className="shrink-0 bg-ink/60 border-edge sm:border-r max-sm:border-b max-sm:pr-12">
+          <nav className="sm:w-56 p-3 flex flex-col gap-1 max-sm:flex-row max-sm:overflow-x-auto">
             <DialogPrimitive.Title className="max-sm:hidden px-2.5 pt-1.5 pb-3 text-[12px] font-medium text-fg-dim">{t('settings.title', 'Settings')}</DialogPrimitive.Title>
             {nav.map((n) => (
               <button key={n.id} type="button" onClick={() => setTab(n.id)} aria-current={tab === n.id ? 'page' : undefined}
@@ -99,12 +104,14 @@ export function SettingsDialog({ used, limit }: { used: number; limit: number | 
               </button>
             ))}
           </nav>
+          </div>
           <div className="flex-1 min-w-0 overflow-y-auto">
             <div className="max-w-[680px] px-6 sm:px-12 py-10">
               <h2 className="text-[22px] font-semibold tracking-tight mb-8">{current.label}</h2>
               {!data ? <p className="text-[14px] text-fg-dim">{t('common.loading', 'Loading…')}</p>
-                : tab === 'account' ? <AccountPanel data={data} used={used} limit={limit} />
-                : tab === 'team' ? <TeamPanel />
+                : tab === 'account' ? <AccountPanel user={data.llm.user} />
+                : tab === 'workspace' ? <WorkspacePanel workspace={data.llm.user.workspace} model={data.llm.effective} used={used} limit={limit} close={() => setOpen(false)} />
+                : tab === 'team' ? <TeamPanel workspaceId={workspaceId} />
                 : tab === 'preferences' ? <PreferencesPanel />
                 : tab === 'billing' ? <BillingPanel data={data} onChange={load} close={() => setOpen(false)} />
                 : <ByokSettings llm={data.llm} onUpgrade={() => setOpen(false)} onChange={load} compact />}
@@ -120,22 +127,14 @@ export function SettingsDialog({ used, limit }: { used: number; limit: number | 
   )
 }
 
-function AccountPanel({ data, used, limit }: { data: Data; used: number; limit: number | null }) {
+function AccountPanel({ user }: { user: Data['llm']['user'] }) {
   const t = useT()
-  const user = data.llm.user
   return (
-    <>
       <Group title={t('settings.profile', 'Profile')}>
         <div className="py-4"><AvatarPicker user={user} /></div>
         <Item title={t('account.name', 'Name')}>{user.name || '—'}</Item>
         <Item title={t('account.email', 'Email')}>{user.email}</Item>
       </Group>
-      <Group title={t('settings.workspace', 'Workspace')}>
-        <Item title={t('account.plan', 'Plan')}>{planOf(user.plan).name}</Item>
-        <Item title={limit === null ? t('nav.projects', 'Projects') : t('account.projectQuota', 'Project quota')}><span className="tabular-nums">{limit === null ? used : `${used} / ${limit}`}</span></Item>
-        <Item title={t('account.model', 'Current model')}><span className="font-mono text-[13px]">{data.llm.effective || t('account.notConfigured', 'Not configured')}</span></Item>
-      </Group>
-    </>
   )
 }
 
@@ -178,27 +177,32 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => P
   const dialogs = useDialogs()
   const portal = useServerFn(billingPortal)
   const { balance: b, rows, grants, billing, subscription } = data.credits
-  const user = data.llm.user
-  const spec = planOf(user.plan)
-  const paid = user.plan !== 'free'
+  const { workspace } = data.llm.user
+  const workspaceId = workspace.id
+  const owner = workspace.role === 'owner'
+  const spec = planOf(workspace.plan)
+  const paid = workspace.plan !== 'free'
   const byKind = rows.reduce<Record<string, number>>((acc, r) => ({ ...acc, [r.kind]: (acc[r.kind] ?? 0) + r.credits }), {})
   const fail = (e: unknown) => dialogs.alert({ title: t('dialog.error', 'Something went wrong'), description: e instanceof Error ? e.message : String(e) })
-  const openPortal = () => portal().then((r) => { location.href = r.url }).catch(fail)
-  const included = t('account.includedPerMonth', '{n} of usage a month').replace('{n}', usd(spec.credits))
+  const openPortal = () => portal({ data: { workspaceId } }).then((r) => { location.href = r.url }).catch(fail)
+  const included = t('account.includedPerMonth', '{n} of usage a month').replace('{n}', usd(b.included))
 
   return (
     <>
+      <p className="-mt-5 mb-8 text-[13px] text-fg-dim">{t('billing.workspaceNote', 'For {name}. Everyone in it shares this plan and its usage; there is no charge per person.').replace('{name}', workspaceName(workspace, t))}
+        {!owner && <> {t('billing.ownersOnly', 'Only its owners can change billing.')}</>}</p>
       <Group title={t('settings.plan', 'Plan')}>
         <Item title={<span className="font-medium">{spec.name}</span>}
           hint={paid
             ? <>${subscription.interval === 'year' ? spec.yearlyPrice * 12 : spec.price}{subscription.interval === 'year' ? t('billing.perYear', '/year') : t('account.perMonth', '/mo')} · {included}
               {subscription.paidUntil && <> · {subscription.cancelAtPeriodEnd || subscription.status === 'canceled' ? t('billing.endsOn', 'Available until') : t('billing.paidUntil', 'Paid through')} {subscription.paidUntil.slice(0, 10)}</>}</>
-            : <>{included} · {t('account.freeNeverBills', 'never a bill')}</>}>
+            : workspace.personal ? <>{included} · {t('account.freeNeverBills', 'never a bill')}</>
+            : t('workspace.needsPlan', 'Building in this workspace starts with Pro.')}>
           <span className="flex items-center gap-4">
             <Link to="/pricing" onClick={close} className="text-[13px] text-fg-mid hover:text-fg">{t('account.comparePlans', 'Compare plans')}</Link>
-            {billing.enabled && subscription.hasCustomer
+            {!owner ? null : billing.enabled && subscription.hasCustomer
               ? <Button variant="outline" size="sm" onClick={openPortal}>{t('account.manage', 'Manage subscription')}</Button>
-              : <UpgradeButton plan={user.plan} source="settings" className="inline-flex items-center h-8 px-3.5 rounded-lg bg-accent text-on-accent text-[13px] font-medium">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton>}
+              : <UpgradeButton workspace={workspace} source="settings" className="inline-flex items-center h-8 px-3.5 rounded-lg bg-accent text-on-accent text-[13px] font-medium">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton>}
           </span>
         </Item>
         {['past_due', 'unpaid'].includes(subscription.status ?? '') && <p className="py-3 text-[13px] text-red-500">{t('billing.pastDue', 'Renewal payment failed. Update your payment method to continue.')}</p>}
@@ -217,7 +221,7 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => P
         </div>
       </Group>
 
-      {b.overage.available && <SpendLimit overage={b.overage} included={b.included} yearly={subscription.interval === 'year'} onChange={onChange} onPortal={openPortal} />}
+      {b.overage.available && <SpendLimit workspaceId={workspaceId} owner={owner} overage={b.overage} included={b.included} yearly={subscription.interval === 'year'} onChange={onChange} onPortal={openPortal} />}
 
       {/* Balance bought while packs were sold, and what we have given. It is spent before anything is billed. */}
       {(b.bonus > 0 || b.debt > 0 || grants.length > 0) && <Group title={t('account.prepaid', 'Prepaid balance')}>
@@ -232,11 +236,11 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => P
         ))}
       </Group>}
 
-      <Group title={t('storage.title', 'Account storage')}>
+      <Group title={t('storage.title', 'Storage')}>
         <div className="py-4 space-y-3">
           <p className="text-[14px] tabular-nums">{mb(data.storage.used)} MB <span className="text-fg-dim">/ {(data.storage.limit / 1024 / 1024).toFixed(0)} MB</span></p>
           <Bar pct={(data.storage.used / Math.max(1, data.storage.limit)) * 100} />
-          <p className="text-[13px] text-fg-dim">{user.plan === 'free'
+          <p className="text-[13px] text-fg-dim">{!paid
             ? t('storage.note.free', 'At the limit, new data is refused and nothing is deleted. Pro includes {n}.').replace('{n}', fmtStorage(planOf('pro').storageMb))
             : t('storage.note.paid', 'Past the included amount you can keep adding data for ${price} per GB a month, counted as usage. With no usage left to spend, new data waits and nothing is deleted.').replace('{price}', USAGE_PRICES.storageGbMonth.toFixed(2))}</p>
         </div>
@@ -264,8 +268,8 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => P
 }
 
 /** Usage past the plan: how much of it there is this month, and the most the owner will pay for. */
-function SpendLimit({ overage, included, yearly, onChange, onPortal }: {
-  overage: Data['credits']['balance']['overage']; included: number; yearly: boolean; onChange: () => Promise<void>; onPortal: () => void
+function SpendLimit({ workspaceId, owner, overage, included, yearly, onChange, onPortal }: {
+  workspaceId: string; owner: boolean; overage: Data['credits']['balance']['overage']; included: number; yearly: boolean; onChange: () => Promise<void>; onPortal: () => void
 }) {
   const t = useT()
   const dialogs = useDialogs()
@@ -277,7 +281,7 @@ function SpendLimit({ overage, included, yearly, onChange, onPortal }: {
     if (limit === null || limit === overage.limit) return
     setBusy(true)
     try {
-      await save({ data: { limit } })
+      await save({ data: { workspaceId, limit } })
       track('spend_limit_changed', { from: overage.limit, to: limit })
       await onChange()
     } catch (e) {
@@ -291,7 +295,7 @@ function SpendLimit({ overage, included, yearly, onChange, onPortal }: {
         hint={overage.limit
           ? t('billing.limitHint', 'Past the included {included} you pay for what you use, up to this. Building stops there. Published apps may use up to {reserve} more, so your team is not cut off.').replace('{included}', usd(included)).replace('{reserve}', usd(OVERAGE_APP_RESERVE))
           : t('billing.limitOffHint', 'Nothing more is billed past the plan. Building stops when the included usage is gone, and so do apps past their monthly traffic.')}>
-        <Select value={overage.limit} disabled={busy} onValueChange={choose}>
+        <Select value={overage.limit} disabled={busy || !owner} onValueChange={choose}>
           <SelectTrigger aria-label={t('billing.limit', 'Spending limit')} className="min-w-36 border-edge bg-panel">
             <SelectValue>{(value: number) => name(value)}</SelectValue>
           </SelectTrigger>
@@ -306,13 +310,13 @@ function SpendLimit({ overage, included, yearly, onChange, onPortal }: {
       {(overage.limit > 0 || overage.used > 0) && <div className="py-4 space-y-3">
         <p className="text-[14px] tabular-nums">{usd(overage.used)} <span className="text-fg-dim">{overage.limit > 0 && `/ ${usd(overage.limit)} `}{t('billing.soFar', 'so far this month')}</span></p>
         <Bar pct={overage.limit ? (overage.used / overage.limit) * 100 : 100} />
-        <p className="text-[13px] text-fg-dim">{yearly
+        {owner && <p className="text-[13px] text-fg-dim">{yearly
           ? t('billing.whenYearly', 'Billed to your card after the month ends, once it comes to {n}. Turn on notifications in Preferences to hear before you reach the limit.').replace('{n}', usd(OVERAGE_MIN_INVOICE))
-          : t('billing.whenMonthly', 'Added to your next renewal. Turn on notifications in Preferences to hear before you reach the limit.')}</p>
+          : t('billing.whenMonthly', 'Added to your next renewal. Turn on notifications in Preferences to hear before you reach the limit.')}</p>}
       </div>}
       {overage.unpaid && <div className="py-3 flex items-center justify-between gap-4">
         <p role="alert" className="text-[13px] text-red-500">{t('billing.usageUnpaid', 'An earlier month’s usage could not be charged. Pay it to use more than the plan includes.')}</p>
-        <Button variant="outline" size="sm" onClick={onPortal}>{t('billing.payInvoice', 'Pay invoice')}</Button>
+        {owner && <Button variant="outline" size="sm" onClick={onPortal}>{t('billing.payInvoice', 'Pay invoice')}</Button>}
       </div>}
     </Group>
   )

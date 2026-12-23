@@ -2,6 +2,8 @@ import { StorageReconciler } from '../storage/storage-reconciler.service'
 import { GenerationService } from '../agent/generation.service'
 import { AppOperationsService } from '../development/app-operations.service'
 import { ConversationService } from '../projects/conversation.service'
+import { AccessService } from '../auth/access.service'
+import type { WorkspaceId } from '../workspaces/workspace.types'
 import { AccountsService } from '../accounts/accounts.service'
 import { Inject, Injectable, Optional, type OnApplicationShutdown, type OnModuleInit } from '../../di'
 import { Logger } from '../../common/logger'
@@ -67,6 +69,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     private readonly conversation: ConversationService,
     private readonly operations: AppOperationsService,
     private readonly accounts: AccountsService,
+    private readonly access: AccessService,
     private readonly generation: GenerationService,
     private readonly storageReconciler: StorageReconciler,
     private readonly billing: BillingService,
@@ -186,12 +189,15 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
         await this.jobs.finish(row.id, 'cancelled')
         return
       }
-      const [project, app, cfg] = await Promise.all([
-        this.projects.get(row.project_id),
+      const user = await this.accounts.identity(row.user_id)
+      if (!user) throw new Error('Account not found')
+      // Asked again here: they may have left the workspace while the job waited.
+      const ctx = await this.access.projectForUser({ user }, row.project_id)
+      const project = ctx.project
+      const [app, cfg] = await Promise.all([
         this.apps.get(row.project_id, row.app_id),
-        row.input.operation || row.input.computerId ? null : this.llm.configFor(row.user_id, row.input.tier),
+        row.input.operation || row.input.computerId ? null : this.llm.configFor({ userId: row.user_id, workspaceId: project.workspace_id }, row.input.tier),
       ])
-      if (project.owner_id !== row.user_id) throw new Error('Project not found')
       if (!cfg && !row.input.operation && !row.input.computerId) throw new Error('No model configured')
       await this.jobs.markWaitingCapacity(row.id, this.workerId)
       while (!lease) {
@@ -215,9 +221,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
           if (lease) void this.leases.renew(lease).then(ok => { if (!ok) leaseLost = true }).catch(() => { leaseLost = true })
         }, this.cfg.env.SANDBOX_LEASE_RENEW_SECONDS * 1000)
         leaseRenewal.unref?.()
-        const user = await this.accounts.identity(row.user_id)
-        if (!user) throw new Error('Account not found')
-        const result = await this.operations.perform({ user, project, app }, row.input.operation)
+        const result = await this.operations.perform({ user: ctx.user, project, app }, row.input.operation)
         if (leaseLost) throw new Error('Sandbox lease lost; inspect application before retrying')
         await this.jobs.finish(row.id, 'succeeded', undefined, result)
         return
@@ -226,7 +230,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
       const { generation } = lease
       const input = row.input.computerId
         ? { ...turn, open: (signal: AbortSignal) => this.computers!.open(row, generation, signal) }
-        : { ...turn, ...await this.cloudModel(row) }
+        : { ...turn, ...await this.cloudModel(row, project.workspace_id) }
       const before = row.input.computerId ? await this.apps.versions(row.app_id) : null
       if (!await this.jobs.markRunning(row.id, this.workerId)) {
         await this.jobs.finish(row.id, 'cancelled')
@@ -305,8 +309,8 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     }
   }
 
-  private async cloudModel(row: JobRow) {
-    const cfg = await this.llm.configFor(row.user_id, row.input.tier)
+  private async cloudModel(row: JobRow, workspaceId: WorkspaceId) {
+    const cfg = await this.llm.configFor({ userId: row.user_id, workspaceId }, row.input.tier)
     if (!cfg) throw new Error('No model configured')
     const [forModel, pricer] = await Promise.all([
       this.attachments.rehydrate(row.input.messages),

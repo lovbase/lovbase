@@ -282,7 +282,7 @@ One credit is one US cent. Pro costs $9/month or $96/year. Both grant 600 credit
 The interface shows dollars; credits are the unit of the ledger. Past the included $6, Pro pays for what it uses, up to a monthly limit the owner sets ($20 for new subscriptions, 0 turns it off). Building stops at the limit; published apps and stored data may use up to $5 more. Free is never billed. See [Usage past the plan](docs/free-pro-entitlements.md#usage-past-the-plan).
 Credit packs and Business are no longer sold. Balances already bought stay valid and are spent before anything is billed. Pro shows an unavailable state when payments are not configured.
 
-Free provides 10 projects, 200 MB account storage and 1 published app. Pro has no limit on projects or published apps and includes 5 GB; storage and app traffic past the included amounts count as usage.
+Plans belong to a workspace, not a person, and are not priced per seat. Free provides 10 projects, 200 MB storage and 1 published app. Pro has no limit on projects or published apps and includes 5 GB; storage and app traffic past the included amounts count as usage.
 Pro also includes BYOK, custom publish subdomains, full database (SQLite SQL dump) and source export, and priority generation.
 Expiry preserves existing projects, data and published pages while restricting growth and exclusive capabilities.
 See [Free/Pro operations and validation](docs/free-pro-entitlements.md) for storage accounting, migration, configuration and tests.
