@@ -21,9 +21,10 @@ import { AppWindow, Database, FileCode, FileDiff, FilePen, FolderTree, Lightbulb
 import { Conversation, ConversationContent, ConversationScrollButton } from './ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from './ai-elements/message'
 import { Attachment, AttachmentPreview, Attachments } from './ai-elements/attachments'
-import { LOGO_COLORS, logoCells } from './Logo'
+import { LiveLine, took } from './LiveLine'
+import { OpeningTurn } from './OpeningTurn'
 import { useSse } from '../lib/sse'
-import { activeJob, chatErrorKind, jobStatusLabel, recoveryMessage } from '../lib/chat-recovery'
+import { activeJob, chatErrorKind, jobStatusLabel, preparingLabel, recoveryMessage } from '../lib/chat-recovery'
 import { Card, CardContent } from './ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
@@ -60,8 +61,10 @@ const toolLabel = (t: T, type: string): string => {
   return type
 }
 
-export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview, onAppChanged, onFocus, onBuilding, onWorking, onSketch }: {
+export function AgentsTab({ state, appId, initialPrompt, initialFiles, initialSince, onPreview, onAppChanged, onFocus, onBuilding, onWorking, onSketch }: {
   state: State; appId: string; initialPrompt?: string; initialFiles?: FileUIPart[]; onPreview?: (url: string) => void; onAppChanged?: () => void
+  /** When the opening message was sent on the home page: its clock carries on instead of restarting. */
+  initialSince?: number
   onFocus?: (pane: Pane, file?: string) => void
   /** The preview pane shows its own build state; it cannot know a turn started without being told. */
   onBuilding?: (building: boolean) => void
@@ -158,13 +161,17 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
     if (!await accepted) throw new Error('Message was not accepted')
   }
 
+  // The message the home page was sent with. It is on screen from the first frame, before `useChat`
+  // has it, so arriving here never shows an empty chat in between.
+  const [opening, setOpening] = useState(() => !!initialPrompt || !!initialFiles?.length)
   const fired = useRef(false)
   useEffect(() => {
-    if (!initialPrompt || fired.current) return
+    if (!opening || fired.current) return
     fired.current = true
     const files = initialFiles ?? []
-    sendMessage(files.length ? { text: initialPrompt, files } : { text: initialPrompt })
-  }, [initialPrompt])
+    sendMessage(files.length ? { text: initialPrompt ?? '', files } : { text: initialPrompt ?? '' })
+  }, [])
+  useEffect(() => { if (messages.length > 0) setOpening(false) }, [messages.length])
 
   /** Back to just before a schema change. Point-in-time: rows written since then go back too. */
   async function doUndo(bookmark: string) {
@@ -190,8 +197,13 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
   const streaming = status === 'submitted' || status === 'streaming'
   // When the current turn started, for the clock under it. Set on the transition into streaming,
   // not on every render, or the number would restart with each chunk that arrives.
-  const [turnStartedAt, setTurnStartedAt] = useState(0)
-  useEffect(() => { if (streaming) setTurnStartedAt(Date.now()) }, [streaming])
+  const [turnStartedAt, setTurnStartedAt] = useState(initialSince ?? 0)
+  const openedAt = useRef(initialSince)
+  useEffect(() => {
+    if (!streaming) return
+    setTurnStartedAt(openedAt.current ?? Date.now())
+    openedAt.current = undefined
+  }, [streaming])
 
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
   const truncate = useServerFn(truncateChat)
@@ -294,7 +306,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
   // Messages that were already in the transcript when the page opened are simply there; only the
   // ones that arrive afterwards rise into place. A saved transcript of fifty turns fading in on
   // every open would be an animation of the page, not of anything happening.
-  const settled = useRef(messages.length)
+  const settled = useRef(messages.length + (opening ? 1 : 0))
   const last = messages[messages.length - 1]
   // The reply still being written: streamed now, or a saved one whose last call never returned and
   // whose run carries on after a reload. A finished reply that merely happens to be last while a
@@ -303,7 +315,9 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
   // What the live line says. Until the run has a container it is queued or waiting, not thinking,
   // and that used to be a second line above the composer contradicting the first.
   const waitingForRun = !!jobState && jobState.operation !== 'publish' && ['queued', 'waiting_capacity', 'starting', 'cancelling'].includes(jobState.status)
-  const liveStatus = (m?: UIMessage) => (waitingForRun ? jobStatusLabel(t, jobState!) : statusFor(t, m))
+  const liveStatus = (m?: UIMessage) => (waitingForRun ? jobStatusLabel(t, jobState!)
+    // Sent, and not a job yet: said the way the next status says it, so the line does not flicker.
+    : !m && !activeJob(jobState) ? preparingLabel(t) : statusFor(t, m))
   // Finished turns fold to one line; these are the ones opened again.
   const [openWork, setOpenWork] = useState<Record<string, boolean>>({})
   // A Boris build is the one tool slow enough to deserve its own live panel.
@@ -317,7 +331,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
     || !!last?.parts.some((p) => isStaticToolUIPart(p) && p.type === 'tool-edit_app' && p.state !== 'output-available' && p.state !== 'output-error')
   useEffect(() => { if (buildRunning) onFocus?.('preview') }, [buildRunning])
   useEffect(() => { onBuilding?.(buildRunning) }, [buildRunning])
-  useEffect(() => { onWorking?.(streaming || resuming) }, [streaming, resuming])
+  useEffect(() => { onWorking?.(opening || streaming || resuming) }, [opening, streaming, resuming])
 
   // Only a sketch this page saw being worked on: one in a transcript opened later is of an app
   // that has long been there. It outlives its turn, so the preview can hold it until the app loads.
@@ -343,7 +357,9 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
         {/* The gap is as tall as the action bar under one's own message (see MessageActions), so the
             bar fits in it without covering the text above or the reply below. */}
         <ConversationContent className="w-full px-4 py-5 gap-6 min-h-full justify-start">
-          {messages.length === 0 && !streaming ? (
+          {messages.length === 0 && opening ? (
+            <OpeningTurn text={initialPrompt ?? ''} files={initialFiles ?? []} status={preparingLabel(t)} since={initialSince} />
+          ) : messages.length === 0 && !streaming ? (
             <ChatSuggestions kind={state.teamKind} />
           ) : null}
           {/* `gap-1` overrides the `gap-2` `Message` ships with. That gap falls between the name
@@ -434,7 +450,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
               is a `Message` — a different width, a different gap, a different element in the same
               place. The screen jumped at the first token every single time, for no reason a reader
               could name. Wearing the same shape, the only thing that changes is what is inside. */}
-          {streaming && last?.role !== 'assistant' && (
+          {streaming && messages.length > 0 && last?.role !== 'assistant' && (
             <Message from="assistant" className="group/msg relative max-w-full gap-1">
               <LiveLine status={liveStatus()} since={turnStartedAt || undefined} />
             </Message>
@@ -1038,19 +1054,6 @@ function WorkLine({ tools, meta, open, onToggle }: { tools: ToolUIPart[]; meta: 
   )
 }
 
-/** While a turn runs, at its end: what it is doing, and for how long. The one live status on screen. */
-function LiveLine({ status, since }: { status: string; since?: number }) {
-  return (
-    <output className="flex min-h-7 items-center gap-2 text-[13px]">
-      <svg width={14} height={14} viewBox="0 0 32 32" aria-hidden className="lb-working shrink-0">
-        {logoCells((i) => ({ fill: LOGO_COLORS[i] }), true)}
-      </svg>
-      <span className="lb-shimmer min-w-0 truncate">{status}</span>
-      <Elapsed since={since} />
-    </output>
-  )
-}
-
 /** How many files a turn's card lists before the rest are left to the code pane. */
 const CHANGES_SHOWN = 8
 
@@ -1386,34 +1389,10 @@ const textOf = (m: UIMessage) => m.parts.filter((p) => p.type === 'text').map((p
 /** What the server says this turn cost. Attached to the finished message, so it survives a reload. */
 type TurnMeta = { computer?: boolean; credits?: number; ms?: number; byok?: boolean; tier?: string; model?: string; inTokens?: number; outTokens?: number; at?: number; requests?: number; cachedTokens?: number; modelCredits?: number; containerCredits?: number; unmeasuredRequests?: number; usageSummaryUnavailable?: boolean }
 
-/**
- * A clock that ticks while something is running. Rendered only for live work: a reloaded
- * transcript knows what a finished turn cost and how long it took, but not when a step began.
- */
-function Elapsed({ since }: { since?: number }) {
-  const [ms, setMs] = useState(0)
-  // The start is taken in the effect, not in render: reading the clock while rendering is reading
-  // something that changes on its own, and React is entitled to render twice.
-  useEffect(() => {
-    const from = since || Date.now()
-    const tick = () => setMs(Date.now() - from)
-    tick()
-    const id = setInterval(tick, 1000)
-    return () => clearInterval(id)
-  }, [since])
-  return <span className="shrink-0 font-sans text-[12px] text-fg-dim/80 tabular-nums">{took(Math.max(0, ms))}</span>
-}
-
 /** `14:05` — the reader's own clock, no seconds, no date: a transcript is read within the day. */
 function clockOf(at: number): string {
   const d = new Date(at)
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-/** Seconds under a minute, m+s above it — a turn is rarely long enough to want anything else. */
-function took(ms: number): string {
-  const s = Math.round(ms / 1000)
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
 }
 
 /** Copy and edit, just under one's own message. A reply's live in its foot instead. */

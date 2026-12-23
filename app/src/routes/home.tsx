@@ -10,6 +10,7 @@ import { TeamStart } from '../components/TeamStart'
 import { takeLandingDraft } from '../lib/landing-draft'
 import { Sidebar } from '../components/Sidebar'
 import { Logo } from '../components/Logo'
+import { ProjectStarting } from '../components/ProjectStarting'
 import { Composer, useTier, type ComposerMessage } from '../components/Composer'
 import { stashStart } from '../lib/handoff'
 import { useT } from '../lib/i18n'
@@ -50,6 +51,9 @@ function AppHomeBody({ user, workspaces, projects, folders, limit, credits, tier
   const [tier, pickTier] = useTier(tiers)
   const [busy, setBusy] = useState(false)
   const [limitHit, setLimitHit] = useState(false)
+  const [failed, setFailed] = useState(false)
+  /** What was sent, while its project is being created: the page is already drawn as that project. */
+  const [starting, setStarting] = useState<{ prompt: string; files: ComposerMessage['files']; since: number } | null>(null)
   // A workspace besides one's own has no free allowance, so it says so before anyone types.
   const needsPlan = user.workspace.plan === 'free' && !user.workspace.personal
   // What someone typed on the landing page before signing up. Read after mount: sessionStorage
@@ -72,31 +76,46 @@ function AppHomeBody({ user, workspaces, projects, folders, limit, credits, tier
   async function start(msg: ComposerMessage) {
     const p = msg.text.trim()
     if (busy) return
+    const since = Date.now()
     setBusy(true)
+    setFailed(false)
+    // A project the plan has no room for is about to be refused, so nothing is drawn for it.
+    if (!needsPlan && (limit === null || projects.length < limit)) setStarting({ prompt: p, files: msg.files, since })
     try {
-      const { id, state } = await create()
+      const [{ id, state }] = await Promise.all([
+        create(),
+        // The page's code comes down meanwhile. If it cannot, the navigation asks again and says so.
+        Promise.resolve(router.loadRouteChunk(router.routesById['/projects/$projectId'])).catch(() => {}),
+      ])
       track('project_created', { fromPrompt: !!p, hasFiles: msg.files.length > 0 })
       // The page opens on what this call already knows. The sidebar is the one this page has,
       // with the new project at the top: it is not on the server's list until it has a name.
       stashStart({
-        projectId: id, prompt: p, files: msg.files, state,
+        projectId: id, prompt: p, files: msg.files, since, state,
         shell: { user, workspaces, projects: [{ id, folderId: null, starred: false, mine: true, maker: { name: user.name, email: user.email, image: user.image }, name: '', entities: 0, tables: [], shared: false, cover: null, updated_at: new Date().toISOString() }, ...projects], folders, limit, credits, tiers, team: { ...team, kind } },
       })
-      router.navigate({ to: '/projects/$projectId', params: { projectId: id } })
+      await router.navigate({ to: '/projects/$projectId', params: { projectId: id } })
     } catch (e) {
+      setStarting(null)
+      setBusy(false)
       if (e instanceof Error && e.message.includes('LIMIT:')) setLimitHit(true)
-      else throw e
-    } finally { setBusy(false) }
+      else setFailed(true)
+      // The composer keeps what was typed and attached only when the submission fails.
+      throw e
+    }
   }
 
   return (
     <div className="min-h-screen bg-ink text-fg antialiased flex">
-      <Sidebar user={user} workspaces={workspaces} credits={credits} projects={projects} folders={folders} used={projects.length} limit={limit} active="home" />
+      <Sidebar user={user} workspaces={workspaces} credits={credits} projects={projects} folders={folders} used={projects.length} limit={limit} active={starting ? 'projects' : 'home'} onProject={!!starting} />
+
+      {starting && <ProjectStarting {...starting} tiers={tiers} tier={tier} />}
 
       {/* One column, one question. The page used to open with a badge, a headline, a subline and a
           form; a person arriving to build something has one thing to say, and the page should be
           shaped around saying it. Everything else is quieter and lower. */}
-      <main className="flex-1 min-w-0 m-2 sm:ml-0 panel-card overflow-hidden flex flex-col relative lb-rise-slow">
+      {/* Kept while the project is created, so a failure comes back to the message as it was. */}
+      <main className={`flex-1 min-w-0 m-2 sm:ml-0 panel-card overflow-hidden flex-col relative lb-rise-slow ${starting ? 'hidden' : 'flex'}`}>
         <section className="flex-1 flex flex-col items-center justify-center px-4 sm:px-6 pt-16 pb-16 relative z-10">
           <Logo size={44} />
           <h1 className="font-display text-[40px] sm:text-[52px] font-medium tracking-tight leading-none mt-6 text-fg">
@@ -110,6 +129,7 @@ function AppHomeBody({ user, workspaces, projects, folders, limit, credits, tier
               status={busy ? 'submitted' : 'ready'}
               onSubmit={(msg) => start(msg)}
             />
+            {failed && <p role="alert" className="mt-3 px-1 text-[12.5px] text-warn">{t('home.createFailed', 'The project could not be created. Try again; what you wrote is still here.')}</p>}
           </div>
 
           <TeamStart kind={kind} />

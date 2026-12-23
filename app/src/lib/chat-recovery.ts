@@ -3,7 +3,12 @@ import type { JobState } from '@lovbase/api'
 export const activeJob = (job: JobState | null | undefined) => !!job
   && ['queued', 'waiting_capacity', 'starting', 'running', 'finalizing', 'cancelling'].includes(job.status)
 
-export function jobStatusLabel(t: (key: string, fallback: string) => string, job: JobState): string {
+type Translate = (key: string, fallback: string) => string
+
+/** A turn nobody is ahead of. "Queued" would be a queue of one, and reads as being stuck in it. */
+export const preparingLabel = (t: Translate) => t('chat.job.preparing', 'Getting ready')
+
+export function jobStatusLabel(t: Translate, job: JobState): string {
   if (job.operation === 'publish') {
     switch (job.status) {
       case 'queued': return t('chat.publish.queued', 'Publishing is queued…')
@@ -21,7 +26,7 @@ export function jobStatusLabel(t: (key: string, fallback: string) => string, job
   switch (job.status) {
     case 'queued': return job.queuePosition
       ? t('chat.job.queuedAhead', 'Queued · {n} task(s) ahead').replace('{n}', String(job.queuePosition))
-      : t('chat.job.queued', 'Queued')
+      : preparingLabel(t)
     case 'waiting_capacity': return t('chat.job.capacity', 'Waiting for available resources…')
     case 'starting': return t('chat.job.starting', 'Starting preview')
     case 'running': return t('chat.job.running', 'Running')

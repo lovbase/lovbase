@@ -3,7 +3,7 @@ import { UpgradeButton } from './UpgradeButton'
 import { WorkspaceSwitcher } from './WorkspaceSwitcher'
 import { Badge } from './Badge'
 import { canUpgrade as canUpgradeOf, workspaceName } from '../lib/workspace'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { writeLayout } from '../lib/layout-prefs'
 import { Avatar } from './Avatar'
 import { useLayout } from '../lib/layout-context'
@@ -95,6 +95,14 @@ export function Sidebar({ user, workspaces, credits, projects, folders, used, li
   const deleteF = useServerFn(folderDelete)
   const layout = useLayout()
   const [pinned, setOpen] = useState(onProject ? layout.sidebarProject : layout.sidebar)
+  // The home page becomes a project page in place while the project is created (ProjectStarting):
+  // the same rail then moves to the width it has there, instead of jumping when the page changes.
+  const context = useRef(onProject)
+  useEffect(() => {
+    if (context.current === onProject) return
+    context.current = onProject
+    setOpen(onProject ? layout.sidebarProject : layout.sidebar)
+  }, [onProject, layout])
   const [projectsOpen, setProjectsOpen] = useState(true)
   // On a phone the rail cannot be a rail: at 375px it is the whole screen. Below `sm` it slides in
   // over the page instead, and this is the only state that says so — the collapsed/expanded cookie
