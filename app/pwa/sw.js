@@ -5,14 +5,13 @@ const publicFiles = __PWA_PUBLIC_FILES__
 const assets = new Set(__PWA_ASSETS__)
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(offlineCache).then(cache => cache.addAll(
-    publicFiles.map(path => new Request(path, { cache: 'reload' })),
-  )))
-  // An update waits until the user accepts it, or all old windows have closed.
-})
-
-self.addEventListener('message', event => {
-  if (event.data?.type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting())
+  event.waitUntil((async () => {
+    const cache = await caches.open(offlineCache)
+    await cache.addAll(publicFiles.map(path => new Request(path, { cache: 'reload' })))
+    // Take over without asking. Open tabs are safe: documents are never cached, asset names carry
+    // their hash, and the asset cache outlives the version that filled it.
+    await self.skipWaiting()
+  })())
 })
 
 self.addEventListener('push', event => {

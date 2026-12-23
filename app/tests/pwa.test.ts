@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { applyPwaUpdate } from '../src/lib/pwa'
+import { registerServiceWorker } from '../src/lib/pwa'
 
 const origin = 'https://lovbase.test'
 const source = readFileSync(new URL('../pwa/sw.js', import.meta.url), 'utf8')
@@ -94,14 +94,12 @@ describe('PWA service worker', () => {
     expect(w.opened).toHaveLength(1)
     expect(closed).toBe(3)
   })
-  test('install waits for consent; activation only deletes obsolete offline caches', async () => {
+  test('a new version takes over on its own; activation only deletes obsolete offline caches', async () => {
     const w = workerHarness()
     w.stores.set('other-app-cache', new Map())
     w.stores.set('lovbase-offline-old', new Map())
     w.stores.set('lovbase-assets-v1', new Map())
     await w.dispatch('install')
-    expect(w.skips()).toBe(0)
-    await w.dispatch('message', { data: { type: 'SKIP_WAITING' } })
     expect(w.skips()).toBe(1)
     await w.dispatch('activate')
     expect([...w.stores.keys()].toSorted()).toEqual(['lovbase-assets-v1', 'lovbase-offline-test', 'other-app-cache'])
@@ -168,18 +166,12 @@ describe('PWA service worker', () => {
   })
 })
 
-test('accepting an update waits for activation and reloads only the requesting window once', () => {
-  const worker = new EventTarget() as ServiceWorker
-  let state = 'installed'
-  let message: unknown
-  let reloads = 0
-  Object.defineProperty(worker, 'state', { get: () => state })
-  worker.postMessage = value => { message = value }
-  applyPwaUpdate(worker, { location: { reload: () => { reloads++ } } } as unknown as Window)
-  expect(message).toEqual({ type: 'SKIP_WAITING' })
-  expect(reloads).toBe(0)
-  state = 'activated'
-  worker.dispatchEvent(new Event('statechange'))
-  worker.dispatchEvent(new Event('statechange'))
-  expect(reloads).toBe(1)
+test('registers one worker for the whole site, and does nothing where workers are unavailable', () => {
+  const registered: unknown[][] = []
+  const serviceWorker = { register: async (...args: unknown[]) => { registered.push(args) } }
+  registerServiceWorker({ isSecureContext: false, navigator: { serviceWorker } } as unknown as Window)
+  registerServiceWorker({ isSecureContext: true, navigator: {} } as unknown as Window)
+  expect(registered).toEqual([])
+  registerServiceWorker({ isSecureContext: true, navigator: { serviceWorker } } as unknown as Window)
+  expect(registered).toEqual([['/sw.js', { scope: '/', updateViaCache: 'none' }]])
 })
