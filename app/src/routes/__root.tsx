@@ -23,6 +23,8 @@ export const Route = createRootRoute({
   head: () => ({
     meta: [
       { name: 'theme-color', content: '#2f6df6' },
+      // Proves ownership to Google Search Console. Public by design; removing it ends the verification.
+      { name: 'google-site-verification', content: 'NVgZ8DvpMYp1BCYCR6kJSFPqp-tBcGS4rOQOFo3HeJg' },
       { name: 'apple-mobile-web-app-title', content: 'Lovbase' },
       {
         charSet: 'utf-8',
