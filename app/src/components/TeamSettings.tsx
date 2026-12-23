@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
-import { CURRENCIES, OTHER_TEAM, TEAM_IDS, teamKindById, type TeamId, type TeamProfile } from '@lovbase/core/teams'
+import { CURRENCIES, OTHER_TEAM, teamChoices, teamKindById, type TeamId, type TeamProfile } from '@lovbase/core/teams'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -19,8 +19,10 @@ export function TeamPanel() {
   const load = useServerFn(getTeam)
   const save = useServerFn(saveTeam)
   const [team, setTeam] = useState<TeamProfile | null>(null)
+  // The choice on the server, so trying another one does not make it disappear from the list.
+  const [saved, setSaved] = useState<TeamId | null>(null)
   const [state, setState] = useState<'idle' | 'busy' | 'saved' | 'error'>('idle')
-  useEffect(() => { void load().then(setTeam).catch(() => setState('error')) }, [load])
+  useEffect(() => { void load().then((next) => { setTeam(next); setSaved(next.kind) }).catch(() => setState('error')) }, [load])
 
   const change = (patch: Partial<TeamProfile>) => { setTeam((prev) => prev && { ...prev, ...patch }); setState('idle') }
   const kindName = (id: string) => (id === NONE ? t('team.unset', 'Not set')
@@ -31,7 +33,9 @@ export function TeamPanel() {
     if (!team || state === 'busy') return
     setState('busy')
     try {
-      setTeam(await save({ data: team }))
+      const next = await save({ data: team })
+      setTeam(next)
+      setSaved(next.kind)
       setState('saved')
       void router.invalidate()
     } catch { setState('error') }
@@ -47,7 +51,7 @@ export function TeamPanel() {
         <Item title={t('team.kind', 'Kind of team')} hint={t('team.kind.hint', 'Decides which starting points we suggest.')}>
           <Select value={team.kind ?? NONE} onValueChange={(v) => { if (v) change({ kind: v === NONE ? null : v as TeamId }) }}>
             <SelectTrigger aria-label={t('team.kind', 'Kind of team')} className="w-60"><SelectValue>{(v) => kindName(String(v))}</SelectValue></SelectTrigger>
-            <SelectContent>{[NONE, ...TEAM_IDS].map((id) => <SelectItem key={id} value={id}>{kindName(id)}</SelectItem>)}</SelectContent>
+            <SelectContent>{[NONE, ...teamChoices(saved)].map((id) => <SelectItem key={id} value={id}>{kindName(id)}</SelectItem>)}</SelectContent>
           </Select>
         </Item>
         <Item title={t('team.currency', 'Currency')} hint={t('team.currency.hint', 'Used for amounts in the apps you build.')}>

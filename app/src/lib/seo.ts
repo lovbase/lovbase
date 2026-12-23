@@ -19,35 +19,35 @@ type SeoCopy = { title: string; description: string }
 const COPY: Record<SeoPage, Record<Locale, SeoCopy>> = {
   home: {
     en: {
-      title: 'Lovbase · Open-source AI app builder for small teams',
+      title: 'Lovbase · Open-source AI app builder for startups',
       description:
-        'Turn a sentence or a spreadsheet into the CRM, inventory, booking or internal tool your team runs on. Open source, free to start, no per-seat pricing.',
+        'Turn a sentence or a spreadsheet into the tool your startup runs on: customers, feedback, investors, hiring. Open source, free to start, no per-seat pricing.',
     },
     zh: {
-      title: 'Lovbase · 给小团队和创业公司的开源 AI 应用搭建工具',
-      description: '一句话或一张表格，就能做出团队每天在用的 CRM、库存、预约和内部工具。代码开源，免费开始，不按人头收费。',
+      title: 'Lovbase · 给创业团队的开源 AI 应用搭建工具',
+      description: '一句话或一张表格，就能做出创业团队每天在用的工具：客户、反馈、投资人、招聘。代码开源，免费开始，不按人头收费。',
     },
   },
   pricing: {
     en: {
       title: `Pricing: free, or $${PLANS.pro.price} a month for the whole team · Lovbase`,
       description:
-        `Build apps for your small team from $0. Pro is $${PLANS.pro.price} a month with ${usd(PLANS.pro.credits)} of usage included and no limit on people, projects or apps. Past that, pay for what you use, up to a limit you set.`,
+        `Build apps for your startup from $0. Pro is $${PLANS.pro.price} a month with ${usd(PLANS.pro.credits)} of usage included and no limit on people, projects or apps. Past that, pay for what you use, up to a limit you set.`,
     },
     zh: {
       title: `价格：免费开始，Pro 每月 $${PLANS.pro.price}，整个团队可用 · Lovbase`,
-      description: `小团队 $0 起步，Pro 每月 $${PLANS.pro.price}，含 ${usd(PLANS.pro.credits)} 用量，人数、项目和应用都不限。超出部分用多少付多少，上限由你设定。`,
+      description: `创业团队 $0 起步，Pro 每月 $${PLANS.pro.price}，含 ${usd(PLANS.pro.credits)} 用量，人数、项目和应用都不限。超出部分用多少付多少，上限由你设定。`,
     },
   },
   templates: {
     en: {
-      title: 'App templates for small teams: CRM, inventory, bookings · Lovbase',
+      title: 'App templates for startups: CRM, helpdesk, hiring · Lovbase',
       description:
-        'Working CRM, inventory, booking, helpdesk, hiring and project apps for small teams. Try one with sample data, then make it yours.',
+        'Working CRM, helpdesk, hiring and project apps for startups. Try one with sample data, then make it yours.',
     },
     zh: {
-      title: '小团队应用模板：CRM、库存、预约 · Lovbase',
-      description: '给小团队用的 CRM、库存、预约、工单、招聘和项目应用。带示例数据，先试用，再改成你自己的。',
+      title: '创业团队应用模板：CRM、工单、招聘 · Lovbase',
+      description: '给创业团队用的 CRM、工单、招聘和项目应用。带示例数据，先试用，再改成你自己的。',
     },
   },
 }

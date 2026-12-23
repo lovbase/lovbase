@@ -1,7 +1,7 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
 import { PLANS } from '@lovbase/core/plans'
-import { teamKinds, type TeamId, type TeamKind } from '@lovbase/core/teams'
+import { FOCUS_TEAM, teamKinds, type TeamId, type TeamKind } from '@lovbase/core/teams'
 import { templateById } from '@lovbase/core/templates'
 import { useI18n } from '../../lib/i18n'
 import { saveLandingDraft } from '../../lib/landing-draft'
@@ -91,12 +91,13 @@ export function TeamPage({ kind, signedIn }: { kind: TeamKind; signedIn: boolean
             <Link to="/pricing" className="inline-flex items-center gap-1.5 mt-5 text-[15px] text-fg-mid hover:text-fg transition-colors">
               {t('landing.pricing.more', 'See the full comparison and FAQ')} <ArrowRight className="size-3.5" />
             </Link>
-            <nav className="mt-14 flex flex-wrap items-center gap-x-5 gap-y-2 text-[14px]" aria-label={t('team.page.others', 'Other teams')}>
+            {/* The startup page speaks to startups only; the older pages still link to it and each other. */}
+            {kind.id !== FOCUS_TEAM.id && <nav className="mt-14 flex flex-wrap items-center gap-x-5 gap-y-2 text-[14px]" aria-label={t('team.page.others', 'Other teams')}>
               <span className="text-fg-dim">{t('team.page.others', 'Other teams')}</span>
               {teamKinds.filter((k) => k.id !== kind.id).map((k) => (
                 <Link key={k.id} to="/for/$teamId" params={{ teamId: k.id }} className="text-fg-mid hover:text-fg transition-colors">{k.name[locale]}</Link>
               ))}
-            </nav>
+            </nav>}
           </Container>
         </section>
       </main>

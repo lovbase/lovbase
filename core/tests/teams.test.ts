@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { listedTemplates } from '../src/templates'
-import { otherStarters, startersFor, teamKinds, teamProfileInput, templatesFor } from '../src/teams'
+import { FOCUS_TEAM, otherStarters, startersFor, teamChoices, teamKinds, teamProfileInput, templatesFor } from '../src/teams'
 
 describe('team kinds', () => {
   test('ids are URL slugs, and every kind is complete in both languages', () => {
@@ -24,9 +24,16 @@ describe('team kinds', () => {
     }
   })
 
-  test('an unknown or unset kind still has starters, and no recommendation', () => {
-    expect(startersFor(null)).toBe(otherStarters)
-    expect(templatesFor(null)).toEqual([])
+  test('an account that has not said what it does gets the startup starting points', () => {
+    expect(FOCUS_TEAM.id).toBe('startups')
+    expect(startersFor(null)).toBe(FOCUS_TEAM.starters)
+    expect(templatesFor(null)).toBe(FOCUS_TEAM.templates)
+    expect(startersFor('other')).toBe(otherStarters)
+  })
+
+  test('only startups are offered, but an earlier choice stays selectable', () => {
+    expect(teamChoices(null)).toEqual(['startups', 'other'])
+    expect(teamChoices('wholesale')).toEqual(['startups', 'wholesale', 'other'])
   })
 
   test('profile text is one line', () => {

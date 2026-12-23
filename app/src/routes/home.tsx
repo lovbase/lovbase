@@ -56,9 +56,9 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers, team }: A
   const [draft, setDraft] = useState('')
   const [kind, setKind] = useState<TeamId | null>(team.kind)
   /** Shown at once and saved behind it. A failed save only means being asked again next time. */
-  function pickKind(next: TeamId | null) {
+  function pickKind(next: TeamId) {
     setKind(next)
-    if (next) void save({ data: { kind: next } }).catch(() => {})
+    void save({ data: { kind: next } }).catch(() => {})
   }
   useEffect(() => {
     const landing = takeLandingDraft()
@@ -111,7 +111,7 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers, team }: A
             />
           </div>
 
-          <TeamStart kind={kind} onKind={pickKind} />
+          <TeamStart kind={kind} />
 
           {limitHit && (
             <div className="w-full max-w-[42rem] mt-4 flex items-center gap-4 text-left border border-accent/30 bg-accent/5 rounded-2xl px-4 py-3">

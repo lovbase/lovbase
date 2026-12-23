@@ -1,7 +1,11 @@
 import { z } from 'zod'
 import type { Localized, TemplateId } from './templates'
 
-// Who Lovbase is for: small teams and startups, by the kind of work they do.
+// Who Lovbase is for: startups of one to ten people, whatever they make. The product is narrowed by the
+// jobs every startup shares (customers, feedback, investors, hiring), not by industry.
+//
+// The other kinds below are not offered to anyone new. Their public pages stay up for search, and
+// accounts that chose one keep it. Do not add more.
 //
 // One table feeds the three places that need it: the home page (what to build first), the agent
 // (what this account's business is) and the public `/for/<id>` pages. The ids are URL slugs and are
@@ -28,19 +32,19 @@ export const teamKinds = [
   {
     id: 'startups',
     name: { en: 'Startup', zh: '创业公司' },
-    headline: { en: 'Internal tools for startups, without spending engineers on them', zh: '创业公司的内部工具，不用占工程师的时间' },
+    headline: { en: 'Startup tools that keep up while you figure it out', zh: '创业团队的工具，跟着你们一起变' },
     summary: {
-      en: 'Sales pipeline, support inbox, hiring and an admin panel for a small startup team. Describe the tool, get it working today, and change it as you learn.',
-      zh: '给小创业团队用的销售管道、客服收件箱、招聘和后台。说清楚要什么，当天就能用，边做边改。',
+      en: 'Early customers, their feedback, investors and hiring in one place, whatever your startup makes. Say what you need, use it today, change it as you learn.',
+      zh: '早期客户、用户反馈、投资人和招聘放在一个地方，不管你们做什么行业。说清楚要什么，当天就能用，边做边改。',
     },
     points: [
       {
-        title: { en: 'Your engineers stay on the product', zh: '工程师专心做产品' },
-        body: { en: 'The person who needs the tool describes it and gets it. Nobody has to park the roadmap to build an admin page.', zh: '谁需要工具，谁自己描述就能做出来，不用为了一个后台页面打断产品开发。' },
+        title: { en: 'Nobody has to write code', zh: '团队里不需要有人写代码' },
+        body: { en: 'The person who needs the tool describes it and gets it. If you do have engineers, they stay on the product.', zh: '谁需要工具，谁自己描述就能做出来。有工程师的团队，也不用为它打断产品开发。' },
       },
       {
         title: { en: 'One place instead of five subscriptions', zh: '一个地方，代替五份订阅' },
-        body: { en: 'Customers, tickets and candidates live in apps you shape yourself, and the price does not go up with each person you hire.', zh: '客户、工单、候选人都在你自己定的应用里，每多招一个人也不会多收一份钱。' },
+        body: { en: 'Customers, feedback and candidates live in apps you shape yourself, and the price does not go up with each person you hire.', zh: '客户、反馈、候选人都在你自己定的应用里，每多招一个人也不会多收一份钱。' },
       },
       {
         title: { en: 'It keeps up when the process changes', zh: '流程变了，工具跟着变' },
@@ -240,10 +244,17 @@ export const otherTemplates: readonly TemplateId[] = ['crm', 'projects', 'ledger
 export type TeamId = TeamKindId | typeof OTHER_TEAM
 export const TEAM_IDS: TeamId[] = [...teamKinds.map((k) => k.id), OTHER_TEAM]
 
+/** The one kind new accounts are for, and what an account that has not said gets. */
+export const FOCUS_TEAM = teamKinds[0]
+/** What settings offers: the focus, "something else", and whatever the account already chose. */
+export const teamChoices = (current: TeamId | null): TeamId[] =>
+  TEAM_IDS.filter((id) => id === FOCUS_TEAM.id || id === OTHER_TEAM || id === current)
+
 export const teamKindById = (id: string | null | undefined): TeamKind | undefined => teamKinds.find((k) => k.id === id)
-export const startersFor = (id: string | null | undefined): readonly Starter[] => teamKindById(id)?.starters ?? otherStarters
+export const startersFor = (id: string | null | undefined): readonly Starter[] =>
+  id === OTHER_TEAM ? otherStarters : (teamKindById(id) ?? FOCUS_TEAM).starters
 export const templatesFor = (id: string | null | undefined): readonly TemplateId[] =>
-  teamKindById(id)?.templates ?? (id === OTHER_TEAM ? otherTemplates : [])
+  id === OTHER_TEAM ? otherTemplates : (teamKindById(id) ?? FOCUS_TEAM).templates
 
 // ── What an account says about its team ──
 
