@@ -218,6 +218,29 @@ export function dataApiOverageCredits(used: DataApiUsage, allowed: DataApiAllowa
   return Math.max(0, Math.ceil((cost * SERVICE_MARGIN) / CREDIT_USD - 1e-9))
 }
 
+/** A month of storage is billed as thirty days, whatever the month, so a day costs the same all year. */
+export const STORAGE_MONTH_DAYS = 30
+
+/**
+ * Credits owed for storage past the plan's included amount: `mbDays` is the excess in MB, summed
+ * over the days it was kept. Rounded up over the month, like the data API.
+ */
+export function storageOverageCredits(mbDays: number): number {
+  const cost = (Math.max(0, mbDays) / 1024 / STORAGE_MONTH_DAYS) * DB_STORAGE_USD_PER_GB_MONTH
+  return Math.max(0, Math.ceil((cost * SERVICE_MARGIN) / CREDIT_USD - 1e-9))
+}
+
+/**
+ * What use past the included amounts costs, in USD, as the pricing page states it. Derived from
+ * the numbers that do the charging, so the page cannot promise a different price.
+ */
+export const USAGE_PRICES = {
+  storageGbMonth: DB_STORAGE_USD_PER_GB_MONTH * SERVICE_MARGIN,
+  requestsPerM: DATA_REQUEST_USD_PER_M * SERVICE_MARGIN,
+  rowsWrittenPerM: ROWS_WRITTEN_USD_PER_M * SERVICE_MARGIN,
+  rowsReadPerB: ROWS_READ_USD_PER_M * 1000 * SERVICE_MARGIN,
+} as const
+
 /** Which part of the allowance is used up, or null while there is room in all three. */
 export function dataApiExceeded(used: DataApiUsage, allowed: DataApiAllowance): keyof DataApiAllowance | null {
   for (const k of ['requests', 'rowsRead', 'rowsWritten'] as const) if (used[k] >= allowed[k]) return k
@@ -328,6 +351,7 @@ export function welcomeBudgetError(credits = FREE_WELCOME_CREDITS): string | nul
 /**
  * What a plan costs every month even if the user never sends a message: the data they are allowed
  * to store, the apps they are allowed to keep published, and the database work those apps may do.
+ * An unlimited number of apps adds nothing here: their files count towards the storage allowance.
  *
  * This is the half that credits cannot cover. A credit allowance bounds what someone can *do*;
  * it says nothing about what they are allowed to *keep*, and a full 50 GB tenant costs the same
@@ -336,7 +360,7 @@ export function welcomeBudgetError(credits = FREE_WELCOME_CREDITS): string | nul
  */
 export const planStandingUsd = (p: PlanSpec) =>
   (p.storageMb / 1024) * DB_STORAGE_USD_PER_GB_MONTH +
-  p.publishedApps * PUBLISHED_APP_GB * PUBLISHED_STORAGE_USD_PER_GB_MONTH +
+  (p.publishedApps ?? 0) * PUBLISHED_APP_GB * PUBLISHED_STORAGE_USD_PER_GB_MONTH +
   dataApiCostUsd(p.dataApi)
 
 /** Worst-case monthly cost of a plan: every credit spent, on top of everything standing. */

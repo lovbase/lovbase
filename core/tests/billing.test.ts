@@ -7,7 +7,7 @@ import {
   budgetReport, containerCostUsd, creditsForContainer, creditsForTokens,
   maxCreditsFor, maxPackCreditsFor, packBudgetError, packMargin, packReport,
   CREDIT_COST_USD, MAX_MARGIN, MIN_MARGIN, SERVICE_MARGIN, dataApiOverageCredits, packCogsUsd,
-  planBudgetError, planMargin, rateFor, tokenCostUsd, walletSpend,
+  planBudgetError, planMargin, rateFor, storageOverageCredits, STORAGE_MONTH_DAYS, tokenCostUsd, USAGE_PRICES, walletSpend,
 } from '../src/billing'
 
 const planIds = Object.keys(PLANS) as Plan[]
@@ -361,5 +361,13 @@ describe('an unconfigured model', () => {
     const table = { 'house-model': { tier: 'fast' as const, inPer1M: 0.2, outPer1M: 0.4 } }
     expect(rateFor('house-model', table).inPer1M).toBe(0.2)
     expect(rateFor('claude-opus-5', table)).toEqual(FALLBACK_RATE) // not in the admin's table
+  })
+})
+
+describe('storage past the included amount', () => {
+  test('one extra GB for a month costs what the pricing page says', () => {
+    expect(storageOverageCredits(1024 * STORAGE_MONTH_DAYS)).toBe(Math.round(USAGE_PRICES.storageGbMonth / CREDIT_USD))
+    expect(storageOverageCredits(0)).toBe(0)
+    expect(storageOverageCredits(-5)).toBe(0)
   })
 })

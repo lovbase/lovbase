@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
-import { requestUpgrade, startCheckout } from '../../functions/account'
+import { startCheckout } from '../../functions/account'
 import { Check } from 'lucide-react'
-import { PLANS, PLAN_IDS, type PlanSpec } from '@lovbase/core/plans'
+import { OFFERED_PLANS, PLANS, type Plan, type PlanSpec } from '@lovbase/core/plans'
 import { useT } from '../../lib/i18n'
 import { savePagePosition } from '../../lib/page-navigation'
 import { track } from '../../lib/posthog'
@@ -60,19 +60,22 @@ export function BillingToggle({ value, onChange }: { value: Billing; onChange: (
 
 export type Viewer = { signedIn: boolean; plan: string | null; billing?: { enabled: boolean; monthly: boolean; yearly: boolean; packs: string[] } }
 
+/** What is on sale, plus the plan the viewer is on when that one no longer is. */
+export const plansFor = (viewer?: Viewer): Plan[] =>
+  viewer?.plan === 'business' ? [...OFFERED_PLANS, 'business'] : OFFERED_PLANS
+
 export function PlanCards({ billing, compact = false, viewer }: { billing: Billing; compact?: boolean; viewer?: Viewer }) {
+  const plans = plansFor(viewer)
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-      {PLAN_IDS.map((id) => <PlanCard key={id} plan={PLANS[id]} billing={billing} compact={compact} viewer={viewer} />)}
+    <div className={`grid grid-cols-1 gap-4 items-start ${plans.length > 2 ? 'md:grid-cols-3' : 'md:grid-cols-2 max-w-4xl mx-auto'}`}>
+      {plans.map((id) => <PlanCard key={id} plan={PLANS[id]} billing={billing} compact={compact} viewer={viewer} />)}
     </div>
   )
 }
 
 function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing: Billing; compact: boolean; viewer?: Viewer }) {
   const t = useT()
-  const upgrade = useServerFn(requestUpgrade)
   const checkout = useServerFn(startCheckout)
-  const [asked, setAsked] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const price = priceOf(plan, billing)
@@ -90,7 +93,7 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
     }`}>
       {featured && (
         <span className="absolute -top-2.5 left-6 px-2 py-0.5 rounded-full bg-fg text-panel text-[11px] font-medium">
-          {t('pricing.card.popular', 'Most popular')}
+          {t('pricing.compare.recommended', 'Recommended')}
         </span>
       )}
 
@@ -112,40 +115,38 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
             : t('pricing.card.billedMonthly', 'Billed monthly, cancel anytime')}
       </p>
 
-      {/* Checkout is server-authorized; Business remains a consultation request. */}
+      {/* Checkout is server-authorized. */}
       {(() => {
         const cls = `mt-5 inline-flex items-center justify-center py-2.5 rounded-lg text-[13.5px] font-medium transition-colors ${
           featured ? 'bg-fg text-panel hover:opacity-85' : 'border border-edge text-fg-mid hover:text-fg hover:border-edge-strong'}`
         if (compact && plan.id !== 'free' && plan.id !== viewer?.plan)
-          return <Link to="/pricing" className={cls} onClick={() => plan.id === 'pro' && track('billing_option_clicked', { ...props, stage: 'pricing_redirect' })}>{plan.id === 'business' ? t('billing.contact', 'Contact us') : `${t('pricing.card.choose', 'Choose')} ${plan.name}`}</Link>
+          return <Link to="/pricing" className={cls} onClick={() => plan.id === 'pro' && track('billing_option_clicked', { ...props, stage: 'pricing_redirect' })}>{`${t('pricing.card.choose', 'Choose')} ${plan.name}`}</Link>
         if (!viewer?.signedIn) {
-          return <Link to="/signup" search={plan.id === 'pro' ? { returnTo: `/pricing?plan=pro&billing=${billing}` } : {}} className={cls} onClick={() => plan.id === 'pro' && track('billing_option_clicked', { ...props, stage: 'signup_redirect' })}>{plan.id === 'free' ? t('cta.startFree', 'Start free') : plan.id === 'business' ? t('billing.contact', 'Contact us') : `${t('pricing.card.choose', 'Choose')} ${plan.name}`}</Link>
+          return <Link to="/signup" search={plan.id === 'pro' ? { returnTo: `/pricing?plan=pro&billing=${billing}` } : {}} className={cls} onClick={() => plan.id === 'pro' && track('billing_option_clicked', { ...props, stage: 'signup_redirect' })}>{plan.id === 'free' ? t('cta.startFree', 'Start free') : `${t('pricing.card.choose', 'Choose')} ${plan.name}`}</Link>
         }
         if (plan.id === viewer.plan) {
           return <span className={`${cls} border border-edge text-fg-dim cursor-default`}>{t('pricing.card.current', 'Current plan')}</span>
         }
-        if (plan.id === 'free') return <Link to="/home" className={cls}>{t('nav.workspace', 'Open workspace')}</Link>
-        const available = plan.id === 'business' || !!viewer.billing?.[billing]
+        // On Business there is nothing to switch to here: Pro would be a step down it does not need.
+        if (plan.id === 'free' || viewer.plan === 'business') return <Link to="/home" className={cls}>{t('nav.workspace', 'Open workspace')}</Link>
+        const available = !!viewer.billing?.[billing]
         return <div>
-          <button type="button" disabled={asked || busy || !available} className={`${cls} w-full cursor-pointer disabled:opacity-70 disabled:cursor-default`}
+          <button type="button" disabled={busy || !available} className={`${cls} w-full cursor-pointer disabled:opacity-70 disabled:cursor-default`}
             onClick={async () => {
               setBusy(true); setError('')
-              track('billing_option_clicked', { ...props, stage: plan.id === 'business' ? 'contact_requested' : 'checkout_attempt' })
+              track('billing_option_clicked', { ...props, stage: 'checkout_attempt' })
               try {
-                if (plan.id === 'business') { await upgrade({ data: { kind: 'plan', target: plan.id, source: 'pricing' } }); setAsked(true) }
-                else {
-                  const r = await checkout({ data: { plan: 'pro', yearly: billing === 'yearly', returnPath: `/pricing?billing=${billing}` } })
-                  track('billing_checkout_created', props)
-                  savePagePosition()
-                  location.href = r.url
-                }
+                const r = await checkout({ data: { plan: 'pro', yearly: billing === 'yearly', returnPath: `/pricing?billing=${billing}` } })
+                track('billing_checkout_created', props)
+                savePagePosition()
+                location.href = r.url
               } catch (e) {
                 track('billing_checkout_error', { ...props, error: e instanceof Error ? e.message : String(e) })
                 setError(e instanceof Error ? e.message : String(e))
               }
               finally { setBusy(false) }
             }}>
-            {busy ? t('billing.opening', 'Opening checkout…') : asked ? t('pricing.card.asked', 'Noted, we will be in touch') : !available ? t('billing.unavailable', 'Payments coming soon') : plan.id === 'business' ? t('billing.contact', 'Contact us') : `${t('pricing.card.choose', 'Choose')} ${plan.name}`}
+            {busy ? t('billing.opening', 'Opening checkout…') : !available ? t('billing.unavailable', 'Payments coming soon') : `${t('pricing.card.choose', 'Choose')} ${plan.name}`}
           </button>
           {error && <p role="alert" className="mt-2 text-[12px] text-red-500">{error}</p>}
         </div>

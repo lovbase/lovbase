@@ -29,10 +29,14 @@ export type PlanSpec = {
    * over a large file costs many. Raising this past what the price can pay for fails the budget test.
    */
   credits: number
-  projects: number
+  /** Null: as many as they like. An idle project costs its storage, which is counted on its own. */
+  projects: number | null
   storageMb: number
-  /** How many apps may stay published at once. Standing cost: hosting does not stop when they log off. */
-  publishedApps: number
+  /**
+   * How many apps may stay published at once. Null: as many as they like, their files counting
+   * towards storage. Free is capped to keep throwaway public pages in check.
+   */
+  publishedApps: number | null
   /**
    * What the account's apps may ask of their databases each month, through the public data API
    * (generated apps, share links, template endpoints, anything holding a workspace token).
@@ -76,7 +80,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
     price: 0,
     yearlyPrice: 0,
     credits: 30,
-    projects: 2,
+    projects: 10,
     storageMb: 200,
     publishedApps: 1,
     dataApi: { requests: 50_000, rowsRead: 20_000_000, rowsWritten: 50_000 },
@@ -90,7 +94,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
       '1 live app, 3 team sign-ins',
       'Import a CSV or Google Sheet',
       'Undo a change that went wrong',
-      '2 projects, 200 MB of data',
+      '10 projects, 200 MB of data',
       'Top up any time, no subscription needed',
     ],
   },
@@ -101,9 +105,9 @@ export const PLANS: Record<Plan, PlanSpec> = {
     price: 9,
     yearlyPrice: 8,
     credits: 600,
-    projects: 25,
+    projects: null,
     storageMb: 5000,
-    publishedApps: 25,
+    publishedApps: null,
     dataApi: { requests: 500_000, rowsRead: 100_000_000, rowsWritten: 200_000 },
     exports: true, priority: true,
     maxTier: 'advanced',
@@ -114,8 +118,9 @@ export const PLANS: Record<Plan, PlanSpec> = {
     features: [
       '600 credits a month',
       'The whole team signs in, never priced per seat',
-      '25 live apps, on a web address you choose',
-      '25 projects, 5 GB of data',
+      'Unlimited projects and live apps',
+      '5 GB of data and 500K requests, then pay as you go',
+      'Web addresses you choose',
       'Download your database and source code any time',
       'The most capable AI models, or bring your own key',
       'Priority building queue',
@@ -128,9 +133,9 @@ export const PLANS: Record<Plan, PlanSpec> = {
     price: 39,
     yearlyPrice: 35,
     credits: 2500,
-    projects: 200,
+    projects: null,
     storageMb: 20000,
-    publishedApps: 200,
+    publishedApps: null,
     dataApi: { requests: 2_000_000, rowsRead: 1_000_000_000, rowsWritten: 1_000_000 },
     exports: true, priority: true,
     maxTier: 'advanced',
@@ -140,7 +145,7 @@ export const PLANS: Record<Plan, PlanSpec> = {
     features: [
       '2,500 credits a month',
       'Everything in Pro',
-      '200 projects, 20 GB of data',
+      '20 GB of data included',
       'Four times the included app traffic',
       'Dedicated support',
     ],
@@ -148,6 +153,13 @@ export const PLANS: Record<Plan, PlanSpec> = {
 }
 
 export const PLAN_IDS: Plan[] = ['free', 'pro', 'business']
+
+/**
+ * What is on sale: one free plan, and one paid plan whose use past the included amounts is metered.
+ * Business is no longer offered, since metering does what a bigger plan was for. It stays in the
+ * table for accounts that were given it by hand.
+ */
+export const OFFERED_PLANS: Plan[] = ['free', 'pro']
 
 /**
  * Credits a free account receives once, the first time it is used: enough for a first app to be
@@ -162,7 +174,7 @@ export const planOf = (p?: string | null): PlanSpec => PLANS[(p as Plan) ?? 'fre
 // ── Credits ──
 // A credit is a fixed amount of underlying cost, and what a turn costs is measured rather than
 // declared — see core/src/billing.ts. These kinds are what the ledger groups by, not a price list.
-export const CREDIT_KINDS = ['message', 'build_app', 'composio', 'data_api'] as const
+export const CREDIT_KINDS = ['message', 'build_app', 'composio', 'data_api', 'storage'] as const
 export type CreditKind = (typeof CREDIT_KINDS)[number]
 
 // ── Top-ups ──
@@ -193,4 +205,5 @@ export const CREDIT_LABEL: Record<CreditKind, string> = {
   build_app: 'Generate interface',
   composio: 'Composio usage',
   data_api: 'App traffic past the allowance',
+  storage: 'Storage past the allowance',
 }

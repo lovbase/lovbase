@@ -18,6 +18,7 @@ import { AppsService } from './modules/apps/apps.service'
 import { InterestService } from './modules/interest/interest.service'
 import { LimitsService } from './modules/limits/limits.service'
 import { DataUsageService } from './modules/limits/data-usage.service'
+import { StorageUsageService } from './modules/limits/storage-usage.service'
 import { AppMembersService } from './modules/members/members.service'
 import { ExportsService } from './modules/entitlements/exports.service'
 import { LlmService } from './modules/llm/llm.service'
@@ -70,7 +71,7 @@ export const WEB_PROVIDERS: Token[] = [
   ConfigService, PoolCloser, SchemaService, EventsService, CryptoService, ProjectDbService, ProjectDataService,
   AccessService, AccountsService, SettingsService, UserSettingsService, TeamProfileService,
   ProjectsService, FoldersService, ConversationService, RunChunkStore, RunStreamService,
-  AppsService, InterestService, LimitsService, DataUsageService, AppMembersService,
+  AppsService, InterestService, LimitsService, DataUsageService, StorageUsageService, AppMembersService,
   ExportsService, LlmService,
   RowsService, SandboxService, SandboxLeaseService, CreditsService,
   StorageReconciler, StorageService, AttachmentsService, AvatarsService, CoversService,

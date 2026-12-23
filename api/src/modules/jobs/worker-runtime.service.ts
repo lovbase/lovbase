@@ -1,3 +1,4 @@
+import { StorageUsageService } from '../limits/storage-usage.service'
 import { StorageReconciler } from '../storage/storage-reconciler.service'
 import { GenerationService } from '../agent/generation.service'
 import { AppOperationsService } from '../development/app-operations.service'
@@ -72,6 +73,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     private readonly storageReconciler: StorageReconciler,
     private readonly billing: BillingService,
     private readonly refunds: RefundsService,
+    private readonly storageUsage: StorageUsageService,
     @Optional() @Inject(CLOUDFLARE) private readonly cf?: CloudflareBindings,
   ) {}
 
@@ -133,6 +135,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     await each('container.reap', () => this.reapLeases())
     await each('scheduled', () => this.runDue())
     await each('entitlements.reconcile', () => this.entitlements())
+    await each('storage.measure', () => this.storageUsage.measure(new Date(scheduledTime)))
     if (new Date(scheduledTime).getUTCMinutes() % 5 === 0) await each('storage.reconcile', () => this.storageReconciler.reconcile())
   }
 

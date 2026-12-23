@@ -45,4 +45,10 @@ export const entitlementsSchema = [
     updated_at ${CREATED}, PRIMARY KEY (user_id, period))`,
   // Credits already charged for this month's use past the allowance.
   `ALTER TABLE lb_data_usage ADD COLUMN billed_credits INTEGER NOT NULL DEFAULT 0`,
+  // Storage past a paid plan's included amount: MB over, summed once a day. One row per account per
+  // calendar month (UTC); `sampled_on` is the last day counted.
+  `CREATE TABLE IF NOT EXISTS lb_storage_usage (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, period TEXT NOT NULL,
+    mb_days REAL NOT NULL DEFAULT 0, sampled_on TEXT NOT NULL, billed_credits INTEGER NOT NULL DEFAULT 0,
+    updated_at ${CREATED}, PRIMARY KEY (user_id, period))`,
 ]

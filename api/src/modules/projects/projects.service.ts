@@ -55,7 +55,8 @@ export class ProjectsService {
       await client.query('BEGIN')
       const account = await client.query('SELECT * FROM "user" WHERE id=$1', [ownerId])
       const count = await client.query('SELECT count(*) n FROM lb_projects WHERE owner_id=$1', [ownerId])
-      if (count.rows[0].n >= planOf(effectivePlan(account.rows[0] ?? { plan: 'free' })).projects) throw new PlanLimit('Project limit reached')
+      const cap = planOf(effectivePlan(account.rows[0] ?? { plan: 'free' })).projects
+      if (cap !== null && count.rows[0].n >= cap) throw new PlanLimit('Project limit reached')
       await this.limits.lock(client,ownerId)
       await this.limits.assertAccount(ownerId,client)
       const r = await client.query(

@@ -1,4 +1,4 @@
-import { UpgradeButton, useUpgrade } from './UpgradeButton'
+import { UpgradeButton, canUpgradeFrom, useUpgrade } from './UpgradeButton'
 import { useEffect, useState, type ReactNode } from 'react'
 import { writeLayout } from '../lib/layout-prefs'
 import { Avatar } from './Avatar'
@@ -60,7 +60,7 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
   projects: SidebarProject[]
   folders: SidebarFolder[]
   used: number
-  limit: number
+  limit: number | null
   active: 'home' | 'projects' | 'settings' | 'admin'
   view?: View
   onProject?: boolean
@@ -93,7 +93,9 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
   // The sidebar renders on every signed-in page, so it is where the session becomes a person.
   useEffect(() => { identify({ id: user.email, email: user.email, plan: user.plan, isAdmin: user.isAdmin }) }, [user.email, user.plan])
   const planName = planOf(user.plan).name
-  const canUpgrade = user.plan !== 'business'
+  const canUpgrade = canUpgradeFrom(user.plan)
+  // "3/10 projects", or just "3 projects" on a plan that does not count them.
+  const usedOf = limit === null ? String(used) : `${used}/${limit}`
   const upgrade = useUpgrade(user.plan ?? 'free')
   const createF = useServerFn(folderCreate)
   const renameF = useServerFn(folderRename)
@@ -265,7 +267,7 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
           <button onClick={() => setMeter(false)} title={t('nav.meterShow', 'Show plan and credits')}
             className="w-full h-9 flex items-center gap-2.5 px-2.5 rounded-lg text-[13px] text-fg-mid hover:text-fg hover:bg-panel-2 transition-colors cursor-pointer whitespace-nowrap">
             <Sparkles className="size-4 shrink-0" />
-            <span className="flex-1 text-left truncate">{credits ? t('nav.creditsLeft', '{n} credits left').replace('{n}', String(credits.left)) : `${planName} · ${used}/${limit}`}</span>
+            <span className="flex-1 text-left truncate">{credits ? t('nav.creditsLeft', '{n} credits left').replace('{n}', String(credits.left)) : `${planName} · ${usedOf} ${t('nav.projectsUnit', 'projects')}`}</span>
             <ChevronRight className="size-3.5 -rotate-90 text-fg-dim" />
           </button>
         </Fold>
@@ -278,7 +280,7 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
             {credits ? <CreditMeter credits={credits} t={t} /> : (
               <div className="flex items-center gap-2">
                 <span className="size-7 rounded-md bg-panel-2 text-fg grid place-items-center shrink-0"><Sparkles className="size-4" /></span>
-                <div className="min-w-0"><p className="text-[13px] font-medium leading-tight">{planName}</p><p className="text-[11.5px] text-fg-dim">{used}/{limit} {t('nav.projectsUnit', 'projects')}</p></div>
+                <div className="min-w-0"><p className="text-[13px] font-medium leading-tight">{planName}</p><p className="text-[11.5px] text-fg-dim">{usedOf} {t('nav.projectsUnit', 'projects')}</p></div>
               </div>
             )}
             {canUpgrade
@@ -299,7 +301,7 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
             <Avatar src={user.image} seed={user.email} name={user.name || user.email} size={24} />
             <span className={`flex-1 min-w-0 ${open ? '' : 'hidden'} ${fade}`}>
               <span className="block text-[13px] font-medium truncate leading-tight">{t('nav.ownersLovbase', "{name}'s Lovbase").replace('{name}', user.name || user.email)}</span>
-              <span className="block text-[11px] text-fg-dim leading-tight">{planName} · {used}/{limit} {t('nav.projectsUnit', 'projects')}</span>
+              <span className="block text-[11px] text-fg-dim leading-tight">{planName} · {usedOf} {t('nav.projectsUnit', 'projects')}</span>
             </span>
             <ChevronsUpDown className={`size-4 text-fg-dim shrink-0 ${open ? '' : 'hidden'} ${fade}`} />
           </DropdownMenuTrigger>
@@ -313,10 +315,10 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
                   <span className="block text-[11.5px] text-fg-dim font-normal leading-tight mt-0.5">{t('nav.planMember', '{plan} · 1 member').replace('{plan}', planName)}</span>
                 </span>
               </DropdownMenuLabel>
-              <div className="px-2 pb-2">
+              {limit !== null && <div className="px-2 pb-2">
                 <div className="flex items-center justify-between text-[11.5px] mb-1.5"><span className="text-fg-mid">{t('account.projectQuota', 'Project quota')}</span><span className="text-fg-dim tabular-nums">{used} / {limit}</span></div>
                 <div className="h-1 rounded-full bg-panel-2 overflow-hidden"><div className="h-full bg-fg rounded-full" style={{ width: `${Math.min(100, (used / Math.max(1, limit)) * 100)}%` }} /></div>
-              </div>
+              </div>}
             </DropdownMenuGroup>
             <DropdownMenuSeparator className="my-1" />
             <DropdownMenuItem onClick={() => openSettings('account')} className={MENU_ITEM}><User /> {t('nav.settingsDialog', 'Settings')}</DropdownMenuItem>

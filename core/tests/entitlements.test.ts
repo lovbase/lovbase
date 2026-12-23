@@ -6,7 +6,7 @@ describe('plan entitlements and payment return paths', () => {
   test('Free and Pro benefits have one authoritative definition', () => {
     expect(PLANS.free).toMatchObject({
       credits: 30,
-      projects: 2,
+      projects: 10,
       storageMb: 200,
       publishedApps: 1,
       exports: false,
@@ -14,9 +14,9 @@ describe('plan entitlements and payment return paths', () => {
     })
     expect(PLANS.pro).toMatchObject({
       credits: 600,
-      projects: 25,
+      projects: null,
       storageMb: 5000,
-      publishedApps: 25,
+      publishedApps: null,
       exports: true,
       priority: true,
     })

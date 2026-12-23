@@ -1,6 +1,6 @@
 # Stripe Live cutover
 
-Prices: Pro $9/month or $96/year; credit packs 1,000/$10, 2,500/$25, 10,000/$100. Business remains registration only. Tax and initiation of money refunds are handled manually; Stripe Tax is not enabled. Refund results automatically reconcile credits and Pro after the refund worker release and webhook event list are deployed; see [refund operations](stripe-refunds.md).
+Prices: Pro $9/month or $96/year; credit packs 1,000/$10, 2,500/$25, 10,000/$100. Business is no longer offered. Tax and initiation of money refunds are handled manually; Stripe Tax is not enabled. Refund results automatically reconcile credits and Pro after the refund worker release and webhook event list are deployed; see [refund operations](stripe-refunds.md).
 
 ## Changing prices
 

@@ -1,5 +1,6 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
+import { PLANS } from '@lovbase/core/plans'
 import { localPool } from '@lovbase/core/platformdb/local'
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
@@ -80,14 +81,14 @@ describe('template projects on the platform database + per-project SQLite', () =
   test('blank and template creation share the plan quota lock', async () => {
     const userId = await user('free')
     const attempts = await Promise.allSettled(
-      Array.from({ length: 6 }, (_, i) =>
+      Array.from({ length: PLANS.free.projects! + 2 }, (_, i) =>
         i % 2
           ? service.create(userId, { templateId: 'inventory', version: 1, name: 'Limit', locale: 'en', requestId: randomUUID() })
           : projects.create(userId).then((p) => ({ projectId: p.id, appId: p.id })),
       ),
     )
     for (const r of attempts) if (r.status === 'fulfilled') projectIds.add(r.value.projectId)
-    expect(attempts.filter((r) => r.status === 'fulfilled')).toHaveLength(2)
+    expect(attempts.filter((r) => r.status === 'fulfilled')).toHaveLength(PLANS.free.projects!)
   })
 
   test('a failed install leaves no project, source or database behind', async () => {

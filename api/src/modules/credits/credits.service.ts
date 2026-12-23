@@ -141,15 +141,16 @@ export class CreditsService {
     this.welcomed.add(userId)
   }
 
-  async balanceOf(userId: string): Promise<Balance> {
+  /** Pass `db` from inside a transaction: the platform database runs one at a time, so the pool would wait for it forever. */
+  async balanceOf(userId: string, db: Queryable = this.pool): Promise<Balance> {
     await this.schema.ready()
-    const u = await this.pool.query(`SELECT plan, period_start, credits_bonus, credit_debt, paid_credit_locked,
+    const u = await db.query(`SELECT plan, period_start, credits_bonus, credit_debt, paid_credit_locked,
       stripe_subscription_id, stripe_paid_start, stripe_paid_until, stripe_interval,
       (SELECT coalesce(sum(remaining),0) FROM lb_wallet_lots WHERE user_id=$1 AND source='purchase') AS paid_remaining
       FROM "user" WHERE id = $1`, [userId])
     const row = u.rows[0] ?? { plan: 'free', period_start: null, credits_bonus: 0 }
     const { start, end } = periodOf(row)
-    const spent = await this.pool.query(
+    const spent = await db.query(
       `SELECT coalesce(sum(credits), 0) AS used FROM lb_credits WHERE user_id = $1 AND created_at >= $2`,
       [userId, start.toISOString()])
     const included = planOf(effectivePlan(row)).credits

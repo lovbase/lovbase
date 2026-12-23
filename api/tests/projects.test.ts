@@ -1,5 +1,6 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { PLANS } from '@lovbase/core/plans'
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -70,8 +71,8 @@ describe('projects on the platform database', () => {
 
   test('the plan caps project creation, even when requests race', async () => {
     const owner = await user('free')
-    const results = await Promise.allSettled(Array.from({ length: 4 }, () => projects.create(owner)))
-    expect(results.filter((r) => r.status === 'fulfilled').length).toBeLessThan(4)
+    const results = await Promise.allSettled(Array.from({ length: PLANS.free.projects! + 2 }, () => projects.create(owner)))
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(PLANS.free.projects!)
     expect(results.some((r) => r.status === 'rejected' && String(r.reason).includes('Project limit'))).toBe(true)
   })
 

@@ -1,4 +1,4 @@
-import { Injectable } from '../../di'
+import { Injectable, Optional } from '../../di'
 import { randomUUID } from 'node:crypto'
 import { effectivePlan } from '@lovbase/core/billing'
 import { planOf } from '@lovbase/core/plans'
@@ -6,6 +6,7 @@ import { ConfigService } from '../../config/config.service'
 import { InjectPool, type Pool, type PoolClient, type Queryable } from '../../database/pool.provider'
 import { bool, NOW, nowPlus } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
+import { CreditsService } from '../credits/credits.service'
 import { QuotaExceeded, PlanLimit, NotFound, Forbidden, DomainError } from '../../common/errors'
 
 type Db = Queryable
@@ -28,6 +29,7 @@ export class LimitsService {
     @InjectPool() private readonly pool: Pool,
     private readonly cfg: ConfigService,
     private readonly schema: SchemaService,
+    @Optional() private readonly credits?: CreditsService,
   ) {}
   get ratePerMin() {
     return this.cfg.env.WS_RATE_PER_MIN
@@ -117,10 +119,14 @@ export class LimitsService {
   async assertAccount(userId: string, db: Db = this.pool, extra = 0) {
     await this.assertStorageReady(db)
     const u = await this.usage(userId, db)
-    if (u.projects > u.projectLimit)
+    if (u.projectLimit !== null && u.projects > u.projectLimit)
       throw new PlanLimit('Project limit exceeded. Delete projects or upgrade before making further changes.')
-    if (u.used + u.reserved + extra > u.limit)
-      throw new QuotaExceeded('Account storage quota reached. Delete data or upgrade.')
+    if (u.used + u.reserved + extra <= u.limit) return
+    if (u.plan === 'free') throw new QuotaExceeded('Account storage quota reached. Delete data or upgrade.')
+    // A paid plan keeps going past what it includes: the excess is metered daily (StorageUsageService)
+    // and paid in credits. Only new data stops when they run out; nothing stored is ever removed.
+    if (!this.credits || (await this.credits.balanceOf(userId, db)).left <= 0)
+      throw new QuotaExceeded('Account storage quota reached and no credits are left to go past it. Add credits or delete data.')
   }
   private async assertStorageReady(db: Db) {
     if (!this.cfg.isProduction) return
@@ -189,7 +195,7 @@ export class LimitsService {
         [userId, appId],
       )
       const app = await db.query('SELECT published_at FROM lb_apps WHERE id=$1', [appId])
-      if (r.rows[0].n > p.publishedApps || (!app.rows[0]?.published_at && r.rows[0].n + n.rows[0].n >= p.publishedApps))
+      if (p.publishedApps !== null && (r.rows[0].n > p.publishedApps || (!app.rows[0]?.published_at && r.rows[0].n + n.rows[0].n >= p.publishedApps)))
         throw new PlanLimit('Published app limit reached')
       await db.query(
         `INSERT INTO lb_publish_reservations(app_id,user_id,expires_at) VALUES($1,$2,${nowPlus('+1 hour')})
