@@ -17,6 +17,8 @@ export type ProjectStart = {
   projectId: string
   prompt: string
   files: FileUIPart[]
+  /** When it was sent, so the clock under the message runs from the click. */
+  since: number
   state: Awaited<ReturnType<typeof getProjectState>>
   /** The sidebar, as the home page already had it — the new project is added on the way. */
   shell: Awaited<ReturnType<typeof getProjects>>

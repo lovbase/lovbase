@@ -19,6 +19,7 @@ import { useT } from '../lib/i18n'
 import { useDialogs } from './Dialogs'
 import { chatErrorKind } from '../lib/chat-recovery'
 import type { AppSketch } from '../lib/sketch'
+import { PANES, type Pane } from '../lib/panes'
 import { Loading } from './ui/loading'
 
 // Loaded when first shown, not with the page. The code pane carries CodeMirror and five language
@@ -29,13 +30,9 @@ const CodePane = lazy(() => import('./CodePane').then((m) => ({ default: m.CodeP
 const AnalyticsPane = lazy(() => import('./AnalyticsPane').then((m) => ({ default: m.AnalyticsPane })))
 
 type State = Awaited<ReturnType<typeof getProjectState>>
-export type Pane = 'preview' | 'database' | 'code' | 'analytics'
+export type { Pane } from '../lib/panes'
 /** A request from the chat to show something on the right (Manus-style "look at the computer"). `n` makes repeats distinct. */
 export type Focus = { pane: Pane; file?: string; n: number }
-const PANES: { value: Pane; label: string; key: string }[] = [
-  { value: 'preview', label: 'Preview', key: 'pane.preview' }, { value: 'database', label: 'Database', key: 'pane.database' },
-  { value: 'code', label: 'Code', key: 'pane.code' }, { value: 'analytics', label: 'Analytics', key: 'pane.analytics' },
-]
 
 // Creating extra apps is not offered here. Each app gets its own sandbox container — the runner
 // addresses them by appId and the workspace inside is a single fixed path — while the container
