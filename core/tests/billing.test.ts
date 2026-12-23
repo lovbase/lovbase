@@ -7,10 +7,30 @@ import {
   budgetReport, containerCostUsd, creditsForContainer, creditsForTokens,
   maxCreditsFor, maxPackCreditsFor, packBudgetError, packMargin, packReport,
   CREDIT_COST_USD, MAX_MARGIN, MIN_MARGIN, SERVICE_MARGIN, dataApiOverageCredits, packCogsUsd,
-  planBudgetError, planMargin, rateFor, storageOverageCredits, STORAGE_MONTH_DAYS, tokenCostUsd, USAGE_PRICES, walletSpend,
+  planBudgetError, planMargin, rateFor, storageOverageCredits, STORAGE_MONTH_DAYS, tokenCostUsd, USAGE_PRICES, usd, walletSpend,
 } from '../src/billing'
 
 const planIds = Object.keys(PLANS) as Plan[]
+
+describe('usage past the plan', () => {
+  test('credits read as the money they are', () => {
+    expect([600, 7, 0, 30, 2050, 100_000, -5].map(usd)).toEqual(['$6', '$0.07', '$0', '$0.30', '$20.50', '$1,000', '-$0.05'])
+  })
+
+  test('the published prices are what the meter charges', () => {
+    const none = { requests: 0, rowsRead: 0, rowsWritten: 0 }
+    const m = 1_000_000
+    expect(dataApiOverageCredits({ ...none, requests: 100 * m }, none)).toBe(Math.round(USAGE_PRICES.requestsPerM * 100 * 100))
+    expect(dataApiOverageCredits({ ...none, rowsWritten: 100 * m }, none)).toBe(Math.round(USAGE_PRICES.rowsWrittenPerM * 100 * 100))
+    expect(dataApiOverageCredits({ ...none, rowsRead: 100_000 * m }, none)).toBe(Math.round(USAGE_PRICES.rowsReadPerB * 100 * 100))
+    expect(storageOverageCredits(100 * 1024 * STORAGE_MONTH_DAYS)).toBe(Math.round(USAGE_PRICES.storageGbMonth * 100 * 100))
+  })
+
+  test('the plan copy says what the plan table says', () => {
+    expect(PLANS.free.features[0]).toBe(`${usd(PLANS.free.credits)} of usage a month, plus ${usd(FREE_WELCOME_CREDITS)} once to build your first app`)
+    expect(PLANS.pro.features[0]).toBe(`${usd(PLANS.pro.credits)} of usage included every month`)
+  })
+})
 
 describe('monthly credit periods stay anchored through short months', () => {
   test('Jan 31 clamps to February and returns to March 31 without drift', () => {

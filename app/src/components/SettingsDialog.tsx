@@ -3,14 +3,14 @@ import { Link } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { Cpu, CreditCard, Link2, SlidersHorizontal, User, Users, X } from 'lucide-react'
-import { accountStorage, billingPortal, buyCredits, getSettings, myCredits } from '../functions'
-import { USAGE_PRICES } from '@lovbase/core/billing'
-import { CREDIT_PACKS, planOf, type CreditPack } from '@lovbase/core/plans'
+import { accountStorage, billingPortal, getSettings, myCredits, setSpendLimit } from '../functions'
+import { usd, USAGE_PRICES } from '@lovbase/core/billing'
+import { OVERAGE_APP_RESERVE, OVERAGE_LIMITS, OVERAGE_MIN_INVOICE, planOf } from '@lovbase/core/plans'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useT } from '../lib/i18n'
 import { useDialogs } from './Dialogs'
 import { track } from '../lib/posthog'
-import { savePagePosition } from '../lib/page-navigation'
 import { AvatarPicker } from './AvatarPicker'
 import { NotificationSettings } from './BuildNotifications'
 import { ThemeChoice } from './ThemeChoice'
@@ -83,7 +83,7 @@ export function SettingsDialog({ used, limit }: { used: number; limit: number | 
     { id: 'account', label: t('settings.tab.account', 'Account'), icon: <User /> },
     { id: 'team', label: t('settings.tab.team', 'Your team'), icon: <Users /> },
     { id: 'preferences', label: t('settings.tab.preferences', 'Preferences'), icon: <SlidersHorizontal /> },
-    { id: 'billing', label: t('settings.tab.billing', 'Plan & credits'), icon: <CreditCard /> },
+    { id: 'billing', label: t('settings.tab.billing', 'Plan & usage'), icon: <CreditCard /> },
     { id: 'model', label: t('settings.tab.model', 'Model'), icon: <Cpu /> },
     { id: 'integrations', label: t('settings.tab.integrations', 'Integrations'), icon: <Link2 /> },
   ]
@@ -167,104 +167,84 @@ const DATA_API_ROWS = [
   { key: 'rowsRead', label: 'dataApi.rowsRead', fallback: 'Rows read' },
 ] as const
 
-function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => void; close: () => void }) {
+/** What each kind of charge is called. Anything not listed is a turn in the chat. */
+const kindLabel = (t: ReturnType<typeof useT>, kind: string) =>
+  kind === 'build_app' ? t('account.kind.build', 'Interface builds')
+  : kind === 'composio' ? t('account.kind.composio', 'Composio usage')
+  : kind === 'data_api' ? t('account.kind.dataApi', 'App traffic')
+  : kind === 'storage' ? t('account.kind.storage', 'Storage')
+  : t('account.kind.chat', 'Chat')
+
+function Bar({ pct }: { pct: number }) {
+  return <div className="h-1.5 rounded-full bg-panel-2 overflow-hidden"><div className="h-full bg-fg transition-[width]" style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} /></div>
+}
+
+function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => Promise<void>; close: () => void }) {
   const t = useT()
   const dialogs = useDialogs()
   const portal = useServerFn(billingPortal)
-  const buy = useServerFn(buyCredits)
-  const [busy, setBusy] = useState(false)
   const { balance: b, rows, grants, billing, subscription } = data.credits
   const user = data.llm.user
   const spec = planOf(user.plan)
   const paid = user.plan !== 'free'
-  // The bar is the allowance, the part that resets. Wallet credits are a separate number beside
-  // it: drawing them into the same bar would say they expire with the period.
-  const pct = b.included ? Math.min(100, Math.round(((b.included - b.includedLeft) / b.included) * 100)) : 100
-  const byKind = rows.reduce<Record<string, { credits: number; turns: number }>>((acc, r) => {
-    const k = acc[r.kind] ?? { credits: 0, turns: 0 }
-    acc[r.kind] = { credits: k.credits + r.credits, turns: k.turns + r.turns }
-    return acc
-  }, {})
+  const byKind = rows.reduce<Record<string, number>>((acc, r) => ({ ...acc, [r.kind]: (acc[r.kind] ?? 0) + r.credits }), {})
   const fail = (e: unknown) => dialogs.alert({ title: t('dialog.error', 'Something went wrong'), description: e instanceof Error ? e.message : String(e) })
-
-  async function buyPack(pack: CreditPack['id']) {
-    setBusy(true)
-    const product = CREDIT_PACKS.find((p) => p.id === pack)
-    const props = { purchase_type: 'credit_pack', product: pack, credits: product?.credits, price: product?.price, source: 'settings' }
-    track('billing_option_clicked', { ...props, stage: 'checkout_attempt' })
-    try {
-      const r = await buy({ data: { pack } })
-      track('billing_checkout_created', props)
-      savePagePosition()
-      location.href = r.url
-    } catch (e) { track('billing_checkout_error', { ...props, error: e instanceof Error ? e.message : String(e) }); fail(e) }
-    finally { setBusy(false); onChange() }
-  }
+  const openPortal = () => portal().then((r) => { location.href = r.url }).catch(fail)
+  const included = t('account.includedPerMonth', '{n} of usage a month').replace('{n}', usd(spec.credits))
 
   return (
     <>
       <Group title={t('settings.plan', 'Plan')}>
         <Item title={<span className="font-medium">{spec.name}</span>}
           hint={paid
-            ? <>${subscription.interval === 'year' ? spec.yearlyPrice * 12 : spec.price}{subscription.interval === 'year' ? t('billing.perYear', '/year') : t('account.perMonth', '/mo')} · {t('account.creditsPerMonth', '{n} credits a month').replace('{n}', String(spec.credits))}
+            ? <>${subscription.interval === 'year' ? spec.yearlyPrice * 12 : spec.price}{subscription.interval === 'year' ? t('billing.perYear', '/year') : t('account.perMonth', '/mo')} · {included}
               {subscription.paidUntil && <> · {subscription.cancelAtPeriodEnd || subscription.status === 'canceled' ? t('billing.endsOn', 'Available until') : t('billing.paidUntil', 'Paid through')} {subscription.paidUntil.slice(0, 10)}</>}</>
-            : t('account.creditsPerMonth', '{n} credits a month').replace('{n}', String(spec.credits))}>
+            : <>{included} · {t('account.freeNeverBills', 'never a bill')}</>}>
           <span className="flex items-center gap-4">
             <Link to="/pricing" onClick={close} className="text-[13px] text-fg-mid hover:text-fg">{t('account.comparePlans', 'Compare plans')}</Link>
             {billing.enabled && subscription.hasCustomer
-              ? <Button variant="outline" size="sm" onClick={() => portal().then((r) => { location.href = r.url }).catch(fail)}>{t('account.manage', 'Manage subscription')}</Button>
+              ? <Button variant="outline" size="sm" onClick={openPortal}>{t('account.manage', 'Manage subscription')}</Button>
               : <UpgradeButton plan={user.plan} source="settings" className="inline-flex items-center h-8 px-3.5 rounded-lg bg-accent text-on-accent text-[13px] font-medium">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton>}
           </span>
         </Item>
         {['past_due', 'unpaid'].includes(subscription.status ?? '') && <p className="py-3 text-[13px] text-red-500">{t('billing.pastDue', 'Renewal payment failed. Update your payment method to continue.')}</p>}
       </Group>
 
-      <Group title={t('account.credits', 'Credits this period')}>
+      <Group title={t('account.usage', 'Included usage')}>
         <div className="py-4 space-y-3">
-          <div className="flex items-baseline justify-between">
-            <p className="tabular-nums"><span className="text-[24px] font-semibold tracking-tight">{b.left}</span><span className="text-[13px] text-fg-dim"> {t('account.left', 'Left')}</span></p>
+          <div className="flex items-baseline justify-between gap-4">
+            <p className="tabular-nums"><span className="text-[24px] font-semibold tracking-tight">{usd(b.includedLeft)}</span><span className="text-[13px] text-fg-dim"> {t('account.leftOf', 'left of {n}').replace('{n}', usd(b.included))}</span></p>
             <p className="text-[13px] text-fg-dim tabular-nums">{t('account.resetsOn', 'Resets on')} {new Date(b.periodEnd).toISOString().slice(0, 10)}</p>
           </div>
-          <div className="h-1.5 rounded-full bg-panel-2 overflow-hidden"><div className="h-full bg-fg transition-[width]" style={{ width: `${pct}%` }} /></div>
-          <p className="text-[13px] text-fg-dim tabular-nums">
-            {t('account.planLeft', 'Plan remaining')} {b.includedLeft} / {b.included}
-            {b.bonus > 0 && <> · {t('account.wallet', 'Wallet')} {b.bonus}</>}
-            {Object.entries(byKind).map(([k, v]) => (
-              <span key={k}> · {k === 'build_app' ? t('account.kind.build', 'Interface builds') : k === 'composio' ? t('account.kind.composio', 'Composio usage') : k === 'data_api' ? t('account.kind.dataApi', 'App traffic') : k === 'storage' ? t('account.kind.storage', 'Extra storage') : t('account.kind.chat', 'Chat')} {v.credits}</span>
-            ))}
-          </p>
-          {b.debt > 0 && <output className="block text-[13px] text-amber-600 dark:text-amber-400">
-            {t('refund.accountDebt', 'Refund debt: {debt} credits. {locked} purchased credits are frozen. New purchases first settle this debt; gifted credits remain available.').replace('{debt}', String(b.debt)).replace('{locked}', String(b.lockedPurchased))}
-          </output>}
+          <Bar pct={b.included ? ((b.included - b.includedLeft) / b.included) * 100 : 100} />
+          {Object.keys(byKind).length > 0 && <p className="text-[13px] text-fg-dim tabular-nums">
+            {t('account.last30', 'Last 30 days')}: {Object.entries(byKind).map(([k, n]) => `${kindLabel(t, k)} ${usd(n)}`).join(' · ')}
+          </p>}
         </div>
       </Group>
 
-      {/* Top-ups sit apart from the plan: needing more credits this month is a different problem
-          from needing a bigger plan. */}
-      <Group title={t('account.packs.title', 'Buy credits')}>
-        {CREDIT_PACKS.map((p) => (
-          <Item key={p.id} title={<span className="tabular-nums">{p.credits.toLocaleString('en-US')} {t('account.creditsUnit', 'credits')}</span>} hint={<span className="tabular-nums">${p.price}</span>}>
-            <Button variant="outline" size="sm" onClick={() => buyPack(p.id)} disabled={busy || !billing.packs.includes(p.id)}>
-              {!billing.packs.includes(p.id) ? t('billing.unavailable', 'Payments coming soon') : t('account.buy', 'Buy')}
-            </Button>
-          </Item>
-        ))}
-        <p className="py-3 text-[13px] text-fg-dim">{t('settings.packsNote', 'Bought credits never expire and are used after the monthly allowance.')}</p>
+      {b.overage.available && <SpendLimit overage={b.overage} included={b.included} yearly={subscription.interval === 'year'} onChange={onChange} onPortal={openPortal} />}
+
+      {/* Balance bought while packs were sold, and what we have given. It is spent before anything is billed. */}
+      {(b.bonus > 0 || b.debt > 0 || grants.length > 0) && <Group title={t('account.prepaid', 'Prepaid balance')}>
+        <Item title={<span className="tabular-nums">{usd(b.bonus)}</span>} hint={t('account.prepaidNote', 'Never expires. Used after the included usage and before anything is billed.')} />
+        {b.debt > 0 && <output className="block py-3 text-[13px] text-amber-600 dark:text-amber-400">
+          {t('refund.accountDebt', 'Refund debt: {debt}. {locked} of your prepaid balance is frozen until it is settled; write to us through Feedback. Gifted balance remains available.').replace('{debt}', usd(b.debt)).replace('{locked}', usd(b.lockedPurchased))}
+        </output>}
         {grants.map((g) => (
           <p key={`${g.createdAt}-${g.credits}`} className="py-2.5 text-[13px] text-fg-dim tabular-nums">
-            {new Date(g.createdAt).toISOString().slice(0, 10)} · {g.source === 'purchase' ? t('account.buy', 'Buy') : t('account.granted', 'Granted')} {g.credits} {t('account.creditsUnit', 'credits')}
-            {g.amountUsd > 0 && ` · $${g.amountUsd}`}
+            {new Date(g.createdAt).toISOString().slice(0, 10)} · {g.source === 'purchase' ? t('account.bought', 'Bought') : t('account.granted', 'Granted')} {usd(g.credits)}
           </p>
         ))}
-      </Group>
+      </Group>}
 
       <Group title={t('storage.title', 'Account storage')}>
         <div className="py-4 space-y-3">
           <p className="text-[14px] tabular-nums">{mb(data.storage.used)} MB <span className="text-fg-dim">/ {(data.storage.limit / 1024 / 1024).toFixed(0)} MB</span></p>
-          <div className="h-1.5 rounded-full bg-panel-2 overflow-hidden"><div className="h-full bg-fg" style={{ width: `${Math.min(100, (data.storage.used / Math.max(1, data.storage.limit)) * 100)}%` }} /></div>
+          <Bar pct={(data.storage.used / Math.max(1, data.storage.limit)) * 100} />
           <p className="text-[13px] text-fg-dim">{user.plan === 'free'
             ? t('storage.note.free', 'At the limit, new data is refused and nothing is deleted. Pro includes {n}.').replace('{n}', fmtStorage(planOf('pro').storageMb))
-            : t('storage.note.paid', 'Past the included amount you can keep adding data for ${price} per GB a month, taken from your credits. If credits run out, new data waits and nothing is deleted.').replace('{price}', USAGE_PRICES.storageGbMonth.toFixed(2))}</p>
+            : t('storage.note.paid', 'Past the included amount you can keep adding data for ${price} per GB a month, counted as usage. With no usage left to spend, new data waits and nothing is deleted.').replace('{price}', USAGE_PRICES.storageGbMonth.toFixed(2))}</p>
         </div>
       </Group>
 
@@ -277,15 +257,67 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => v
                 <span>{t(label, fallback)}</span>
                 <span className="tabular-nums text-fg-dim">{fmtCount(used[key])} / {fmtCount(allowed[key])}</span>
               </p>
-              <div className="h-1.5 rounded-full bg-panel-2 overflow-hidden"><div className="h-full bg-fg" style={{ width: `${Math.min(100, (used[key] / Math.max(1, allowed[key])) * 100)}%` }} /></div>
+              <Bar pct={(used[key] / Math.max(1, allowed[key])) * 100} />
             </div>
           )
         })}
         <p className="py-3 text-[13px] text-fg-dim">
-          {t('dataApi.note', 'Calls your apps, share links and outside agents make to their databases. Building with the agent does not count. Past the allowance your apps keep running and use credits; they pause only if the credits run out.')}
+          {t('dataApi.note', 'Calls your apps, share links and outside agents make to their databases. Building with the agent does not count. Past the allowance your apps keep running and the rest counts as usage; they pause only when there is none left to spend.')}
         </p>
       </Group>
     </>
+  )
+}
+
+/** Usage past the plan: how much of it there is this month, and the most the owner will pay for. */
+function SpendLimit({ overage, included, yearly, onChange, onPortal }: {
+  overage: Data['credits']['balance']['overage']; included: number; yearly: boolean; onChange: () => Promise<void>; onPortal: () => void
+}) {
+  const t = useT()
+  const dialogs = useDialogs()
+  const save = useServerFn(setSpendLimit)
+  const [busy, setBusy] = useState(false)
+  const name = (limit: number) => limit ? t('billing.limitPerMonth', '{n} a month').replace('{n}', usd(limit)) : t('billing.limitOff', 'Off')
+
+  async function choose(limit: number | null) {
+    if (limit === null || limit === overage.limit) return
+    setBusy(true)
+    try {
+      await save({ data: { limit } })
+      track('spend_limit_changed', { from: overage.limit, to: limit })
+      await onChange()
+    } catch (e) {
+      void dialogs.alert({ title: t('dialog.error', 'Something went wrong'), description: e instanceof Error ? e.message : String(e) })
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <Group title={t('billing.past', 'Usage past the plan')}>
+      <Item title={t('billing.limit', 'Spending limit')}
+        hint={overage.limit
+          ? t('billing.limitHint', 'Past the included {included} you pay for what you use, up to this. Building stops there. Published apps may use up to {reserve} more, so your team is not cut off.').replace('{included}', usd(included)).replace('{reserve}', usd(OVERAGE_APP_RESERVE))
+          : t('billing.limitOffHint', 'Nothing more is billed past the plan. Building stops when the included usage is gone, and so do apps past their monthly traffic.')}>
+        <Select value={overage.limit} disabled={busy} onValueChange={choose}>
+          <SelectTrigger aria-label={t('billing.limit', 'Spending limit')} className="min-w-36 border-edge bg-panel">
+            <SelectValue>{(value: number) => name(value)}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {OVERAGE_LIMITS.map((limit) => <SelectItem key={limit} value={limit}>{name(limit)}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </Item>
+      {(overage.limit > 0 || overage.used > 0) && <div className="py-4 space-y-3">
+        <p className="text-[14px] tabular-nums">{usd(overage.used)} <span className="text-fg-dim">{overage.limit > 0 && `/ ${usd(overage.limit)} `}{t('billing.soFar', 'so far this month')}</span></p>
+        <Bar pct={overage.limit ? (overage.used / overage.limit) * 100 : 100} />
+        <p className="text-[13px] text-fg-dim">{yearly
+          ? t('billing.whenYearly', 'Billed to your card after the month ends, once it comes to {n}. Turn on notifications in Preferences to hear before you reach the limit.').replace('{n}', usd(OVERAGE_MIN_INVOICE))
+          : t('billing.whenMonthly', 'Added to your next renewal. Turn on notifications in Preferences to hear before you reach the limit.')}</p>
+      </div>}
+      {overage.unpaid && <div className="py-3 flex items-center justify-between gap-4">
+        <p role="alert" className="text-[13px] text-red-500">{t('billing.usageUnpaid', 'An earlier month’s usage could not be charged. Pay it to use more than the plan includes.')}</p>
+        <Button variant="outline" size="sm" onClick={onPortal}>{t('billing.payInvoice', 'Pay invoice')}</Button>
+      </div>}
+    </Group>
   )
 }
 

@@ -1,4 +1,3 @@
-import { StorageUsageService } from '../limits/storage-usage.service'
 import { StorageReconciler } from '../storage/storage-reconciler.service'
 import { GenerationService } from '../agent/generation.service'
 import { AppOperationsService } from '../development/app-operations.service'
@@ -13,6 +12,8 @@ import { AppsService } from '../apps/apps.service'
 import { RatesService } from '../billing/rates.service'
 import { BillingService } from '../billing/billing.service'
 import { RefundsService } from '../billing/refunds.service'
+import { OverageService } from '../billing/overage.service'
+import { StorageUsageService } from '../limits/storage-usage.service'
 import { LlmService } from '../llm/llm.service'
 import { ProjectsService } from '../projects/projects.service'
 import { AttachmentsService } from '../storage/attachments.service'
@@ -73,6 +74,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     private readonly storageReconciler: StorageReconciler,
     private readonly billing: BillingService,
     private readonly refunds: RefundsService,
+    private readonly overage: OverageService,
     private readonly storageUsage: StorageUsageService,
     @Optional() @Inject(CLOUDFLARE) private readonly cf?: CloudflareBindings,
   ) {}
@@ -90,6 +92,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     every(15_000, () => this.reapLeases(), 'container.reap')
     every(5_000, () => this.runDue(), 'scheduled')
     every(60_000, () => this.entitlements(), 'entitlements.reconcile')
+    every(60_000, () => this.usageBilling(), 'usage.billing')
     every(300_000, () => this.storageReconciler.reconcile(), 'storage.reconcile')
     await this.storageReconciler.reconcile().catch(error=>this.log.error(`Initial storage inventory failed; retry scheduled: ${error instanceof Error ? error.message : String(error)}`))
     await this.refunds.retry().catch((error) => this.log.error(`refunds: ${String(error)}`))
@@ -135,7 +138,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     await each('container.reap', () => this.reapLeases())
     await each('scheduled', () => this.runDue())
     await each('entitlements.reconcile', () => this.entitlements())
-    await each('storage.measure', () => this.storageUsage.measure(new Date(scheduledTime)))
+    await each('usage.billing', () => this.usageBilling(new Date(scheduledTime)))
     if (new Date(scheduledTime).getUTCMinutes() % 5 === 0) await each('storage.reconcile', () => this.storageReconciler.reconcile())
   }
 
@@ -144,6 +147,12 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     await this.billing.retrySync()
     await this.generation.reconcile()
     await this.composio.reconcileUsage()
+  }
+
+  /** Usage past the plan. On its own, so that nothing above can hold back a bill or an alert. */
+  private async usageBilling(now = new Date()) {
+    await this.storageUsage.measure(now)
+    await this.overage.run()
   }
 
   /** Scheduled tasks that have come due (releasing warm containers). */

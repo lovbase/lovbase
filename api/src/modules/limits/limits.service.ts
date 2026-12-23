@@ -1,7 +1,7 @@
 import { Injectable, Optional } from '../../di'
 import { randomUUID } from 'node:crypto'
-import { effectivePlan } from '@lovbase/core/billing'
-import { planOf } from '@lovbase/core/plans'
+import { effectivePlan, STORAGE_MONTH_DAYS, storageOverageCredits } from '@lovbase/core/billing'
+import { OVERAGE_APP_RESERVE, planOf } from '@lovbase/core/plans'
 import { ConfigService } from '../../config/config.service'
 import { InjectPool, type Pool, type PoolClient, type Queryable } from '../../database/pool.provider'
 import { bool, NOW, nowPlus } from '../../database/sql'
@@ -124,9 +124,16 @@ export class LimitsService {
     if (u.used + u.reserved + extra <= u.limit) return
     if (u.plan === 'free') throw new QuotaExceeded('Account storage quota reached. Delete data or upgrade.')
     // A paid plan keeps going past what it includes: the excess is metered daily (StorageUsageService)
-    // and paid in credits. Only new data stops when they run out; nothing stored is ever removed.
-    if (!this.credits || (await this.credits.balanceOf(userId, db)).left <= 0)
-      throw new QuotaExceeded('Account storage quota reached and no credits are left to go past it. Add credits or delete data.')
+    // and paid like any other usage. Only new data stops when nothing is left to pay with; nothing
+    // stored is ever removed. It also stops where a month of it would cost more than the account can
+    // pay in a month, because stored data goes on costing money after the limit is reached.
+    const b = await this.credits?.balanceOf(userId, db)
+    if (b && (b.left > 0 || b.overage.appsLeft > 0)) {
+      const monthly = b.included + b.bonus + (b.overage.appsLeft > 0 ? b.overage.limit + OVERAGE_APP_RESERVE : 0)
+      const overMb = (u.used + u.reserved + extra - u.limit) / 1024 / 1024
+      if (storageOverageCredits(overMb * STORAGE_MONTH_DAYS) <= monthly) return
+    }
+    throw new QuotaExceeded('Account storage quota reached. Delete data, or raise your spending limit in Settings.')
   }
   private async assertStorageReady(db: Db) {
     if (!this.cfg.isProduction) return

@@ -4,19 +4,33 @@
 
 | 权益 / Entitlement | Free | Pro |
 | --- | --- | --- |
-| 每月额度 / Monthly credits | 30 | 500 |
-| 一次性欢迎额度 / One-time welcome credits | 70 | — |
+| 每月用量 / Monthly usage | $0.30（30 额度） | $6（600 额度） |
+| 套餐外用量 / Usage past the plan | — | 按量付费，上限可设 / Billed, up to a limit |
+| 一次性欢迎用量 / One-time welcome usage | $0.70 | — |
 | 模型档位 / Model tiers | 快速、标准 / Fast, Standard | 全部，含高级 / All, Advanced included |
-| 项目 / Projects | 2 | 25 |
-| 账号存储 / Account storage | 200 MB | 5,000 MB |
-| 发布应用 / Published apps | 1 | 25 |
+| 项目 / Projects | 10 | 不限 / Unlimited |
+| 账号存储 / Account storage | 200 MB | 含 5,000 MB，超出计入用量 / 5,000 MB included, then usage |
+| 发布应用 / Published apps | 1 | 不限 / Unlimited |
 | 应用数据 API(每月)/ App data API (monthly) | 5 万次调用 · 写 5 万行 · 读 2,000 万行 | 50 万次调用 · 写 20 万行 · 读 1 亿行 |
 | BYOK、自选子域名、完整导出 / Exclusive capabilities | — | 支持 / Included |
 | 生成队列 / Generation queue | 普通 / Standard | 优先 / Priority |
 
-Pro $25/月或 $240/年，年付也按月提供额度；额度包 200/$10、1,000/$45、5,000/$200。到期不删除已有项目、数据或发布文件。超过 Free 项目、容量或发布数量限制时，限制新增、写入或再次发布；查询、删除、结构清理仍可进行。到期停用 BYOK 及完整下载；普通 SQL/源码查看编辑仍保留，但新增内容受容量限制。
+Pro $9/月或 $96/年，年付也按月提供用量。额度包与 Business 不再出售，已购买的余额仍然有效。到期不删除已有项目、数据或发布文件。超过 Free 项目、容量或发布数量限制时，限制新增、写入或再次发布；查询、删除、结构清理仍可进行。到期停用 BYOK 及完整下载；普通 SQL/源码查看编辑仍保留，但新增内容受容量限制。
 
 Plans are evaluated server-side on every protected action. Expiry preserves existing projects, data and published pages; Free limits govern growth and exclusive features stop. Annual Pro renews its credit allowance monthly. Purchased wallet credits survive plan changes.
+
+## Usage past the plan
+
+1 credit is $0.01, and the interface shows dollars. Every charge is paid in this order: the month's allowance, the prepaid balance (packs sold earlier, gifts), then the month's bill. What the bill cannot take stops the work.
+
+- **Who is billed**: a Pro account with an `active` Stripe subscription, `user.spend_limit` above 0, no refund debt and no unpaid earlier month. Free, admin-made plans and `past_due` subscriptions are never billed; they stop at the allowance.
+- **Limit**: one of `OVERAGE_LIMITS` ($0, $10, $20, $50, $100). A subscription bought after this release starts at $20, because its Checkout stated the terms (`metadata.usage`). **Subscriptions from before have no limit set and are not billed until the owner chooses one in Settings.**
+- **At the limit**: building stops. App traffic and storage may use `OVERAGE_APP_RESERVE` ($5) more. The part of a running request past the limit is dropped, not billed.
+- **Storage**: `StorageUsageService` measures each paid account once per UTC day and charges the part past the plan as a thirtieth of a month (kind `storage`). A day nothing can pay for is let go, not charged later. New data is refused when nothing is left to pay with, or when a month of the stored excess would cost more than the account can pay in a month (allowance, prepaid balance, limit and reserve).
+- **Ledger**: `lb_credits.overage_credits` says how much of a charge went on the bill; `lb_overage` has one row per account and billing month: `open` → `billing` → `invoiced` → `paid`, `failed` or `waived`.
+- **Collecting** (`OverageService`, every minute and on `invoice.*` webhooks): a monthly plan gets one extra line on the draft of its renewal invoice (`invoice.created`). If that has not happened 72 hours after the month ended, and for every yearly plan, the month gets an invoice of its own on the subscription's card, two hours after the month ends and once it comes to $5. After a subscription ends, anything from $0.50 is invoiced and less is waived. Stripe's own retries apply; until a failed invoice is paid, nothing more is billed past the plan.
+- **Refunds**: a full refund that revokes Pro waives usage that has not been invoiced yet.
+- **Alerts**: a push notification at 80% and 100% of the allowance, and of the limit, once each per month. Only accounts that turned notifications on receive them.
 
 ## 不亏本的保证与免费体验 / The no-loss guarantee and the free experience
 

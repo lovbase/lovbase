@@ -2,7 +2,7 @@ import { DataUsageService, LimitsService } from '@lovbase/api'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
-  BillingService, ConfigService, CreditsService, CryptoService, InterestService, LlmService, UserSettingsService, svc,
+  BillingService, ConfigService, CreditsService, CryptoService, LlmService, OverageService, UserSettingsService, svc,
 } from '@lovbase/api'
 import { currentUser, requireAdmin, requireUser } from './_ctx'
 
@@ -62,7 +62,7 @@ export const clearSettings = createServerFn({ method: 'POST' }).handler(async ()
   return { ok: true }
 })
 
-// ── Credits and billing ──
+// ── Usage and billing ──
 
 /** Balance, recent usage and what went into the wallet — everything the account page shows. */
 export const myCredits = createServerFn().handler(async () => {
@@ -96,11 +96,13 @@ export const startCheckout = createServerFn({ method: 'POST' })
     return { url: await (await svc(BillingService)).checkoutUrl(user, data.plan, data.yearly, data.returnPath) }
   })
 
-export const buyCredits = createServerFn({ method: 'POST' })
-  .validator(z.object({ pack: z.enum(['small', 'medium', 'large']) }))
+/** How much usage past the plan may be billed each month, in credits; 0 turns it off. */
+export const setSpendLimit = createServerFn({ method: 'POST' })
+  .validator(z.object({ limit: z.number().int() }))
   .handler(async ({ data }) => {
     const { user } = await requireUser()
-    return { url: await (await svc(BillingService)).creditCheckoutUrl(user, data.pack) }
+    await (await svc(OverageService)).setLimit(user.id, data.limit)
+    return { ok: true }
   })
 
 export const billingPortal = createServerFn({ method: 'POST' })
@@ -115,29 +117,6 @@ export const paymentStatus = createServerFn({ method: 'POST' })
     const { user } = await requireUser()
     return await (await svc(BillingService)).checkoutStatus(user.id, data.sessionId)
   })
-
-/** Records that a user asked to upgrade. `source` says which door they pushed on. */
-export const requestUpgrade = createServerFn({ method: 'POST' })
-  .validator((d?: { kind?: string; source?: string; target?: string }) => d ?? {})
-  .handler(async ({ data }) => {
-    const { user } = await requireUser()
-    await recordIntent(user.id, {
-      kind: data.kind === 'pack' ? 'pack' : 'plan', target: data.target ?? '', source: data.source ?? 'upgrade',
-    })
-    return { ok: true }
-  })
-
-/**
- * A click on something that costs money, while nothing here can take money.
- *
- * It used to be appended to the activity log of the user's first project, which made it both
- * unreadable — you had to go project by project — and incomplete: `if (existing[0])` silently
- * dropped the click of anyone who had not made a project yet, which is the one person whose
- * interest is least explained by anything else.
- */
-async function recordIntent(userId: string, i: { kind: string; target?: string; source: string }) {
-  await (await svc(InterestService)).record(userId, i)
-}
 
 /**
  * Who is looking at a public page. The marketing pages render for everyone, so they may not

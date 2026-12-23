@@ -153,9 +153,11 @@ export class RefundsService {
     await db.query(`INSERT INTO lb_subscription_revocations(subscription_id,user_id,invoice_id,charge_id,reason)
       VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [subId, userId, invoiceId, chargeId, reason])
     // A refund for an old subscription must not revoke a replacement subscription or manual Business.
-    await db.query(`UPDATE "user" SET plan='free',stripe_paid_until=${NOW},stripe_status='canceled',
+    const revoked = await db.query(`UPDATE "user" SET plan='free',stripe_paid_until=${NOW},stripe_status='canceled',
       stripe_entitlement_revoked_at=${NOW},stripe_cancel_at_period_end=0
       WHERE id=$1 AND stripe_subscription_id=$2 AND plan<>'business'`, [userId, subId])
+    // Money went back in full, so the month's usage past the plan is not collected either.
+    if (revoked.rowCount) await db.query(`UPDATE lb_overage SET status='waived',updated_at=${NOW} WHERE user_id=$1 AND status='open'`, [userId])
     await this.action(db, `cancel:${subId}`, 'cancel_subscription', userId, { subscriptionId: subId })
     await this.action(db, `queue:${subId}`, 'refresh_queue', userId, {})
   }

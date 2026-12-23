@@ -1,4 +1,4 @@
-import { creditPeriod, effectivePlan, utcMonth } from '@lovbase/core/billing'
+import { effectivePlan, utcMonth } from '@lovbase/core/billing'
 import { Injectable, Optional } from '../../di'
 import { ConfigService } from '../../config/config.service'
 import { Logger } from '../../common/logger'
@@ -9,13 +9,15 @@ import { bool, isoIn } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { DomainError } from '../../common/errors'
 import { addWalletGrant, spendLots, walletReady } from './wallet'
+import { addOverage, alertIncluded, BILLING_COLUMNS, overageOf, periodOf, readBilling, type Overage } from './overage'
 
 // Credit meter. One agent turn costs `message`; a Boris build costs `build_app`.
 //
-// Two pots, and the order matters. The plan's monthly allowance (`included`) is what the
+// Two pots and a bill, and the order matters. The plan's monthly allowance (`included`) is what the
 // subscription renews every period and it does not carry over. The wallet (`bonus`) is credits
 // someone bought or an admin handed over; it carries over, and the meter only reaches it once the
-// month's allowance is gone. Spending is an append-only ledger — nothing is mutated in place, so
+// month's allowance is gone. What neither covers goes on the month's bill, up to the limit the
+// owner set (./overage.ts). Spending is an append-only ledger — nothing is mutated in place, so
 // history stays auditable — and the wallet is the one running total, decremented as it is eaten.
 //
 // The order is the whole reason the wallet is a column rather than another sum: allowance resets
@@ -33,7 +35,10 @@ export type Balance = {
   debt: number
   lockedPurchased: number
   used: number
+  /** Already paid for: the rest of the allowance and the wallet. */
   left: number
+  /** Usage past that, billed at the end of the month. */
+  overage: Overage
   periodStart: string
   periodEnd: string
 }
@@ -71,21 +76,6 @@ export function isOutOfCredits(error: unknown): boolean {
     error = typeof error === 'object' && 'cause' in error ? error.cause : null
   }
   return false
-}
-
-/** Paid credits use the paid invoice anchor; a lapsed subscription returns to calendar-month Free. */
-function periodOf(row: { plan: Plan; period_start: string | null; stripe_subscription_id?: string | null; stripe_paid_until?: string | null; stripe_paid_start?: string | null; stripe_interval?: string | null }) {
-  const plan = effectivePlan(row)
-  const stripeBacked = !!row.stripe_subscription_id && plan === 'pro'
-  // Monthly invoices already carry Stripe's exact month-end boundaries. Re-anchoring
-  // Feb 28 for one calendar month would reset on Mar 28 before a Mar 31 renewal.
-  if (stripeBacked && row.stripe_interval === 'month' && row.stripe_paid_start && row.stripe_paid_until)
-    return { start: new Date(row.stripe_paid_start), end: new Date(row.stripe_paid_until) }
-  const anchor = plan === 'business' ? row.period_start : row.stripe_subscription_id ? (plan === 'free' ? null : row.stripe_paid_start) : row.period_start
-  const period = creditPeriod(anchor ?? null)
-  if (stripeBacked && row.stripe_paid_until && new Date(row.stripe_paid_until) < period.end)
-    period.end = new Date(row.stripe_paid_until)
-  return period
 }
 
 @Injectable()
@@ -144,8 +134,7 @@ export class CreditsService {
   /** Pass `db` from inside a transaction: the platform database runs one at a time, so the pool would wait for it forever. */
   async balanceOf(userId: string, db: Queryable = this.pool): Promise<Balance> {
     await this.schema.ready()
-    const u = await db.query(`SELECT plan, period_start, credits_bonus, credit_debt, paid_credit_locked,
-      stripe_subscription_id, stripe_paid_start, stripe_paid_until, stripe_interval,
+    const u = await db.query(`SELECT ${BILLING_COLUMNS},
       (SELECT coalesce(sum(remaining),0) FROM lb_wallet_lots WHERE user_id=$1 AND source='purchase') AS paid_remaining
       FROM "user" WHERE id = $1`, [userId])
     const row = u.rows[0] ?? { plan: 'free', period_start: null, credits_bonus: 0 }
@@ -161,6 +150,7 @@ export class CreditsService {
     return {
       plan: effectivePlan(row), included, includedLeft, bonus, used, debt: row.credit_debt ?? 0, lockedPurchased,
       left: includedLeft + bonus - lockedPurchased,
+      overage: await overageOf(db, userId, row),
       periodStart: start.toISOString(), periodEnd: end.toISOString(),
     }
   }
@@ -175,7 +165,7 @@ export class CreditsService {
     await this.assertNotPaused()
     await this.ensureWelcome(userId)
     const b = await this.balanceOf(userId)
-    if (b.left <= 0) throw new OutOfCredits(b)
+    if (b.left <= 0 && b.overage.left <= 0) throw new OutOfCredits(b)
     // Credits someone paid for are spent whatever the free budget says: it bounds gifts, not sales.
     if (b.plan === 'free' && (await this.freeBudget()).exhausted && !(await this.hasPurchased(userId)))
       throw new OutOfCredits(b, 'free_budget')
@@ -248,9 +238,10 @@ export class CreditsService {
         ])
       if (inserted.rowCount) {
         const before = await db.query('SELECT credits_bonus FROM "user" WHERE id=$1', [userId])
-        await this.spendWallet(userId, c.credits, db, `usage:${inserted.rows[0].id}`)
+        const billed = await this.spend(userId, c.credits, db, `usage:${inserted.rows[0].id}`, c.kind === 'data_api' || c.kind === 'storage')
         const after = await db.query('SELECT credits_bonus FROM "user" WHERE id=$1', [userId])
-        await db.query('UPDATE lb_credits SET wallet_debit=$2 WHERE id=$1', [inserted.rows[0].id, (before.rows[0]?.credits_bonus ?? 0) - (after.rows[0]?.credits_bonus ?? 0)])
+        await db.query('UPDATE lb_credits SET wallet_debit=$2, overage_credits=$3 WHERE id=$1',
+          [inserted.rows[0].id, (before.rows[0]?.credits_bonus ?? 0) - (after.rows[0]?.credits_bonus ?? 0), billed])
         if (!c.byok) await this.recordFreeSpend(db, userId, `usage:${inserted.rows[0].id}`, c.credits, c.costUsd ?? 0)
       }
       await db.query('COMMIT')
@@ -263,21 +254,25 @@ export class CreditsService {
   }
 
   /**
-   * Take from the wallet whatever part of the last charge the month's allowance could not cover.
+   * Take from the wallet whatever part of the last charge the month's allowance could not cover,
+   * and put on the bill what the wallet could not. Returns the credits billed.
    *
    * `walletSpend` in core/src/billing.ts is the definition of the split and the tests that pin it;
    * the expression below is the same arithmetic in SQL, done in one statement against the ledger
    * that already contains the charge, so two turns finishing at the same moment cannot both decide
    * they were the one inside the allowance.
    */
-  private async spendWallet(userId: string, credits: number, db: PoolClient, entryKey: string) {
-    if (credits <= 0) return
-    const u = await db.query(`SELECT plan, period_start, stripe_subscription_id, stripe_paid_start, stripe_paid_until, stripe_interval FROM "user" WHERE id = $1`, [userId])
-    if (!u.rows[0]) return
-    const included = planOf(effectivePlan(u.rows[0])).credits
-    const start = periodOf(u.rows[0]).start.toISOString()
+  private async spend(userId: string, credits: number, db: PoolClient, entryKey: string, forApps: boolean): Promise<number> {
+    if (credits <= 0) return 0
+    const row = await readBilling(db, userId)
+    if (!row) return 0
+    const included = planOf(effectivePlan(row)).credits
+    const start = periodOf(row).start.toISOString()
     const spent = await db.query('SELECT coalesce(sum(credits),0) AS used FROM lb_credits WHERE user_id=$1 AND created_at >= $2', [userId, start])
-    await spendLots(db, userId, Math.min(credits, Math.max(0, spent.rows[0].used - included)), entryKey)
+    const used = Number(spent.rows[0].used)
+    await alertIncluded(db, userId, row, used - credits, used)
+    const uncovered = await spendLots(db, userId, Math.min(credits, Math.max(0, used - included)), entryKey)
+    return addOverage(db, userId, row, uncovered, forApps)
   }
 
   /** Per-day usage for one user, for the account page and the admin console. */

@@ -37,8 +37,11 @@ export async function addWalletGrant(db: Queryable, userId: string, grantId: str
   await refreshWallet(db, userId)
 }
 
-/** Paid FIFO first; gifts are separate lots. Locked purchased credits cannot fund new work. */
-export async function spendLots(db: Queryable, userId: string, amount: number, entryKey: string, admin = false) {
+/**
+ * Paid FIFO first; gifts are separate lots. Locked purchased credits cannot fund new work.
+ * Returns the part of `amount` the wallet could not cover.
+ */
+export async function spendLots(db: Queryable, userId: string, amount: number, entryKey: string, admin = false): Promise<number> {
   await walletReady(db, userId)
   const lots = await db.query(`SELECT l.* FROM lb_wallet_lots l JOIN "user" u ON u.id=l.user_id
     WHERE l.user_id=$1 AND l.remaining>0 AND ($2 OR NOT u.paid_credit_locked OR l.source<>'purchase')
@@ -51,4 +54,5 @@ export async function spendLots(db: Queryable, userId: string, amount: number, e
     amount -= debit
   }
   await refreshWallet(db, userId)
+  return amount
 }

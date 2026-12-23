@@ -35,6 +35,29 @@ export const billingSchema = [
   // without an open transaction; an abandoned lease expires at `until`.
   `CREATE TABLE IF NOT EXISTS lb_billing_leases (key TEXT PRIMARY KEY, owner TEXT NOT NULL, until TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS lb_checkout_user ON lb_checkout_sessions(user_id, created_at DESC)`,
+  // Usage past the plan. `spend_limit` is what the owner agreed to pay for it each month, in
+  // credits; NULL is an account that was never asked, which pays for nothing.
+  `ALTER TABLE "user" ADD COLUMN spend_limit INTEGER`,
+  // The part of a ledger row that went on the bill, beside `wallet_debit`.
+  `ALTER TABLE lb_credits ADD COLUMN overage_credits INTEGER NOT NULL DEFAULT 0`,
+  // One row per account per billing month. open: accruing, or closed and waiting for an invoice;
+  // billing: an invoice was chosen, its line may not exist yet; invoiced: the line exists; then
+  // paid, failed, or waived.
+  `CREATE TABLE IF NOT EXISTS lb_overage (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    period_start TEXT NOT NULL, period_end TEXT NOT NULL,
+    credits INTEGER NOT NULL DEFAULT 0 CHECK (credits >= 0),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','billing','invoiced','paid','failed','waived')),
+    stripe_invoice_id TEXT, stripe_item_id TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+    created_at ${CREATED}, updated_at ${CREATED}, PRIMARY KEY (user_id, period_start)
+  )`,
+  `CREATE INDEX IF NOT EXISTS lb_overage_status ON lb_overage(status, period_end)`,
+  `CREATE INDEX IF NOT EXISTS lb_overage_invoice ON lb_overage(stripe_invoice_id) WHERE stripe_invoice_id IS NOT NULL`,
+  // One notification per threshold per billing month.
+  `CREATE TABLE IF NOT EXISTS lb_usage_alerts (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, period_start TEXT NOT NULL,
+    level TEXT NOT NULL, sent_at TEXT, created_at ${CREATED}, PRIMARY KEY (user_id, period_start, level)
+  )`,
 ]
 
 /** The refund-aware wallet: purchase lots, spends, reversals, debt and the durable action outbox. */

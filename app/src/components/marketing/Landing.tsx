@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Check, Cloud, Database, FileSpreadsheet, TriangleAlert, Undo2, Users } from 'lucide-react'
+import { usd } from '@lovbase/core/billing'
 import { PLANS } from '@lovbase/core/plans'
+import { LICENSE_NAME, LICENSE_URL } from '../../lib/github'
 import { useT } from '../../lib/i18n'
 import { HeroVisual } from './HeroVisual'
 import { HeroPrompt } from './HeroPrompt'
@@ -14,8 +16,8 @@ import { Container, MarketingFooter, MarketingHeader } from './MarketingChrome'
 /**
  * Who it is for: small teams and startups that run on spreadsheets and have no engineers to spare for
  * internal tools. One idea per screen, said plainly: what it is, what a team like yours builds first,
- * how the spreadsheet becomes a system, why changing it is safe, why it suits a small team, then
- * templates, price and a last nudge. Architecture words stay out of the copy, and so does how the
+ * how the spreadsheet becomes a system, why changing it is safe, why it suits a small team, that the
+ * code is open, then templates, price and a last nudge. Architecture words stay out of the copy, and so does how the
  * price is made up: the numbers speak for themselves.
  */
 export function Landing() {
@@ -30,7 +32,7 @@ export function Landing() {
       <section className="relative overflow-hidden">
         <Container className="pt-20 sm:pt-28 pb-16 sm:pb-20 text-center">
           <p className="text-[13px] text-fg-dim">
-            {t('mk.hero.kicker', 'For small teams and startups')}
+            {t('mk.hero.kicker', 'Open source, for small teams and startups')}
           </p>
           <h1 className="font-serif text-[44px] sm:text-[72px] leading-[1.08] whitespace-pre-line mt-5 max-w-4xl mx-auto">
             {t('mk.hero.title', 'Your team’s own tools,\nworking today')}
@@ -87,6 +89,26 @@ export function Landing() {
         </Container>
       </section>
 
+      {/* ── The code is open ── */}
+      <section id="open-source" className="scroll-mt-20 border-t border-edge">
+        <Container className="py-24 sm:py-28 grid lg:grid-cols-[1fr_1.05fr] gap-6 lg:gap-20 items-start">
+          <h2 className="font-serif text-[32px] sm:text-[40px] leading-[1.15] text-balance">
+            {t('mk.open.title', 'Open source, for anyone to read')}
+          </h2>
+          <div>
+            <p className="text-[17px] leading-[1.75] text-fg-mid">
+              {t('mk.open.body', 'The code that runs Lovbase is public under the {license} license. Read how your data is handled, follow every change we make, report a problem or send a fix.').replace('{license}', LICENSE_NAME)}
+            </p>
+            <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 text-[14px]">
+              <GitHubLink from="landing_open_source" />
+              <a href={LICENSE_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-fg-mid hover:text-fg transition-colors">
+                {t('mk.open.license', 'Read the license')} <ArrowRight className="size-3.5" />
+              </a>
+            </div>
+          </div>
+        </Container>
+      </section>
+
       {/* ── Templates ── */}
       <TemplatesShowcase />
 
@@ -97,8 +119,8 @@ export function Landing() {
             <div className="max-w-xl">
               <h2 className="font-serif text-[32px] sm:text-[40px] leading-[1.15]">{t('mk.pricing.title', 'Small bills for small teams')}</h2>
               <p className="text-[16px] leading-[1.7] text-fg-mid mt-4">
-                {t('mk.pricing.sub', 'Start free. Pro is ${price} a month for the whole team, and one credit is one cent, so you always know what something cost.')
-                  .replace('{price}', String(PLANS.pro.price))}
+                {t('mk.pricing.sub', 'Start free. Pro is ${price} a month for the whole team with {n} of usage included. Past that you pay for what you use, up to a limit you set.')
+                  .replace('{price}', String(PLANS.pro.price)).replace('{n}', usd(PLANS.pro.credits))}
               </p>
             </div>
             <BillingToggle value={billing} onChange={setBilling} />

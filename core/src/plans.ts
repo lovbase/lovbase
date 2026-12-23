@@ -41,9 +41,9 @@ export type PlanSpec = {
    * What the account's apps may ask of their databases each month, through the public data API
    * (generated apps, share links, template endpoints, anything holding a workspace token).
    * Standing cost: visitors spend it, not the owner, and credits never reach it — so it needs its
-   * own ceiling or the plan has no worst case. Past it, calls draw on the owner's credits at cost
+   * own ceiling or the plan has no worst case. Past it, calls are usage like any other, at cost
    * plus the usual markup (`dataApiOverageCredits`), so a busy month never switches a business
-   * off; they are refused only when the credits have run out too.
+   * off; they are refused only when nothing is left to pay with.
    */
   dataApi: DataApiAllowance
   exports: boolean
@@ -90,12 +90,12 @@ export const PLANS: Record<Plan, PlanSpec> = {
     byok: false,
     customSubdomain: false,
     features: [
-      '30 credits a month, plus 70 once to build your first app',
+      '$0.30 of usage a month, plus $0.70 once to build your first app',
       '1 live app, 3 team sign-ins',
       'Import a CSV or Google Sheet',
       'Undo a change that went wrong',
       '10 projects, 200 MB of data',
-      'Top up any time, no subscription needed',
+      'No card needed, and never a bill',
     ],
   },
   pro: {
@@ -116,16 +116,19 @@ export const PLANS: Record<Plan, PlanSpec> = {
     customSubdomain: true,
     featured: true,
     features: [
-      '600 credits a month',
+      '$6 of usage included every month',
+      'Past that, pay for what you use, up to a limit you set',
       'The whole team signs in, never priced per seat',
       'Unlimited projects and live apps',
-      '5 GB of data and 500K requests, then pay as you go',
+      '5 GB of data and 500K app requests included',
       'Web addresses you choose',
       'Download your database and source code any time',
       'The most capable AI models, or bring your own key',
       'Priority building queue',
     ],
   },
+  // No longer sold: Pro with usage billing covers what it was for. Kept for the accounts an admin
+  // put on it, which have no subscription to bill and so stop at the allowance.
   business: {
     id: 'business',
     name: 'Business',
@@ -177,12 +180,28 @@ export const planOf = (p?: string | null): PlanSpec => PLANS[(p as Plan) ?? 'fre
 export const CREDIT_KINDS = ['message', 'build_app', 'composio', 'data_api', 'storage'] as const
 export type CreditKind = (typeof CREDIT_KINDS)[number]
 
-// ── Top-ups ──
-// A plan's allowance is what the subscription buys every month; a pack is what someone buys when
-// that runs out in week three. Bought credits sit in a wallet that the meter only reaches once the
-// month's allowance is gone, and they do not expire with the period — see CreditsService.
-// Every pack sells a credit for the same cent (`CREDIT_USD`): the size is about how often you want to
-// pay, not a discount to chase. Nothing here needs a subscription.
+// ── Usage past the plan ──
+// A plan includes an amount of usage; past it, a Pro account pays for what it used, on an invoice
+// at the end of the billing month (see OverageService). The owner sets how much that may come to,
+// and the number is a promise: work past it is refused, and whatever slips through is not billed.
+// Amounts are in credits, which are cents.
+
+/** The limit a new Pro subscription starts with, stated at checkout. */
+export const OVERAGE_DEFAULT_LIMIT = 2000
+/** What an owner may choose; 0 is off. Anything higher is credit we extend, so it takes a conversation. */
+export const OVERAGE_LIMITS = [0, 1000, 2000, 5000, 10_000] as const
+/**
+ * What published apps and stored data may use beyond the limit, so that an owner's own building
+ * never switches off the app a team works in. Only while a limit is set, and said wherever it is.
+ */
+export const OVERAGE_APP_RESERVE = 500
+/** A smaller amount waits for the next invoice: a card charge of its own has a fixed fee. */
+export const OVERAGE_MIN_INVOICE = 500
+
+// ── Credit packs ──
+// No longer sold: usage past the plan replaced them. The catalogue stays because credits bought
+// this way do not expire, and because refunds, disputes and payments already open when sales
+// stopped are checked against it.
 
 export type CreditPack = {
   id: 'small' | 'medium' | 'large'

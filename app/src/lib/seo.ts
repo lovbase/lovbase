@@ -1,9 +1,11 @@
 import { createIsomorphicFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
+import { usd } from '@lovbase/core/billing'
 import { OFFERED_PLANS, PLANS } from '@lovbase/core/plans'
 import { teamKinds, type TeamKind } from '@lovbase/core/teams'
 import { listedTemplates, type Template } from '@lovbase/core/templates'
 import type { Locale } from './i18n'
+import { GITHUB_URL } from './github'
 import { localeFromCookie, localeFromValue } from './i18n'
 
 export type SeoPage = 'home' | 'pricing' | 'templates'
@@ -17,24 +19,24 @@ type SeoCopy = { title: string; description: string }
 const COPY: Record<SeoPage, Record<Locale, SeoCopy>> = {
   home: {
     en: {
-      title: 'Lovbase · AI app builder for small teams and startups',
+      title: 'Lovbase · Open-source AI app builder for small teams',
       description:
-        'Turn a sentence or a spreadsheet into the CRM, inventory, booking or internal tool your team runs on. Free to start, no per-seat pricing.',
+        'Turn a sentence or a spreadsheet into the CRM, inventory, booking or internal tool your team runs on. Open source, free to start, no per-seat pricing.',
     },
     zh: {
-      title: 'Lovbase · 给小团队和创业公司的 AI 应用搭建工具',
-      description: '一句话或一张表格，就能做出团队每天在用的 CRM、库存、预约和内部工具。免费开始，不按人头收费。',
+      title: 'Lovbase · 给小团队和创业公司的开源 AI 应用搭建工具',
+      description: '一句话或一张表格，就能做出团队每天在用的 CRM、库存、预约和内部工具。代码开源，免费开始，不按人头收费。',
     },
   },
   pricing: {
     en: {
       title: `Pricing: free, or $${PLANS.pro.price} a month for the whole team · Lovbase`,
       description:
-        `Build apps for your small team from $0. Pro is $${PLANS.pro.price} a month with no per-seat fees and no limit on projects or apps. Past what is included, pay for what you use.`,
+        `Build apps for your small team from $0. Pro is $${PLANS.pro.price} a month with ${usd(PLANS.pro.credits)} of usage included and no limit on people, projects or apps. Past that, pay for what you use, up to a limit you set.`,
     },
     zh: {
       title: `价格：免费开始，Pro 每月 $${PLANS.pro.price}，整个团队可用 · Lovbase`,
-      description: `小团队 $0 起步，Pro 每月 $${PLANS.pro.price}，不按人头收费，项目和应用数量不限。超出包含的部分，用多少付多少。`,
+      description: `小团队 $0 起步，Pro 每月 $${PLANS.pro.price}，含 ${usd(PLANS.pro.credits)} 用量，人数、项目和应用都不限。超出部分用多少付多少，上限由你设定。`,
     },
   },
   templates: {
@@ -140,7 +142,7 @@ export function canonicalUrl(path: string, locale: Locale, origin = requestOrigi
  */
 type GraphContext = { locale: Locale; urlLocale: Locale; origin: string }
 
-function siteGraph({ locale, urlLocale, origin }: GraphContext) {
+export function siteGraph({ locale, urlLocale, origin }: GraphContext) {
   const url = canonicalUrl('/', urlLocale, origin)
   return [
     { '@type': 'WebSite', name: 'Lovbase', url, inLanguage: locale === 'zh' ? 'zh-CN' : 'en' },
@@ -152,6 +154,8 @@ function siteGraph({ locale, urlLocale, origin }: GraphContext) {
       url,
       description: COPY.home[locale].description,
       // Straight from the plan table, so a price change cannot leave a stale one in search results.
+      license: 'https://www.gnu.org/licenses/agpl-3.0.html',
+      sameAs: GITHUB_URL,
       offers: OFFERED_PLANS.map((id) => PLANS[id]).map((plan) => ({ '@type': 'Offer', name: plan.name, price: String(plan.price), priceCurrency: 'USD' })),
     },
   ]

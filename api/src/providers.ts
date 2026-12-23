@@ -18,7 +18,6 @@ import { AppsService } from './modules/apps/apps.service'
 import { InterestService } from './modules/interest/interest.service'
 import { LimitsService } from './modules/limits/limits.service'
 import { DataUsageService } from './modules/limits/data-usage.service'
-import { StorageUsageService } from './modules/limits/storage-usage.service'
 import { AppMembersService } from './modules/members/members.service'
 import { ExportsService } from './modules/entitlements/exports.service'
 import { LlmService } from './modules/llm/llm.service'
@@ -41,6 +40,8 @@ import { AnalyticsService } from './modules/analytics/analytics.service'
 import { EdgeAnalyticsService } from './modules/analytics/edge-analytics.service'
 import { BillingService } from './modules/billing/billing.service'
 import { RefundsService } from './modules/billing/refunds.service'
+import { OverageService } from './modules/billing/overage.service'
+import { StorageUsageService } from './modules/limits/storage-usage.service'
 import { RatesService } from './modules/billing/rates.service'
 import { ModelMeterService } from './modules/billing/model-meter.service'
 import { JobRepository } from './modules/jobs/job.repository'
@@ -76,7 +77,7 @@ export const WEB_PROVIDERS: Token[] = [
   RowsService, SandboxService, SandboxLeaseService, CreditsService,
   StorageReconciler, StorageService, AttachmentsService, AvatarsService, CoversService,
   GenerationService, AgentService, NamingService, SkillsService, TurnService, ReferencesService,
-  AnalyticsService, EdgeAnalyticsService, BillingService, RefundsService, RatesService, ModelMeterService,
+  AnalyticsService, EdgeAnalyticsService, BillingService, RefundsService, OverageService, RatesService, ModelMeterService,
   JobRepository, JobQueueService, FeedbackService, PushService,
   ComposioService, ConnectionsService, SheetImportsService, McpService, AppOperationsService,
   McpOAuthService, McpToolsService, TemplatesService, InventoryService, Product3dService, LedgerService, CommunityTemplatesService,

@@ -15,10 +15,12 @@ const BATCH = 25
 /**
  * Storage past what a paid plan includes, billed by the day. Once per UTC day each paid account is
  * measured; what it keeps beyond the included amount is added to the month in MB-days, and the
- * owner's credits are charged the difference between what the month owes and what it was charged.
+ * owner is charged the difference between what the month owes and what it was charged, like any
+ * other usage: from the allowance, the prepaid balance, then the month's bill.
  *
- * With no credits left nothing is charged and nothing is deleted: LimitsService refuses new data
- * until there are some, and the next day's measurement settles what is still owed for the month.
+ * With nothing left to pay from, nothing is deleted: LimitsService refuses new data, and the day is
+ * let go. It must not wait for the owner to raise the spending limit and then appear on a bill for
+ * days before they agreed to one.
  */
 @Injectable()
 export class StorageUsageService {
@@ -57,12 +59,13 @@ export class StorageUsageService {
       [userId, period, over, day])
     if (!r.rows[0]) return
     const billed = Number(r.rows[0].billed_credits), owed = storageOverageCredits(Number(r.rows[0].mb_days))
-    if (owed <= billed || (await this.credits.balanceOf(userId)).left <= 0) return
-    const charged = await this.credits.charge(userId, {
+    if (owed <= billed) return
+    const { left, overage } = await this.credits.balanceOf(userId)
+    const charged = left <= 0 && overage.appsLeft <= 0 || await this.credits.charge(userId, {
       kind: 'storage', credits: owed - billed, idempotencyKey: `storage:${userId}:${period}:${owed}`, note: period,
       costUsd: (owed - billed) * CREDIT_COST_USD,
     })
-    // Recorded only once it is in the ledger. The key above makes a repeat of the same amount harmless.
+    // Recorded only once it is in the ledger or let go. The key above makes a repeat of the same amount harmless.
     if (charged) await this.pool.query('UPDATE lb_storage_usage SET billed_credits = $3 WHERE user_id = $1 AND period = $2', [userId, period, owed])
   }
 }

@@ -5,6 +5,7 @@ import {
   canonicalUrl,
   localeFromUrl,
   publicSitemapPaths,
+  siteGraph,
   teamCopy,
   teamGraph,
   templateCopy,
@@ -35,6 +36,15 @@ describe('canonicalUrl', () => {
   test('omits the default English query and keeps the Chinese query', () => {
     expect(canonicalUrl('/pricing', 'en', origin)).toBe('https://lovbase.dev/pricing')
     expect(canonicalUrl('/pricing', 'zh', origin)).toBe('https://lovbase.dev/pricing?lang=zh')
+  })
+})
+
+describe('siteGraph', () => {
+  test('says Lovbase is open source and offers only the plans on sale', () => {
+    const app = siteGraph({ locale: 'en', urlLocale: 'en', origin }).find((node) => node['@type'] === 'SoftwareApplication') as any
+    expect(app.license).toContain('agpl-3.0')
+    expect(app.sameAs).toContain('github.com')
+    expect(app.offers.map((o: { name: string; price: string }) => [o.name, o.price])).toEqual([['Free', '0'], ['Pro', '9']])
   })
 })
 

@@ -5,7 +5,7 @@ import { Logo } from '../Logo'
 import { ThemeToggle } from '../ThemeToggle'
 import { LocaleToggle } from '../LocaleToggle'
 import { teamKinds } from '@lovbase/core/teams'
-import { GITHUB_URL } from '../../lib/github'
+import { GITHUB_URL, LICENSE_NAME, LICENSE_URL } from '../../lib/github'
 import { useI18n, useT } from '../../lib/i18n'
 import { GitHubLink } from '../GitHubLink'
 
@@ -55,7 +55,7 @@ export function MarketingHeader({ signedIn = false, showBack = false, onBack }: 
   const t = useT()
   return (
     <header className="sticky top-0 z-40 border-b border-edge/70 bg-panel/85 backdrop-blur-md supports-[backdrop-filter]:bg-panel/70">
-      <Container className="h-14 flex items-center gap-7">
+      <Container className="h-14 flex items-center gap-7 max-sm:gap-3">
         <Link to="/" className="flex items-center gap-2.5 select-none shrink-0" aria-label={t('nav.aria.home', 'Lovbase home')}>
           <Logo size={20} />
           <span className="font-mono text-[15px] font-medium tracking-tight">lovbase</span>
@@ -65,7 +65,7 @@ export function MarketingHeader({ signedIn = false, showBack = false, onBack }: 
           <button type="button" onClick={onBack} aria-label={t('pricing.back', 'Back')}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] text-fg-mid hover:text-fg hover:bg-panel-2 transition-colors cursor-pointer">
             <ArrowLeft className="size-4" />
-            {t('pricing.back', 'Back')}
+            <span className="max-sm:hidden">{t('pricing.back', 'Back')}</span>
           </button>
         )}
 
@@ -77,8 +77,8 @@ export function MarketingHeader({ signedIn = false, showBack = false, onBack }: 
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
-          <GitHubLink from="header" className="hidden lg:inline-flex h-8 px-3 rounded-full border border-edge hover:border-edge-strong text-[13px]" />
-          <LocaleToggle className="hidden sm:inline-flex" seoUrl />
+          <GitHubLink from="header" className="max-lg:hidden h-8 px-3 rounded-full border border-edge hover:border-edge-strong text-[13px]" />
+          <LocaleToggle className="max-sm:hidden" seoUrl />
           <ThemeToggle />
           {signedIn ? (
             <Link to="/home"
@@ -158,7 +158,12 @@ export function MarketingFooter() {
         </div>
 
         <div className="mt-10 pt-6 border-t border-edge flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
-          <p className="text-[12px] text-fg-dim">© {new Date().getFullYear()} Lovbase</p>
+          <p className="text-[12px] text-fg-dim">
+            © {new Date().getFullYear()} Lovbase ·{' '}
+            <a href={LICENSE_URL} target="_blank" rel="noreferrer" className="hover:text-fg underline underline-offset-4 decoration-edge-strong transition-colors">
+              {t('footer.openSource', 'Open source under {license}').replace('{license}', LICENSE_NAME)}
+            </a>
+          </p>
           <p className="text-[12px] text-fg-dim">{t('mk.footer.tag', 'Made for small teams')}</p>
         </div>
       </Container>

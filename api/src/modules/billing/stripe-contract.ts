@@ -6,7 +6,8 @@ export const STRIPE_EVENTS = [
   'checkout.session.completed', 'checkout.session.async_payment_succeeded',
   'checkout.session.async_payment_failed', 'checkout.session.expired',
   'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted',
-  'invoice.paid', 'invoice.payment_failed',
+  // `created` is when usage past the plan joins a renewal; `voided` is when some of it is forgiven.
+  'invoice.created', 'invoice.paid', 'invoice.payment_failed', 'invoice.voided',
   'charge.refunded', 'refund.created', 'refund.updated',
   'charge.dispute.created', 'charge.dispute.closed',
 ] as const

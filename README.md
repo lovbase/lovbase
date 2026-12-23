@@ -209,7 +209,7 @@ static-site publishing, and having to set up wildcard subdomains yourself.
 
 ### Payments (optional)
 
-Pro subscriptions and credit packs use Stripe Checkout. See “Credits and plans” below for configuration and local sandbox testing.
+Pro subscriptions use Stripe Checkout, and usage past the plan goes on a Stripe invoice. See “Usage and plans” below for configuration and local sandbox testing.
 
 ## Structure
 
@@ -268,7 +268,7 @@ sandbox/runner/       The Docker backend (local development, or containers on a 
 /api/billing/webhook  Stripe payment and subscription events
 ```
 
-## Credits and plans
+## Usage and plans
 
 Agent conversations are metered from actual input/output tokens and the model tier, with a minimum charge of
 1 credit. Coding generations charge measured model usage and container time separately, with no 20-credit floor.
@@ -278,10 +278,10 @@ platform sandbox time is still charged. Credits are granted per plan per period,
 from /admin. Plans, prices, credits and caps are defined exactly once, in `core/src/plans.ts`.
 
 One credit is one US cent. Pro costs $9/month or $96/year. Both grant 600 credits each month; annual billing does not grant a full year of credits upfront.
-Credit packs are 1,000/$10, 2,500/$25 and 10,000/$100, open to every plan including Free, and stored in a wallet that does not reset with the subscription period.
-Business is no longer offered; accounts granted it by hand keep it. Pro and pack purchases show an unavailable state when payments are not configured.
+The interface shows dollars; credits are the unit of the ledger. Past the included $6, Pro pays for what it uses, up to a monthly limit the owner sets ($20 for new subscriptions, 0 turns it off). Building stops at the limit; published apps and stored data may use up to $5 more. Free is never billed. See [Usage past the plan](docs/free-pro-entitlements.md#usage-past-the-plan).
+Credit packs and Business are no longer sold. Balances already bought stay valid and are spent before anything is billed. Pro shows an unavailable state when payments are not configured.
 
-Free provides 10 projects, 200 MB account storage and 1 published app. Pro has no limit on projects or published apps and includes 5 GB; storage and app traffic past the included amounts are paid for in credits.
+Free provides 10 projects, 200 MB account storage and 1 published app. Pro has no limit on projects or published apps and includes 5 GB; storage and app traffic past the included amounts count as usage.
 Pro also includes BYOK, custom publish subdomains, full database (SQLite SQL dump) and source export, and priority generation.
 Expiry preserves existing projects, data and published pages while restricting growth and exclusive capabilities.
 See [Free/Pro operations and validation](docs/free-pro-entitlements.md) for storage accounting, migration, configuration and tests.
@@ -314,12 +314,13 @@ Only use test cards when Stripe visibly indicates sandbox/test mode.
 
 Subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
 `checkout.session.async_payment_failed`, `checkout.session.expired`, `customer.subscription.created`,
-`customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, and `invoice.payment_failed`.
+`customer.subscription.updated`, `customer.subscription.deleted`, `invoice.created`, `invoice.paid`,
+`invoice.payment_failed`, `invoice.voided` and the refund events; `STRIPE_EVENTS` in `stripe-contract.ts` is the full list.
 The app verifies raw-body signatures and deduplicates events in database transactions. The return page waits for webhook delivery before confirming fulfillment.
 Customer Portal supports payment methods, invoices and cancellation at period end, with plan switching disabled.
 Cancellation preserves paid coverage; failed renewals never extend it. Restart the app if restarting the listener changes its signing secret.
 
-Regression checks: `bun test api/tests/billing.test.ts core/tests/billing.test.ts app/tests/mcp-client.test.ts`.
+Regression checks: `bun test api/tests/billing.test.ts api/tests/overage.test.ts core/tests/billing.test.ts app/tests/mcp-client.test.ts`.
 This setup is local sandbox only. Live payments need separate live prices, secrets and a publicly reachable HTTPS webhook.
 Refunds, disputes and automatic tax are outside the current implementation.
 

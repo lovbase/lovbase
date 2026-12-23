@@ -31,7 +31,7 @@ function Consent() {
         <li>{t('mcpServer.permProjects','View and create projects and applications')}</li>
         <li>{t('mcpServer.permData','Read and modify database records and change the schema; schema changes can be undone in Lovbase')}</li>
         <li>{t('mcpServer.permCode','Read and edit application source code, build, preview and publish')}</li>
-        <li>{t('mcpServer.permAgent','Run the Lovbase Agent using your conversation and credits')}</li>
+        <li>{t('mcpServer.permAgent','Run the Lovbase Agent using your conversation and usage')}</li>
       </ul>
       <p className="text-xs text-fg-dim leading-6">{t('mcpServer.consentBoundary','Project and application deletion and unpublishing stay in Lovbase. Revoke access at any time in Account settings.')}</p>
       {error && <p role="alert" className="text-sm text-warn">{error}</p>}

@@ -39,11 +39,11 @@ const LABEL: Record<keyof DataApiAllowance, string> = {
  * soft by up to a minute of traffic per process, and an isolate that dies takes its last unsaved
  * seconds with it — both in the tenant's favour, neither enough to matter against a month.
  *
- * Past the allowance the owner's credits pay for the excess, so a shop's busiest month is not the
- * month its system stops. What is owed is worked out for the whole month and charged as the
- * difference to what was charged before, whenever the verdict is re-read: at most one ledger row
- * per account every thirty seconds, never one per visitor. Calls are refused only once the credits
- * are gone. Credits are prepaid, so there is no bill at the end that nobody saw coming.
+ * Past the allowance the excess is usage like any other, so a shop's busiest month is not the month
+ * its system stops. What is owed is worked out for the whole month and charged as the difference to
+ * what was charged before, whenever the verdict is re-read: at most one ledger row per account
+ * every thirty seconds, never one per visitor. Calls are refused only once the included usage, the
+ * wallet and what the owner agreed to be billed for (../credits/overage.ts) are all spent.
  *
  * Enforced on the hosted product only (`DATA=cloudflare`). Local development counts but never refuses.
  */
@@ -65,7 +65,7 @@ export class DataUsageService implements OnApplicationShutdown {
     return this.cfg.data === 'cloudflare'
   }
 
-  /** Refuses the call when the month's allowance is used up and no credits are left to pay past it. */
+  /** Refuses the call when the month's allowance is used up and nothing is left to pay past it. */
   async assertWithin(userId: string, now = new Date()) {
     if (!this.enforced) return
     const period = dataApiPeriod(now)
@@ -80,16 +80,18 @@ export class DataUsageService implements OnApplicationShutdown {
       if (this.verdicts.size > MAX_VERDICTS) this.verdicts.delete(this.verdicts.keys().next().value!)
     }
     if (v.refused)
-      throw new PlanLimit(`This app's monthly data API allowance (${LABEL[v.refused]}) is used up. The owner can add credits or upgrade; it resets next month.`)
+      throw new PlanLimit(`This app's monthly data API allowance (${LABEL[v.refused]}) is used up. The owner can upgrade or raise the spending limit; it resets next month.`)
   }
 
   /**
    * Charges what the month owes past its allowance and has not been charged yet. True while the
-   * account can keep going: it has credits left to pay with. The last charge may take the balance
-   * a little below zero, like an agent turn does, bounded by one verdict's worth of traffic.
+   * account can keep going: it has credits left, or room under its spending limit. The last charge
+   * may go a little past both, like an agent turn does, bounded by one verdict's worth of traffic.
    */
   private async payOverage(userId: string, period: string, month: { used: DataApiUsage; allowed: DataApiAllowance; billed: number }) {
-    if (!this.credits || (await this.credits.balanceOf(userId)).left <= 0) return false
+    if (!this.credits) return false
+    const balance = await this.credits.balanceOf(userId)
+    if (balance.left <= 0 && balance.overage.appsLeft <= 0) return false
     const owed = dataApiOverageCredits(month.used, month.allowed)
     if (owed <= month.billed) return true
     // Compare and set: of two processes that read the same month, one charges the difference. The

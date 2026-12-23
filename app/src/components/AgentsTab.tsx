@@ -7,10 +7,11 @@ import { DefaultChatTransport, isStaticToolUIPart, isToolUIPart, lastAssistantMe
 import { useServerFn } from '@tanstack/react-start'
 import { useRouter } from '@tanstack/react-router'
 import { looksLikeCode } from '@lovbase/core/prose'
-import { appFiles, chatCreditBalance, chatState, composerActivity, requestUpgrade, stopTurn, truncateChat, undoSchemaChange, type getProjectState } from '../functions'
+import { appFiles, chatCreditBalance, chatState, composerActivity, stopTurn, truncateChat, undoSchemaChange, type getProjectState } from '../functions'
 import type { JobState } from '@lovbase/api'
 import { useDialogs } from './Dialogs'
 import { Button } from './ui/button'
+import { usd } from '@lovbase/core/billing'
 import { ChatSuggestions } from './ChatSuggestions'
 import type { Pane } from './Workspace'
 import { useT } from '../lib/i18n'
@@ -188,7 +189,6 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
 
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
   const truncate = useServerFn(truncateChat)
-  const logIntent = useServerFn(requestUpgrade)
   const abortTurn = useServerFn(stopTurn)
   const reportComposerActivity = useServerFn(composerActivity)
   const activityTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -426,37 +426,34 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
           {error && tooBusy(error) && (
             <div className="rounded-xl border border-edge bg-panel px-4 py-3.5">
               <p className="text-[13.5px] font-medium">{t('chat.busy.title', 'Too many builds at once')}</p>
-              <p className="text-[12.5px] text-fg-dim mt-1">{t('chat.busy.hint', 'Each build takes a container and they are all taken. Send it again in a moment — this one cost no credits.')}</p>
+              <p className="text-[12.5px] text-fg-dim mt-1">{t('chat.busy.hint', 'Each build takes a container and they are all taken. Send it again in a moment — this one cost nothing.')}</p>
             </div>
           )}
           {error && restarting(error) && (
             <div className="rounded-xl border border-edge bg-panel px-4 py-3.5">
               <p className="text-[13.5px] font-medium">{t('chat.restarting.title', 'The service is updating')}</p>
-              <p className="text-[12.5px] text-fg-dim mt-1">{t('chat.restarting.hint', 'It takes a few seconds. Send it again — this one cost no credits.')}</p>
+              <p className="text-[12.5px] text-fg-dim mt-1">{t('chat.restarting.hint', 'It takes a few seconds. Send it again — this one cost nothing.')}</p>
             </div>
           )}
           {creditNotice && (
             <Card className="border border-edge bg-panel py-3.5 text-fg ring-0">
             <CardContent className="px-4">
               <p className="text-[13.5px] font-medium">{recovery
-                ? t('chat.recovery.title', 'This turn stopped because credits ran out')
+                ? t('chat.recovery.title', 'This turn stopped because the usage ran out')
                 : freeBudget
                   ? t('chat.freeBudget.title', 'Free building is paused until next month')
-                  : t('chat.outOfCredits.title', 'Out of credits for this period')}</p>
+                  : t('chat.outOfCredits.title', 'This month’s usage is spent')}</p>
               {jobState?.recovery ? <RecoveryStatus job={jobState} projectId={projectId} /> : <p className="text-[12.5px] text-fg-dim mt-1">{freeBudget
-                ? t('chat.freeBudget.hint', 'This month the free plan has used everything set aside for it. Your credits are kept. Upgrade or buy credits to keep building now; your apps and data keep working either way. This message was not started.')
-                : t('chat.outOfCredits.hint', 'Buy credits to continue, upgrade your plan, or wait for the next period. This message was not started.')}</p>}
-              {/* Two ways out, in the order the person in front of this actually wants them: finish
-                  what they were doing, or change plan. A paywall that only sells the subscription
-                  loses whoever just needs the next twenty turns. */}
-              {/* Running out mid-build is the moment someone most wants to pay, and nothing here can
-                  take their money yet. Both doors are logged on the way through — not awaited, since
-                  a lost signal must never be what stops someone reaching the page. */}
+                ? t('chat.freeBudget.hint', 'This month the free plan has used everything set aside for it. What you have left is kept. Upgrade to keep building now; your apps and data keep working either way. This message was not started.')
+                : (state.user?.plan ?? 'free') === 'free'
+                  ? t('chat.outOfCredits.hintFree', 'Upgrade to keep building, or wait for next month. Your apps and data keep working. This message was not started.')
+                  : t('chat.outOfCredits.hint', 'Allow more usage in Settings to continue now, or wait for the next period. This message was not started.')}</p>}
+              {/* A paid plan goes on by allowing more this month; Free has nothing to bill, so it upgrades. */}
               <div className="mt-3 flex items-center gap-2">
-                <button type="button" onClick={() => { void logIntent({ data: { kind: 'pack', source: 'out_of_credits' } }); openSettings('billing') }}
-                  className="inline-block px-3.5 py-1.5 text-[12.5px] rounded-lg bg-fg text-ink font-medium cursor-pointer">{t('chat.buyCredits', 'Buy credits')}</button>
-                <UpgradeButton plan={state.user?.plan ?? 'free'} source="out_of_credits"
-                  className="inline-block px-3.5 py-1.5 text-[12.5px] rounded-lg border border-edge text-fg-mid hover:text-fg">{t('chat.seePlans', 'See plans')}</UpgradeButton>
+                {(state.user?.plan ?? 'free') === 'free'
+                  ? <UpgradeButton plan="free" source="out_of_credits"
+                      className="inline-block px-3.5 py-1.5 text-[12.5px] rounded-lg bg-fg text-ink font-medium">{t('chat.seePlans', 'See plans')}</UpgradeButton>
+                  : <Button size="sm" onClick={() => openSettings('billing')}>{t('chat.raiseLimit', 'Set spending limit')}</Button>}
               </div>
             </CardContent>
             </Card>
@@ -547,12 +544,12 @@ function RecoveryStatus({ job, projectId }: { job: JobState; projectId: string }
     return () => { cancelled = true; clearInterval(timer); window.removeEventListener('focus', check) }
   }, [projectId, active, balance])
   const labels = {
-    saving: t('chat.recovery.saving', 'Credits used up. Saving completed changes…'),
+    saving: t('chat.recovery.saving', 'Usage limit reached. Saving completed changes…'),
     preview: t('chat.recovery.preview', 'Changes saved. Updating the preview with a 30-second attempt budget…'),
     cleanup: t('chat.recovery.cleanup', 'Changes saved. Finishing the preview update safely…'),
-    ready: t('chat.recovery.ready', 'Changes and preview saved. Add credits to finish the remaining work.'),
+    ready: t('chat.recovery.ready', 'Changes and preview saved. Allow more usage to finish the remaining work.'),
     oldPreview: t('chat.recovery.oldPreview', 'Changes saved. The preview was not updated; showing the last successful version.'),
-    noPreview: t('chat.recovery.noPreview', 'Changes saved. A preview is not available yet. Add credits to check and finish the work.'),
+    noPreview: t('chat.recovery.noPreview', 'Changes saved. A preview is not available yet. Allow more usage to check and finish the work.'),
     saveFailed: t('chat.recovery.saveFailed', 'Changes could not be fully saved. Please retry saving.'),
     checking: t('chat.checking', 'Checking task status…'),
   }
@@ -561,8 +558,8 @@ function RecoveryStatus({ job, projectId }: { job: JobState; projectId: string }
     <p>{labels[recoveryMessage(job, now)]}</p>
     {active && startedAt && <p className="tabular-nums">{t('chat.recovery.elapsed', 'Saving · {seconds}s elapsed').replace('{seconds}', String(Math.max(0, Math.floor((now - startedAt) / 1000))))}</p>}
     {creditLeft > 0 && <p>{active
-      ? t('chat.recovery.toppedUp', 'Credits received. You can continue once saving finishes.')
-      : t('chat.recovery.canContinue', 'Credits are available. Send a message when you are ready to continue.')}</p>}
+      ? t('chat.recovery.toppedUp', 'There is usage to spend again. You can continue once saving finishes.')
+      : t('chat.recovery.canContinue', 'There is usage to spend. Send a message when you are ready to continue.')}</p>}
   </div>
 }
 
@@ -1100,9 +1097,9 @@ function ChangesCard({ tools, onFocus }: { tools: ToolUIPart[]; onFocus?: (pane:
 }
 
 /**
- * The foot of a finished reply: what the turn took, quietly ("Took 50s · 6 steps · 7 credits"),
+ * The foot of a finished reply: what the turn took, quietly ("Took 50s · 6 steps · $0.07"),
  * pressed for the whole of it; the time it ended; and, under the pointer, copy and regenerate.
- * The model, tokens and the credit breakdown are there for whoever goes looking.
+ * The model, tokens and what each part cost are there for whoever goes looking.
  */
 function TurnFooter({ message, tools, disabled, onRetry }: { message: UIMessage; tools: ToolUIPart[]; disabled: boolean; onRetry?: () => void }) {
   const t = useT()
@@ -1110,8 +1107,8 @@ function TurnFooter({ message, tools, disabled, onRetry }: { message: UIMessage;
   const m = (message.metadata ?? {}) as TurnMeta
   const steps = tally(tools).steps
   const cost = typeof m.credits !== 'number' ? null
-    : m.byok && !m.credits ? t('chat.cost.byok', 'Own model · no credits')
-    : m.credits > 0 ? t('chat.cost.credits', '{n} credits').replace('{n}', String(m.credits)) : null
+    : m.byok && !m.credits ? t('chat.cost.byok', 'Own model · no charge')
+    : m.credits > 0 ? usd(m.credits) : null
   const stats = [
     m.ms ? tookLabel(t, m.ms) : null,
     steps ? (steps === 1 ? t('chat.work.steps1', '1 step') : t('chat.work.steps', '{n} steps').replace('{n}', String(steps))) : null,
@@ -1154,7 +1151,7 @@ function TurnTrace({ tools, meta: m, stats }: { tools: ToolUIPart[]; meta: TurnM
     tokens ? t('chat.cost.tokens', '{in} in / {out} out tokens').replace('{in}', String(m.inTokens ?? 0)).replace('{out}', String(m.outTokens ?? 0)) : null,
     m.requests !== undefined ? t('chat.cost.requests', '{n} model requests').replace('{n}', String(m.requests)) : null,
     m.cachedTokens !== undefined ? t('chat.cost.cached', '{n} cached input tokens').replace('{n}', String(m.cachedTokens)) : null,
-    m.modelCredits !== undefined ? t('chat.cost.breakdown', 'Model {model} / sandbox {sandbox} credits').replace('{model}', String(m.modelCredits)).replace('{sandbox}', String(m.containerCredits ?? 0)) : null,
+    m.modelCredits !== undefined ? t('chat.cost.breakdown', 'Model {model} / sandbox {sandbox}').replace('{model}', usd(m.modelCredits)).replace('{sandbox}', usd(m.containerCredits ?? 0)) : null,
     m.unmeasuredRequests ? t('chat.cost.unmeasured', '{n} requests have no usage data').replace('{n}', String(m.unmeasuredRequests)) : null,
     m.usageSummaryUnavailable ? t('chat.cost.unavailable', 'Detailed usage is unavailable') : null,
   ].filter((s): s is string => !!s)

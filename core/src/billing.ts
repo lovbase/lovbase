@@ -241,6 +241,13 @@ export const USAGE_PRICES = {
   rowsReadPerB: ROWS_READ_USD_PER_M * 1000 * SERVICE_MARGIN,
 } as const
 
+/** Credits as the money they are: 600 is "$6", 7 is "$0.07". */
+export function usd(credits: number): string {
+  const amount = Math.abs(credits) * CREDIT_USD
+  const digits = credits % 100 === 0 ? 0 : 2
+  return `${credits < 0 ? '-' : ''}$${amount.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`
+}
+
 /** Which part of the allowance is used up, or null while there is room in all three. */
 export function dataApiExceeded(used: DataApiUsage, allowed: DataApiAllowance): keyof DataApiAllowance | null {
   for (const k of ['requests', 'rowsRead', 'rowsWritten'] as const) if (used[k] >= allowed[k]) return k
