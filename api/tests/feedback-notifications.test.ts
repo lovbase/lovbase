@@ -19,7 +19,7 @@ const input = () => feedbackInput.parse({ id: crypto.randomUUID(), kind: 'sugges
 beforeAll(async () => {
   await schema.ready()
   for (const id of ['owner','other','admin','rate']) await query('INSERT INTO "user"(id,name,email) VALUES($1,$1,$2)', [id, `${id}@test.invalid`])
-  await query(`INSERT INTO lb_projects(id,owner_id,name,ir) VALUES('project','owner','Demo','{"entities":[]}')`)
+  await query(`INSERT INTO lb_projects(id,workspace_id,name,ir) VALUES('project','owner','Demo','{"entities":[]}')`)
   await query(`INSERT INTO lb_apps(id,project_id,name) VALUES('app','project','App')`)
 }, 30000)
 afterAll(() => pool.end())

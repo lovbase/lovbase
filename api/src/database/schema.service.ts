@@ -13,6 +13,7 @@ import { feedbackSchema } from '../modules/feedback/schema'
 import { runtimeSchema } from '../modules/jobs/runtime.schema'
 import { leaseSchema } from '../modules/sandbox/lease.schema'
 import { teamProfileSchema } from '../modules/accounts/team-profile.schema'
+import { toWorkspacesAfter, toWorkspacesBefore, workspaceSchema } from '../modules/workspaces/schema'
 import { membersSchema } from '../modules/members/members.schema'
 
 // Column shapes for the platform database's SQLite dialect (see docs/platform-sqlite.md):
@@ -84,24 +85,7 @@ const CORE: string[] = [
     image TEXT,
     "createdAt" ${CREATED},
     "updatedAt" ${CREATED},
-    "isAdmin" ${FALSE},
-    plan TEXT NOT NULL DEFAULT 'free',
-    plan_since TEXT,
-    period_start TEXT,
-    credits_bonus INTEGER NOT NULL DEFAULT 0,
-    stripe_customer_id TEXT,
-    stripe_subscription_id TEXT,
-    stripe_account_id TEXT,
-    stripe_mode TEXT,
-    stripe_paid_until TEXT,
-    stripe_paid_start TEXT,
-    stripe_status TEXT,
-    stripe_interval TEXT,
-    stripe_cancel_at_period_end ${FALSE},
-    stripe_entitlement_revoked_at TEXT,
-    credit_debt INTEGER NOT NULL DEFAULT 0 CHECK (credit_debt >= 0),
-    paid_credit_locked ${FALSE},
-    wallet_lots_ready ${FALSE}
+    "isAdmin" ${FALSE}
   )`,
   `CREATE TABLE IF NOT EXISTS session (
     id TEXT PRIMARY KEY,
@@ -141,10 +125,12 @@ const CORE: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS verification_identifier_idx ON verification(identifier)`,
 
-  // One level of folders per owner; a project sits in at most one folder.
+  ...workspaceSchema,
+
+  // One level of folders per workspace; a project sits in at most one folder.
   `CREATE TABLE IF NOT EXISTS lb_folders (
     id TEXT PRIMARY KEY,
-    owner_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
     name TEXT NOT NULL,
     created_at ${CREATED}
   )`,
@@ -152,7 +138,8 @@ const CORE: string[] = [
   // are a cache of what the project's own SQLite database contains (see ProjectDataService.refresh).
   `CREATE TABLE IF NOT EXISTS lb_projects (
     id TEXT PRIMARY KEY,
-    owner_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    created_by TEXT,
     name TEXT NOT NULL DEFAULT '',
     ir TEXT NOT NULL,
     ddl TEXT NOT NULL DEFAULT '',
@@ -164,7 +151,9 @@ const CORE: string[] = [
     created_at ${CREATED},
     updated_at ${CREATED}
   )`,
-  `CREATE INDEX IF NOT EXISTS lb_projects_owner ON lb_projects(owner_id)`,
+  // Who in the workspace made it. Not a reference: the project outlives their account.
+  `ALTER TABLE lb_projects ADD COLUMN created_by TEXT`,
+  `CREATE INDEX IF NOT EXISTS lb_projects_owner ON lb_projects(workspace_id)`,
   // A workspace (project) owns the data; it can have many apps (frontends), each with its own sandbox.
   // Published apps get a stable subdomain (`slug`); the preview host changes whenever a container
   // is recreated. `cover_at` is when a cover was last photographed — distinct from published_at:
@@ -235,10 +224,11 @@ const CORE: string[] = [
   // The spend ledger. `in_tokens`/`out_tokens`/`container_ms` are what the turn actually consumed:
   // without them the ledger records that something was charged but not whether the charge covered
   // the spend, which is the only question that matters. `cost_usd` is the provider cost before the
-  // tier markup — the number to compare revenue against.
+  // tier markup — the number to compare revenue against. `workspace_id` pays; `user_id` is the
+  // member whose work it was, or nobody's for the traffic of apps and for storage.
   `CREATE TABLE IF NOT EXISTS lb_credits (
     id INTEGER PRIMARY KEY,
-    user_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
     project_id TEXT,
     kind TEXT NOT NULL,
     credits INTEGER NOT NULL,
@@ -253,7 +243,8 @@ const CORE: string[] = [
     idempotency_key TEXT,
     created_at ${CREATED}
   )`,
-  `CREATE INDEX IF NOT EXISTS lb_credits_user_ts ON lb_credits(user_id, created_at DESC)`,
+  `ALTER TABLE lb_credits ADD COLUMN user_id TEXT`,
+  `CREATE INDEX IF NOT EXISTS lb_credits_user_ts ON lb_credits(workspace_id, created_at DESC)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS lb_credit_idempotency ON lb_credits(idempotency_key) WHERE idempotency_key IS NOT NULL`,
   // Credits coming *in*: a pack someone bought, or a grant an admin handed over. The spend
   // ledger above cannot hold these — it is summed as "used this period", and a negative row
@@ -261,7 +252,7 @@ const CORE: string[] = [
   // a webhook Stripe retries three times still grants the credits once.
   `CREATE TABLE IF NOT EXISTS lb_credit_grants (
     id INTEGER PRIMARY KEY,
-    user_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
     credits INTEGER NOT NULL,
     source TEXT NOT NULL,
     amount_usd REAL NOT NULL DEFAULT 0,
@@ -273,7 +264,7 @@ const CORE: string[] = [
     stripe_mode TEXT,
     created_at ${CREATED}
   )`,
-  `CREATE INDEX IF NOT EXISTS lb_credit_grants_user_ts ON lb_credit_grants(user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS lb_credit_grants_user_ts ON lb_credit_grants(workspace_id, created_at DESC)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS lb_credit_grants_ref ON lb_credit_grants(ref) WHERE ref IS NOT NULL`,
   // A sandbox container loses its filesystem when it is evicted, so the generated source is
   // mirrored here after every change and written back when a fresh container comes up.
@@ -364,6 +355,6 @@ const CORE: string[] = [
 
 /** Everything above and in the modules, with its fingerprint. */
 function schema() {
-  const statements = [...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...integrationSchema, ...mcpServerSchema, ...computersSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema, ...teamProfileSchema]
+  const statements = [...toWorkspacesBefore, ...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...integrationSchema, ...mcpServerSchema, ...computersSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema, ...teamProfileSchema, ...toWorkspacesAfter]
   return { statements, version: fingerprint(statements) }
 }

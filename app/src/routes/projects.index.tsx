@@ -26,7 +26,7 @@ function Projects() {
   const t = useT()
   const dialogs = useDialogs()
   const { locale } = useI18n()
-  const { user, projects, folders, limit, credits } = Route.useLoaderData()
+  const { user, workspaces, projects, folders, limit, credits } = Route.useLoaderData()
   const { view = 'all' } = Route.useSearch()
   const router = useRouter()
   const create = useServerFn(newProject)
@@ -43,6 +43,7 @@ function Projects() {
   const title = view === 'starred' ? t('nav.starred', 'Starred') : view === 'mine' ? t('nav.mine', 'Created by me') : folderName ?? t('nav.allProjects', 'All projects')
   const shown = useMemo(() => projects.filter((p) => {
     if (view === 'starred' && !p.starred) return false
+    if (view === 'mine' && !p.mine) return false
     if (view.startsWith('folder:') && p.folderId !== view.slice(7)) return false
     return true
   }), [projects, view])
@@ -74,7 +75,7 @@ function Projects() {
 
   return (
     <div className="min-h-screen bg-ink text-fg antialiased flex">
-      <Sidebar user={user} credits={credits} projects={projects} folders={folders} used={projects.length} limit={limit} active="projects" view={view} />
+      <Sidebar user={user} workspaces={workspaces} credits={credits} projects={projects} folders={folders} used={projects.length} limit={limit} active="projects" view={view} />
       <main className="flex-1 min-w-0 m-2 sm:ml-0 panel-card flex flex-col overflow-hidden">
         {/* pt on small screens is the room the floating menu button needs; the rail gives it on a
             desktop by simply not being on top of anything. */}
@@ -89,7 +90,7 @@ function Projects() {
               <Plus className="size-4" /> {t('projects.new', 'New project')}
             </button>
           </div>
-          {limitMsg && <div className="mb-4 flex items-center gap-3 text-[13px] text-fg-mid border border-edge rounded-lg px-4 py-3 bg-ink"><p className="flex-1">{limitMsg}</p><UpgradeButton plan={user.plan} source="project_limit" className="shrink-0 underline underline-offset-4">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton></div>}
+          {limitMsg && <div className="mb-4 flex items-center gap-3 text-[13px] text-fg-mid border border-edge rounded-lg px-4 py-3 bg-ink"><p className="flex-1">{limitMsg}</p><UpgradeButton workspace={user.workspace} source="project_limit" className="shrink-0 underline underline-offset-4">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton></div>}
           {shown.length === 0 ? (
             <div className="border border-dashed border-edge-strong rounded-xl py-14 text-center">
               <p className="text-fg-mid text-[14px]">{projects.length === 0 ? t('projects.emptyAll', 'No projects yet') : t('projects.emptyFiltered', 'Nothing here')}</p>
@@ -115,7 +116,7 @@ function Projects() {
                       )}
                     </div>
                     <div className={`pt-3 px-1 flex items-start gap-2.5 transition-opacity ${going ? 'opacity-45' : ''}`}>
-                      <Avatar src={user.image} seed={user.email} name={user.name || user.email} size={28} className="mt-0.5" />
+                      {p.maker && <Avatar src={p.maker.image} seed={p.maker.email} name={p.maker.name || p.maker.email} size={28} className="mt-0.5" />}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           {p.starred && <Star className="size-3.5 fill-fg text-fg shrink-0" />}
@@ -146,8 +147,10 @@ function Projects() {
                       )}
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onClick={() => setSharing({ id: p.id, name: p.name ?? '' })}><LayoutTemplate className="size-4" /> {t('tpl.publish.menu', 'Publish as template')}</DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onClick={() => del(p.id, p.name || t('builder.untitled', 'Untitled project'))} className="text-destructive">{t('projects.deleteProject', 'Delete project')}</DropdownMenuItem>
+                      {user.workspace.role === 'owner' && <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={() => del(p.id, p.name || t('builder.untitled', 'Untitled project'))} className="text-destructive">{t('projects.deleteProject', 'Delete project')}</DropdownMenuItem>
+                      </>}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </li>

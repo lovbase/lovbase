@@ -17,6 +17,7 @@ export function ByokSettings({ llm, onUpgrade, onChange, compact }: { llm: Await
   const clear = useServerFn(clearSettings)
   const listModels = useServerFn(listMyModels)
   const router = useRouter()
+  const { id: workspaceId, role } = llm.user.workspace
   const [provider, setProvider] = useState<ProviderId>(() => llm.baseUrl ? PROVIDERS.find((p) => p.url === llm.baseUrl)?.id ?? 'custom' : 'openrouter')
   const [baseUrl, setBaseUrl] = useState(llm.baseUrl || PROVIDERS[1].url)
   const [apiKey, setApiKey] = useState('')
@@ -36,7 +37,7 @@ export function ByokSettings({ llm, onUpgrade, onChange, compact }: { llm: Await
 
   async function fetchModels() {
     setFetching(true); setCatalog(null); setCatalogError('')
-    try { setCatalog(await listModels({ data: { baseUrl, apiKey } })) }
+    try { setCatalog(await listModels({ data: { workspaceId, baseUrl, apiKey } })) }
     catch (e) {
       const m = e instanceof Error ? e.message.replace(/^LIMIT:/, '') : String(e)
       setCatalogError(m.includes('KEY_UNREADABLE') ? t('account.byok.unreadable', 'The saved key can no longer be decrypted (the encryption key changed), so the platform model is in use. Enter the key once more to restore it.')
@@ -53,7 +54,7 @@ export function ByokSettings({ llm, onUpgrade, onChange, compact }: { llm: Await
           <p className="text-[14px]">{t('account.byok.title', 'Bring your own model')}</p>
           <p className="text-[13px] leading-5 text-fg-dim mt-0.5">{t('account.byok.lockedShort', 'Use your own key and model. Pro and above.')}</p>
         </div>
-        <Link to="/pricing" onClick={onUpgrade} className="shrink-0 inline-flex items-center h-8 px-3.5 rounded-lg bg-fg text-ink text-[13px] font-medium">{t('account.byok.unlock', 'Upgrade to unlock')}</Link>
+        {role === 'owner' && <Link to="/pricing" onClick={onUpgrade} className="shrink-0 inline-flex items-center h-8 px-3.5 rounded-lg bg-fg text-ink text-[13px] font-medium">{t('account.byok.unlock', 'Upgrade to unlock')}</Link>}
       </section>
     )
 
@@ -68,7 +69,7 @@ export function ByokSettings({ llm, onUpgrade, onChange, compact }: { llm: Await
   async function submit() {
     setBusy(true); setMsg('')
     try {
-      await save({ data: { baseUrl, apiKey, model } })
+      await save({ data: { workspaceId, baseUrl, apiKey, model } })
       setApiKey(''); setMsg(t('account.byok.saved', 'Saved. Generation now runs on your own model.')); router.invalidate(); onChange?.()
     } catch (e) { setMsg(e instanceof Error ? e.message.replace(/^LIMIT:/, '') : String(e)) } finally { setBusy(false) }
   }

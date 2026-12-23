@@ -16,6 +16,12 @@ test('login preserves template remix and MCP consent destinations together',() =
   for (const value of ['https://evil.test','//evil.test','/mcp/authorize?request=bad','/api/auth/sign-out'])
     expect(authReturn(value)).toBeUndefined()
 })
+test('login leads back to a workspace invitation', () => {
+  const invite = `/invite/${'aB3_-'.repeat(6)}xy`
+  expect(authReturn(invite)).toBe(invite)
+  expect(authReturn(`${invite}?next=https://evil.test`)).toBe(invite)
+  for (const value of ['/invite/short', `${invite}/more`, `https://evil.test${invite}`]) expect(authReturn(value)).toBeUndefined()
+})
 test('login return URLs cannot escape the current origin',() => {
   for (const value of ['https://evil.test','//evil.test','/\\evil.test','/\nevil.test',null]) expect(safeReturnTo(value)).toBe('/home')
   expect(safeReturnTo('/mcp/authorize?request=abc')).toBe('/mcp/authorize?request=abc')

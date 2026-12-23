@@ -1,5 +1,4 @@
 import { LimitsService } from '../limits/limits.service'
-import { effectivePlan } from '@lovbase/core/billing'
 import type { UserCtx } from '../auth/access.service'
 import { Injectable } from '../../di'
 import { emptyIR } from '@lovbase/core/ir'
@@ -9,8 +8,7 @@ import { bool, date, json, NOW } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { ProjectDataService } from '../projectdb/project-data.service'
 import { randomId } from '../../common/ids'
-import { planOf } from '@lovbase/core/plans'
-import { PlanLimit } from '../../common/errors'
+import type { Actor, WorkspaceId } from '../workspaces/workspace.types'
 import { NotFound } from '../../common/errors'
 import type { LogEntry, Project } from './project.types'
 
@@ -30,6 +28,11 @@ export function toProject(row: any): Project {
   }
 }
 
+export type ListedProject = Project & {
+  cover_app_id: string | null; cover_at: Date | null
+  maker: { id: string; name: string; email: string; image: string | null } | null
+}
+
 @Injectable()
 export class ProjectsService {
   constructor(
@@ -40,28 +43,24 @@ export class ProjectsService {
   ) {}
 
   async createFor(ctx: UserCtx): Promise<Project> {
-    return this.create(ctx.user.id)
+    return this.create({ userId: ctx.user.id, workspaceId: ctx.user.workspace.id })
   }
 
-  /** Creates the row. Its database comes into being on first use. Owner quota checks share this transaction. */
-  async create(ownerId: string, fixedId?: string): Promise<Project> {
+  /** Creates the row. Its database comes into being on first use. Quota checks share this transaction. */
+  async create({ userId, workspaceId }: Actor, fixedId?: string): Promise<Project> {
     await this.schema.ready()
     const id = fixedId ?? 'a' + randomId(11)
     const client = await this.pool.connect()
     let project: Project
     try {
       // Transactions on the platform database run one at a time, so the count below cannot race
-      // another creation by the same owner.
+      // another creation in the same workspace.
       await client.query('BEGIN')
-      const account = await client.query('SELECT * FROM "user" WHERE id=$1', [ownerId])
-      const count = await client.query('SELECT count(*) n FROM lb_projects WHERE owner_id=$1', [ownerId])
-      const cap = planOf(effectivePlan(account.rows[0] ?? { plan: 'free' })).projects
-      if (cap !== null && count.rows[0].n >= cap) throw new PlanLimit('Project limit reached')
-      await this.limits.lock(client,ownerId)
-      await this.limits.assertAccount(ownerId,client)
+      await this.limits.assertNewProject(workspaceId, client)
+      await this.limits.assertAccount(workspaceId, client)
       const r = await client.query(
-        `INSERT INTO lb_projects (id, owner_id, ir, api_token) VALUES ($1, $2, $3, $4) RETURNING *`,
-        [id, ownerId, JSON.stringify(emptyIR()), 'lb_' + randomId(32)])
+        `INSERT INTO lb_projects (id, workspace_id, created_by, ir, api_token) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+        [id, workspaceId, userId, JSON.stringify(emptyIR()), 'lb_' + randomId(32)])
       await client.query(`INSERT INTO lb_apps (id, project_id, name) VALUES ($1, $1, $2)`, [id, DEFAULT_APP_NAME])
       // New apps are for signed-in members until the owner makes them public (AppMembersService).
       await client.query(`INSERT INTO lb_app_access (project_id, mode) VALUES ($1, 'members')`, [id])
@@ -85,19 +84,24 @@ export class ProjectsService {
    * photograph, but it can fail, and anything published before covers existed never had one. A
    * lateral join rather than a query per card, and no guessing: a card that guesses is a 404.
    */
-  async listFor(ownerId: string): Promise<(Project & { cover_app_id: string | null; cover_at: Date | null })[]> {
+  async listFor(workspaceId: WorkspaceId): Promise<ListedProject[]> {
     await this.schema.ready()
     const r = await this.pool.query(
-      `SELECT p.*, a.id AS cover_app_id, a.cover_at
+      `SELECT p.*, a.id AS cover_app_id, a.cover_at, u.name AS maker_name, u.email AS maker_email, u.image AS maker_image
          FROM lb_projects p
+         LEFT JOIN "user" u ON u.id = p.created_by
          LEFT JOIN lb_apps a ON a.id = (
            SELECT id FROM lb_apps
             WHERE project_id = p.id AND cover_at IS NOT NULL
             ORDER BY cover_at DESC LIMIT 1
          )
-        WHERE p.owner_id = $1
-        ORDER BY p.updated_at DESC`, [ownerId])
-    return r.rows.map((row) => Object.assign(toProject(row), { cover_app_id: (row.cover_app_id as string | null) ?? null, cover_at: date(row.cover_at) }))
+        WHERE p.workspace_id = $1
+        ORDER BY p.updated_at DESC`, [workspaceId])
+    return r.rows.map((row) => Object.assign(toProject(row), {
+      cover_app_id: (row.cover_app_id as string | null) ?? null, cover_at: date(row.cover_at),
+      // Null once their account is gone.
+      maker: row.maker_email ? { id: String(row.created_by), name: String(row.maker_name ?? ''), email: String(row.maker_email), image: (row.maker_image as string | null) ?? null } : null,
+    }))
   }
 
   async find(id: string): Promise<Project | null> {

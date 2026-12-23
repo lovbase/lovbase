@@ -1,3 +1,5 @@
+import { WorkspacesService } from '../workspaces/workspaces.service'
+import type { Actor } from '../workspaces/workspace.types'
 import { z } from 'zod'
 import { Injectable } from '../../di'
 import { InjectPool, type Pool } from '../../database/pool.provider'
@@ -106,6 +108,7 @@ export class CommunityTemplatesService {
     private readonly apps: AppsService,
     private readonly data: ProjectDataService,
     private readonly storage: StorageService,
+    private readonly workspaces: WorkspacesService,
   ) {}
 
   async categories(): Promise<TemplateCategory[]> {
@@ -154,7 +157,7 @@ export class CommunityTemplatesService {
     const input = publishTemplateInput.parse(raw)
     await this.schema.ready()
     const project = await this.projects.find(input.projectId)
-    if (!project || project.owner_id !== userId) throw new Forbidden('Not your project')
+    if (!project || !await this.workspaces.forMember(userId, project.workspace_id)) throw new Forbidden('Not your project')
     const app = await this.apps.find(project.id, input.appId)
     if (!app) throw new NotFound('App not found')
     if (!app.published_at) throw new DomainError('Publish the app first: the template is made from the published version')
@@ -235,7 +238,7 @@ export class CommunityTemplatesService {
    * source. No rows — templates never carry any. Retrying with the same request id returns the
    * project the first attempt made; a failed attempt leaves no project behind.
    */
-  async use(userId: string, id: string, name: string, requestId: string) {
+  async use({ userId, workspaceId }: Actor, id: string, name: string, requestId: string) {
     await this.schema.ready()
     const prior = await this.pool.query('SELECT project_id FROM lb_community_template_uses WHERE user_id = $1 AND request_id = $2', [userId, requestId])
     if (prior.rows[0]) return { projectId: String(prior.rows[0].project_id) }
@@ -243,11 +246,11 @@ export class CommunityTemplatesService {
     if (!t.rows[0] || t.rows[0].status !== 'approved') throw new NotFound('Template not found')
     const files = await readTemplateFiles(this.pool, id, t.rows[0].files)
     const statements = snapshotSchema(t.rows[0].ddl as string | null, t.rows[0].ir)
-    const project = await this.projects.create(userId)
+    const project = await this.projects.create({ userId, workspaceId })
     try {
       // Named first: the description refreshed after the tables are made carries the name.
       await this.projects.setName(project.id, name)
-      if (statements.length) await this.data.batch({ id: project.id, owner_id: userId, read_only: false }, statements, 'owner')
+      if (statements.length) await this.data.batch({ id: project.id, workspace_id: workspaceId, read_only: false }, statements, 'owner')
       else await this.data.refresh(project.id)
       if (files.length) await this.apps.saveSnapshot(project.id, files)
       const used = await this.pool.query(

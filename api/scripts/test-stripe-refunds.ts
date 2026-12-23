@@ -1,3 +1,4 @@
+import { personalWorkspace } from '../src/modules/workspaces/workspace.types'
 import 'reflect-metadata'
 import { config } from 'dotenv'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -29,12 +30,12 @@ try {
   const queues = { refreshPriorities: async () => {} }
   const refunds = new RefundsService(pool, cfg, schema, queues as any)
   const billing = new BillingService(pool, cfg, schema, queues as any, refunds)
-  const credits = new CreditsService(pool, schema), userId = randomUUID()
+  const credits = new CreditsService(pool, schema), userId = randomUUID(), workspace = personalWorkspace(userId)
   const pm = await stripe.paymentMethods.create({ type: 'card', card: { token: 'tok_visa' } })
   const customer = await stripe.customers.create({ payment_method: pm.id, invoice_settings: { default_payment_method: pm.id }, metadata: { lovbase_refund_regression: userId } })
   customerId = customer.id
-  await pool.query(`INSERT INTO "user"(id,name,email,stripe_customer_id,stripe_account_id,stripe_mode)
-    VALUES($1,'Refund regression',$2,$3,$4,'test')`, [userId, `${userId}@test.invalid`, customer.id, account.id])
+  await pool.query(`INSERT INTO "user"(id,name,email) VALUES($1,'Refund regression',$2)`, [userId, `${userId}@test.invalid`])
+  await pool.query(`UPDATE lb_workspaces SET stripe_customer_id=$2,stripe_account_id=$3,stripe_mode='test' WHERE id=$1`, [userId, customer.id, account.id])
   async function deliver(type: string, id: string) {
     const evt = { id: `evt_local_${randomUUID()}`, livemode: false, type, data: { object: { id, customer: customer.id } } } as Stripe.Event
     await billing.apply(evt); await refunds.retry()
@@ -49,29 +50,29 @@ try {
     const db = await pool.connect()
     try {
       await db.query('BEGIN')
-      await walletReady(db, userId)
-      const grant = await db.query(`INSERT INTO lb_credit_grants(user_id,credits,source,amount_usd,ref,stripe_payment_intent_id,stripe_charge_id,stripe_account_id,stripe_mode)
+      await walletReady(db, workspace)
+      const grant = await db.query(`INSERT INTO lb_credit_grants(workspace_id,credits,source,amount_usd,ref,stripe_payment_intent_id,stripe_charge_id,stripe_account_id,stripe_mode)
         VALUES($1,200,'purchase',10,$2,$2,$3,$4,'test') RETURNING id`, [userId, pi.id, chargeId, account.id])
-      await addWalletGrant(db, userId, grant.rows[0].id, 200, 'purchase')
+      await addWalletGrant(db, workspace, grant.rows[0].id, 200, 'purchase')
       await db.query('COMMIT')
     } catch (error) { await db.query('ROLLBACK').catch(() => {}); throw error }
     finally { db.release() }
     return chargeId
   }
   const chargeId = await purchase()
-  await credits.grant(userId, 50, { source: 'admin', note: 'Test regression gift' })
-  assert.equal(await credits.charge(userId, { kind: 'message', credits: 105, idempotencyKey: 'regression-spend' }), true)
+  await credits.grant(workspace, 50, { source: 'admin', note: 'Test regression gift' })
+  assert.equal(await credits.charge(workspace, { kind: 'message', credits: 105, idempotencyKey: 'regression-spend' }), true)
   const partial = await stripe.refunds.create({ charge: chargeId, amount: 500 })
   await deliver('refund.created', partial.id)
-  assert.equal((await credits.balanceOf(userId)).bonus, 75)
+  assert.equal((await credits.balanceOf(workspace)).bonus, 75)
   const rest = await stripe.refunds.create({ charge: chargeId })
   await deliver('refund.created', rest.id)
   await deliver('refund.updated', partial.id)
-  assert.equal((await credits.balanceOf(userId)).debt, 75)
-  assert.equal((await credits.balanceOf(userId)).bonus, 50)
+  assert.equal((await credits.balanceOf(workspace)).debt, 75)
+  assert.equal((await credits.balanceOf(workspace)).bonus, 50)
   const replacementCharge = await purchase()
-  assert.equal((await credits.balanceOf(userId)).debt, 0)
-  assert.equal((await credits.balanceOf(userId)).bonus, 175)
+  assert.equal((await credits.balanceOf(workspace)).debt, 0)
+  assert.equal((await credits.balanceOf(workspace)).bonus, 175)
   await stripe.refunds.create({ charge: replacementCharge })
   await deliver('charge.refunded', replacementCharge)
   for (const yearly of [false, true]) {
@@ -79,15 +80,15 @@ try {
     subscriptionIds.push(sub.id)
     const invoiceId = oid(sub.latest_invoice)!
     await deliver('invoice.paid', invoiceId)
-    assert.equal((await credits.balanceOf(userId)).plan, 'pro')
+    assert.equal((await credits.balanceOf(workspace)).plan, 'pro')
     const payments = await stripe.invoicePayments.list({ invoice: invoiceId, status: 'paid', limit: 100 })
     const pi = await stripe.paymentIntents.retrieve(oid(payments.data[0].payment.payment_intent)!)
     const refund = await stripe.refunds.create({ charge: oid(pi.latest_charge)! })
     await deliver('refund.created', refund.id)
-    assert.equal((await credits.balanceOf(userId)).plan, 'free')
+    assert.equal((await credits.balanceOf(workspace)).plan, 'free')
     assert.equal((await stripe.subscriptions.retrieve(sub.id)).status, 'canceled')
     await deliver('customer.subscription.updated', sub.id)
-    assert.equal((await credits.balanceOf(userId)).plan, 'free')
+    assert.equal((await credits.balanceOf(workspace)).plan, 'free')
   }
   console.log('Stripe Test refund regression passed: partial/cumulative pack refunds, duplicate events, protected gifts, debt settlement, monthly/annual Pro cancellation and stale-event fence.')
 } catch (error) {

@@ -30,7 +30,7 @@ const SESSION_MS = 30 * 24 * 3600_000
 const MAX_FAILURES = 10
 const LOCK_MS = 15 * 60_000
 
-type ProjectRef = { id: string; owner_id: string }
+type ProjectRef = { id: string; workspace_id: string }
 
 class Invalid extends DomainError {}
 class Conflict extends DomainError { readonly status = 409 }
@@ -121,7 +121,7 @@ export class AppMembersService {
 
   /** The plan's cap on members per project, from the owner's plan; null is no cap. */
   async limit(project: ProjectRef): Promise<number | null> {
-    const r = await this.pool.query(`SELECT * FROM "user" WHERE id = $1`, [project.owner_id])
+    const r = await this.pool.query(`SELECT * FROM lb_workspaces WHERE id = $1`, [project.workspace_id])
     return planOf(effectivePlan(r.rows[0] ?? { plan: 'free' })).appMembers
   }
 

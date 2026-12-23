@@ -1,3 +1,4 @@
+import { inMemberWorkspace } from '../workspaces/workspaces.service'
 import { Injectable } from '../../di'
 import { Logger } from '../../common/logger'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -228,7 +229,7 @@ export class McpService {
   }
 
   private async requireProject(userId: string, projectId: string, db: Queryable = this.pool) {
-    const result = await db.query('SELECT id FROM lb_projects WHERE id = $1 AND owner_id = $2', [projectId, userId])
+    const result = await db.query(`SELECT p.id FROM lb_projects p WHERE p.id = $1 AND ${inMemberWorkspace('p', '$2')}`, [projectId, userId])
     if (!result.rowCount) throw new NotFound('Project not found.')
   }
 
@@ -481,7 +482,7 @@ export class McpService {
     const db = await this.pool.connect()
     try {
       await db.query('BEGIN')
-      const owned = await db.query('SELECT id FROM lb_projects WHERE id=$1 AND owner_id=$2', [projectId, userId])
+      const owned = await db.query(`SELECT p.id FROM lb_projects p WHERE p.id=$1 AND ${inMemberWorkspace('p', '$2')}`, [projectId, userId])
       if (!owned.rows.length) throw new NotFound('Project not found.')
       const count = await db.query('SELECT count(*) AS count FROM lb_project_mcp_servers WHERE project_id=$1 AND enabled = 1 AND server_id<>$2', [projectId, serverId])
       if (Number(count.rows[0].count) >= this.cfg.env.MCP_MAX_SERVERS_PER_PROJECT) throw new DomainError('This project has reached its MCP server limit.')
@@ -521,7 +522,7 @@ export class McpService {
 
   private async projectAccess(db: Queryable, userId: string, projectId: string, row: any) {
     const result = await db.query(`SELECT pc.allowed_tools FROM lb_project_mcp_servers pc JOIN lb_projects p ON p.id=pc.project_id
-      WHERE p.id=$1 AND p.owner_id=$2 AND pc.server_id=$3 AND pc.enabled = 1`, [projectId, userId, row.id])
+      WHERE p.id=$1 AND ${inMemberWorkspace('p', '$2')} AND pc.server_id=$3 AND pc.enabled = 1`, [projectId, userId, row.id])
     if (!result.rowCount || !row.account_enabled || row.state === 'unavailable' || row.state === 'auth_required' || row.state === 'pending') throw new NotFound('MCP server is not enabled for this project.')
     return json<string[] | null>(result.rows[0].allowed_tools)
   }

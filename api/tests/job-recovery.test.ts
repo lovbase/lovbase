@@ -15,7 +15,7 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
 /** A user, a project and its app with the same id, so a job row can point at all three. */
 async function project(id: string) {
   await query(`INSERT INTO "user"(id,name,email) VALUES($1,$1,$1||'@test.invalid') ON CONFLICT DO NOTHING`, ['u'])
-  await query(`INSERT INTO lb_projects(id,owner_id,ir) VALUES($1,'u','{"version":1,"entities":[]}')`, [id])
+  await query(`INSERT INTO lb_projects(id,workspace_id,ir) VALUES($1,'u','{"version":1,"entities":[]}')`, [id])
   await query(`INSERT INTO lb_apps(id,project_id) VALUES($1,$1)`, [id])
 }
 async function job(id: string, fields: Record<string, unknown>) {

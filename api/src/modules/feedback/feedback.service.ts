@@ -1,3 +1,4 @@
+import { inMemberWorkspace } from '../workspaces/workspaces.service'
 import { Injectable } from '../../di'
 import { feedbackInput, feedbackStatus, FEEDBACK_IMAGE_BYTES, type FeedbackInput, type FeedbackStatus } from '@lovbase/core/feedback'
 import { InjectPool, type Pool } from '../../database/pool.provider'
@@ -44,7 +45,7 @@ export class FeedbackService {
         return { id: input.id }
       }
       if (input.projectId) {
-        const project = await client.query('SELECT 1 FROM lb_projects WHERE id=$1 AND owner_id=$2', [input.projectId, user.id])
+        const project = await client.query(`SELECT 1 FROM lb_projects p WHERE p.id=$1 AND ${inMemberWorkspace('p', '$2')}`, [input.projectId, user.id])
         if (!project.rows.length) throw new NotFound('Project not found')
       }
       const recent = await client.query(`SELECT count(*) AS n FROM lb_feedback WHERE user_id=$1 AND created_at>${nowPlus('-1 hour')}`, [user.id])

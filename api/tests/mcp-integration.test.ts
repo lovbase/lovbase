@@ -88,8 +88,8 @@ let sequence = 0
 async function fixture(mode: Remote['mode'] = 'none') {
   const id = `mcptest${++sequence}`
   await query('INSERT INTO "user"(id,name,email,"createdAt","updatedAt") VALUES($1,$1,$2,$3,$3)', [id, `${id}@test.invalid`, new Date().toISOString()])
-  await query('INSERT INTO lb_projects(id,owner_id,ir) VALUES($1,$1,$2)', [id, '{"entities":[]}'])
-  const ctx = { user: { id }, project: { id, owner_id: id } } as ProjectCtx
+  await query('INSERT INTO lb_projects(id,workspace_id,ir) VALUES($1,$1,$2)', [id, '{"entities":[]}'])
+  const ctx = { user: { id }, project: { id, workspace_id: id } } as ProjectCtx
   const remote = new Remote(); remote.mode = mode
   return { ctx, remote, service: new TestMcp(remote) }
 }

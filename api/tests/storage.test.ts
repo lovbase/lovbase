@@ -57,7 +57,7 @@ describe('who an upload is charged to', () => {
   })
 
   test("an app's cover is still charged to its project's owner", async () => {
-    expect(await scope(thumbKey('p1', 'a1'))).toEqual({ key: 'public/thumb/p1/a1.png', category: 'thumb', userId: 'u1', projectId: 'p1' })
+    expect(await scope(thumbKey('p1', 'a1'))).toEqual({ key: 'public/thumb/p1/a1.png', category: 'thumb', workspaceId: 'u1', projectId: 'p1' })
     expect(owners).toEqual(['p1'])
   })
 })

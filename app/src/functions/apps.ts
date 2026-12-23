@@ -24,7 +24,7 @@ export const agentRun = createServerFn({ method: 'POST' })
     await projects.log(project.id, 'user', { message: '[app] ' + data.prompt })
     const r = await withSandboxLease(app.id, () => (async () => {
       const generation=await svc(GenerationService)
-      return generation.run(user.id,project.id,app.id,data.prompt.replace(/@\[([^\]]+)\]/g, 'file `$1`'))
+      return generation.run({ userId: user.id, workspaceId: user.workspace.id },project.id,app.id,data.prompt.replace(/@\[([^\]]+)\]/g, 'file `$1`'))
     })())
     await projects.log(project.id, 'agent', {
       note: r.ok ? '[app] agent finished a turn' : '[app] agent failed',
@@ -88,7 +88,7 @@ export const renameSubdomain = createServerFn({ method: 'POST' })
   .validator((d: { projectId: string; appId: string; slug: string }) => d)
   .handler(async ({ data }) => {
     const { user, app } = await requireApp(data.projectId, data.appId)
-    if (!planOf(user.plan).customSubdomain) throw new Error('LIMIT:A custom subdomain is a feature of the Pro plan and above')
+    if (!planOf(user.workspace.plan).customSubdomain) throw new Error('LIMIT:A custom subdomain is a feature of the Pro plan and above')
     const slug = data.slug.trim().toLowerCase()
     if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(slug)) throw new Error('Only lowercase letters, digits and hyphens, 2 to 41 characters')
     if (RESERVED_SUBDOMAINS.has(slug) || looksLikePreviewHost(slug)) throw new Error('This subdomain is reserved; pick another')

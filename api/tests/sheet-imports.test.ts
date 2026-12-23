@@ -39,7 +39,7 @@ async function fixture() {
   const id = `sheettest${++counter}`
   const userId = `${id}user`, cId = `${id}connection`
   await pool.query('INSERT INTO "user"(id, name, email, "createdAt", "updatedAt") VALUES ($1,$1,$2,$3,$3)', [userId, `${id}@test.invalid`, new Date().toISOString()])
-  await pool.query('INSERT INTO lb_projects(id, owner_id, ir) VALUES ($1,$2,$3)', [id, userId, JSON.stringify(emptyIR())])
+  await pool.query('INSERT INTO lb_projects(id, workspace_id, ir) VALUES ($1,$2,$3)', [id, userId, JSON.stringify(emptyIR())])
   await pool.query('INSERT INTO lb_apps(id, project_id, name) VALUES ($1,$1,$2)', [id, 'Test'])
   await pool.query("INSERT INTO lb_connections(id,user_id,account_id,auth_config_id,label,return_path,state) VALUES($1,$2,$1,'auth-test','Google','/settings','active')", [cId,userId])
   await pool.query('INSERT INTO lb_project_connection_accounts(project_id,connection_id) VALUES($1,$2)', [id,cId])

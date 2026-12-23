@@ -39,11 +39,10 @@ export const Route = createFileRoute('/home')({
 })
 
 function HomeRoute() {
-  const { user, projects, folders, limit, credits, tiers, team } = Route.useLoaderData()
-  return AppHomeBody({ user, projects, folders, limit, credits, tiers, team })
+  return AppHomeBody(Route.useLoaderData())
 }
 
-function AppHomeBody({ user, projects, folders, limit, credits, tiers, team }: Awaited<ReturnType<typeof getProjects>>) {
+function AppHomeBody({ user, workspaces, projects, folders, limit, credits, tiers, team }: Awaited<ReturnType<typeof getProjects>>) {
   const router = useRouter()
   const create = useServerFn(newProject)
   const save = useServerFn(saveTeam)
@@ -51,6 +50,8 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers, team }: A
   const [tier, pickTier] = useTier(tiers)
   const [busy, setBusy] = useState(false)
   const [limitHit, setLimitHit] = useState(false)
+  // A workspace besides one's own has no free allowance, so it says so before anyone types.
+  const needsPlan = user.workspace.plan === 'free' && !user.workspace.personal
   // What someone typed on the landing page before signing up. Read after mount: sessionStorage
   // does not exist on the server, and the box remounts with it via its key.
   const [draft, setDraft] = useState('')
@@ -58,7 +59,7 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers, team }: A
   /** Shown at once and saved behind it. A failed save only means being asked again next time. */
   function pickKind(next: TeamId) {
     setKind(next)
-    void save({ data: { kind: next } }).catch(() => {})
+    void save({ data: { workspaceId: user.workspace.id, kind: next } }).catch(() => {})
   }
   useEffect(() => {
     const landing = takeLandingDraft()
@@ -79,7 +80,7 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers, team }: A
       // with the new project at the top: it is not on the server's list until it has a name.
       stashStart({
         projectId: id, prompt: p, files: msg.files, state,
-        shell: { user, projects: [{ id, folderId: null, starred: false, name: '', entities: 0, tables: [], shared: false, cover: null, updated_at: new Date().toISOString() }, ...projects], folders, limit, credits, tiers, team: { ...team, kind } },
+        shell: { user, workspaces, projects: [{ id, folderId: null, starred: false, mine: true, maker: { name: user.name, email: user.email, image: user.image }, name: '', entities: 0, tables: [], shared: false, cover: null, updated_at: new Date().toISOString() }, ...projects], folders, limit, credits, tiers, team: { ...team, kind } },
       })
       router.navigate({ to: '/projects/$projectId', params: { projectId: id } })
     } catch (e) {
@@ -90,7 +91,7 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers, team }: A
 
   return (
     <div className="min-h-screen bg-ink text-fg antialiased flex">
-      <Sidebar user={user} credits={credits} projects={projects} folders={folders} used={projects.length} limit={limit} active="home" />
+      <Sidebar user={user} workspaces={workspaces} credits={credits} projects={projects} folders={folders} used={projects.length} limit={limit} active="home" />
 
       {/* One column, one question. The page used to open with a badge, a headline, a subline and a
           form; a person arriving to build something has one thing to say, and the page should be
@@ -113,10 +114,14 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers, team }: A
 
           <TeamStart kind={kind} />
 
-          {limitHit && (
+          {(limitHit || needsPlan) && (
             <div className="w-full max-w-[42rem] mt-4 flex items-center gap-4 text-left border border-accent/30 bg-accent/5 rounded-2xl px-4 py-3">
-              <p className="text-[13px] text-fg-mid flex-1">{t('home.limit.hint', 'Your plan allows {limit} projects. Pro has no limit.').replace('{limit}', String(limit))}</p>
-              <UpgradeButton plan={user.plan} source="home" className="px-3.5 py-1.5 bg-accent text-on-accent rounded-lg text-[12.5px] font-medium cursor-pointer shrink-0" />
+              <p className="text-[13px] text-fg-mid flex-1">{needsPlan
+                ? user.workspace.role === 'owner'
+                  ? t('home.needsPlan', 'This workspace has no plan yet. Subscribe to Pro to build here with your team.')
+                  : t('home.needsPlanMember', 'This workspace has no plan right now. Ask one of its owners to subscribe.')
+                : t('home.limit.hint', 'Your plan allows {limit} projects. Pro has no limit.').replace('{limit}', String(limit))}</p>
+              <UpgradeButton workspace={user.workspace} source="home" className="px-3.5 py-1.5 bg-accent text-on-accent rounded-lg text-[12.5px] font-medium cursor-pointer shrink-0" />
             </div>
           )}
 

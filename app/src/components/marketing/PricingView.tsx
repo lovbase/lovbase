@@ -20,7 +20,7 @@ import {
 
 type T = ReturnType<typeof useT>
 type Cell = string | boolean
-/** Business is shown only to an account that has it, and has everything Pro does unless its own cell says otherwise. */
+/** Business is shown only to a workspace that has it, and has everything Pro does unless its own cell says otherwise. */
 type Row = { label: string; note?: string; values: { free: Cell; pro: Cell; business?: Cell } }
 
 // Numbers come from plans.ts so they can never drift; the capability rows restate that file's
@@ -75,6 +75,10 @@ const compareRows = (t: T): Row[] => [
   {
     label: t('pricing.compare.domain', 'Choose your app’s web address'),
     values: { free: false, pro: true },
+  },
+  {
+    label: t('pricing.compare.people', 'People building in the workspace'),
+    values: { free: '1', pro: countOf(t, null) },
   },
   {
     label: t('pricing.compare.members', 'Sign-in members per app'),
@@ -153,8 +157,15 @@ const faq = (t: T): { q: string; a: string }[] => [
     q: t('pricing.faq.seats.q', 'Do you charge per person?'),
     a: t(
       'pricing.faq.seats.a',
-      'No. On Pro as many people as you like can sign in to your apps for the same price. Free includes {n} sign-ins per app.',
+      'No. Pro is one price for a workspace. Invite as many people as you like to build in it, and let as many as you like sign in to your apps; they share the workspace’s usage. Free is for one person building, with {n} sign-ins per app.',
     ).replace('{n}', String(PLANS.free.appMembers)),
+  },
+  {
+    q: t('pricing.faq.workspaces.q', 'What if I work with several teams or clients?'),
+    a: t(
+      'pricing.faq.workspaces.a',
+      'Give each one a workspace. It has its own projects, members, limit and bill, so nobody pays for anybody else, and you switch between them with one account.',
+    ),
   },
   {
     q: t('pricing.faq.opensource.q', 'Is Lovbase open source?'),
@@ -224,7 +235,7 @@ export function PricingView({
           <p className="text-[15px] leading-relaxed text-fg-mid mt-4 max-w-xl mx-auto text-balance">
             {t(
               'pricing.hero.sub',
-              'Free to start. Pro is one price for the whole team, with {n} of usage and as many projects and apps as you like. Past that you pay for what you use, up to a limit you set.',
+              'Free to start. Pro is one price for a workspace, however many people build in it, with {n} of usage and as many projects and apps as you like. Past that you pay for what you use, up to a limit you set.',
             ).replace('{n}', usd(PLANS.pro.credits))}
           </p>
           <div className="mt-8 flex justify-center">

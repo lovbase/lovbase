@@ -13,7 +13,7 @@ import { Group, Item } from './settings-rows'
 const NONE = 'none'
 
 /** What the agent should know about the team. Nothing here is required. */
-export function TeamPanel() {
+export function TeamPanel({ workspaceId }: { workspaceId: string }) {
   const { locale, t } = useI18n()
   const router = useRouter()
   const load = useServerFn(getTeam)
@@ -22,7 +22,7 @@ export function TeamPanel() {
   // The choice on the server, so trying another one does not make it disappear from the list.
   const [saved, setSaved] = useState<TeamId | null>(null)
   const [state, setState] = useState<'idle' | 'busy' | 'saved' | 'error'>('idle')
-  useEffect(() => { void load().then((next) => { setTeam(next); setSaved(next.kind) }).catch(() => setState('error')) }, [load])
+  useEffect(() => { void load({ data: { workspaceId } }).then((next) => { setTeam(next); setSaved(next.kind) }).catch(() => setState('error')) }, [load, workspaceId])
 
   const change = (patch: Partial<TeamProfile>) => { setTeam((prev) => prev && { ...prev, ...patch }); setState('idle') }
   const kindName = (id: string) => (id === NONE ? t('team.unset', 'Not set')
@@ -33,7 +33,7 @@ export function TeamPanel() {
     if (!team || state === 'busy') return
     setState('busy')
     try {
-      const next = await save({ data: team })
+      const next = await save({ data: { workspaceId, ...team } })
       setTeam(next)
       setSaved(next.kind)
       setState('saved')

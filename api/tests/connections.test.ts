@@ -46,7 +46,7 @@ const service = new ConnectionsService(pool, schema, ConfigService.of({ COMPOSIO
 async function fixture() {
   const id = `conn-${++seq}`
   await query('INSERT INTO "user"(id,name,email,"createdAt","updatedAt") VALUES ($1,$1,$2,$3,$3)', [id, `${id}@test.invalid`, new Date().toISOString()])
-  await query('INSERT INTO lb_projects(id,owner_id,ir) VALUES($1,$1,$2)', [id, JSON.stringify(emptyIR())])
+  await query('INSERT INTO lb_projects(id,workspace_id,ir) VALUES($1,$1,$2)', [id, JSON.stringify(emptyIR())])
   return { user: { id }, project: { id } } as ProjectCtx
 }
 async function oauth(ctx: ProjectCtx, toolkit = 'googlesheets') {

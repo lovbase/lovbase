@@ -12,7 +12,7 @@ import {
 } from '@lovbase/core/projectdb'
 import type { Project } from '../projects/project.types'
 
-type ProjectRef = Pick<Project, 'id' | 'owner_id' | 'read_only'>
+type ProjectRef = Pick<Project, 'id' | 'workspace_id' | 'read_only'>
 
 /**
  * `metered`: the call came in through the public data API (a generated app, a share link, an
@@ -138,13 +138,13 @@ export class ProjectDataService {
   /** A call to the project's database, counted against the owner's allowance when metered. */
   private async call<T>(project: ProjectRef, op: DbOp, opts: CallOptions): Promise<DbReply<T>> {
     if (!opts.metered) return this.db.call<T>(project.id, op)
-    await this.usage.assertWithin(project.owner_id)
+    await this.usage.assertWithin(project.workspace_id)
     let reply: DbReply<T> | undefined
     try {
       reply = await this.db.call<T>(project.id, op)
       return reply
     } finally {
-      await this.usage.record(project.owner_id, reply?.usage)
+      await this.usage.record(project.workspace_id, reply?.usage)
     }
   }
 
@@ -152,7 +152,7 @@ export class ProjectDataService {
     if (kinds.every((k) => k === 'read')) return
     if (project.read_only) throw new Forbidden('read_only')
     // Deleting is how one gets back under the quota, so a pure delete is never refused for it.
-    if (!deletesOnly) await this.limits.assertAccount(project.owner_id)
+    if (!deletesOnly) await this.limits.assertAccount(project.workspace_id)
   }
 
   private async afterWrite(project: ProjectRef, kinds: StatementKind[], size: number, schemaChanged: boolean) {
@@ -165,9 +165,9 @@ export class ProjectDataService {
   private async recordSize(project: ProjectRef, bytes: number) {
     await this.schema.ready()
     await this.pool.query(
-      `INSERT INTO lb_storage_files(key, user_id, project_id, category, bytes) VALUES ($1, $2, $3, 'database', $4)
+      `INSERT INTO lb_storage_files(key, workspace_id, project_id, category, bytes) VALUES ($1, $2, $3, 'database', $4)
        ON CONFLICT (key) DO UPDATE SET bytes = EXCLUDED.bytes, updated_at = ${NOW}`,
-      [sizeKey(project.id), project.owner_id, project.id, bytes],
+      [sizeKey(project.id), project.workspace_id, project.id, bytes],
     )
   }
 }

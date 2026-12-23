@@ -1,3 +1,4 @@
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { PLANS } from '@lovbase/core/plans'
@@ -34,7 +35,7 @@ describe('projects on the platform database', () => {
   let serial = 0
   async function user(plan = 'pro') {
     const id = `projects-test-${++serial}`
-    await pool.query(`INSERT INTO "user"(id,name,email,plan) VALUES($1,$1,$1||'@example.invalid',$2)`, [id, plan])
+    await addPerson(pool, id, { plan })
     return id
   }
   beforeAll(() => schema.ready(), 30000)
@@ -46,7 +47,7 @@ describe('projects on the platform database', () => {
 
   test('every loader returns ir parsed, flags as booleans and times as Dates', async () => {
     const owner = await user()
-    const created = await projects.create(owner)
+    const created = await projects.create(alone(owner))
     expect(created.ir.entities).toEqual([])
     expect(created.read_only).toBe(false)
     expect(created.created_at).toBeInstanceOf(Date)
@@ -71,29 +72,29 @@ describe('projects on the platform database', () => {
 
   test('the plan caps project creation, even when requests race', async () => {
     const owner = await user('free')
-    const results = await Promise.allSettled(Array.from({ length: PLANS.free.projects! + 2 }, () => projects.create(owner)))
+    const results = await Promise.allSettled(Array.from({ length: PLANS.free.projects! + 2 }, () => projects.create(alone(owner))))
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(PLANS.free.projects!)
     expect(results.some((r) => r.status === 'rejected' && String(r.reason).includes('Project limit'))).toBe(true)
   })
 
   test('refresh writes the database description into ir', async () => {
-    const p = await projects.create(await user())
+    const p = await projects.create(alone(await user()))
     await projects.setName(p.id, 'Shop')
     await data.query(p, 'CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT)', [], 'owner')
     const fresh = await projects.get(p.id)
     expect(fresh.ir).toMatchObject({ version: 1, appName: 'Shop' })
     expect(fresh.ir.entities.map((e) => e.dbName)).toContain('products')
     expect(fresh.ddl).toContain('products')
-    const listed = (await projects.listFor(p.owner_id)).find((x) => x.id === p.id)!
+    const listed = (await projects.listFor(p.workspace_id)).find((x) => x.id === p.id)!
     expect(listed.cover_app_id).toBeNull()
     await apps.markCovered(p.id)
-    const covered = (await projects.listFor(p.owner_id)).find((x) => x.id === p.id)!
+    const covered = (await projects.listFor(p.workspace_id)).find((x) => x.id === p.id)!
     expect(covered.cover_app_id).toBe(p.id)
     expect(covered.cover_at).toBeInstanceOf(Date)
   })
 
   test('app source snapshots round-trip, count toward storage and skip identical saves', async () => {
-    const p = await projects.create(await user())
+    const p = await projects.create(alone(await user()))
     const files = [{ path: 'src/App.tsx', content: 'export default 1' }]
     await apps.saveSnapshot(p.id, files)
     await apps.saveSnapshot(p.id, files)
@@ -107,8 +108,8 @@ describe('projects on the platform database', () => {
   })
 
   test('runs: live, quiet and build counting', async () => {
-    const a = await projects.create(await user())
-    const b = await projects.create(await user())
+    const a = await projects.create(alone(await user()))
+    const b = await projects.create(alone(await user()))
     await conversation.saveChat(a.id, [{ id: 'm1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }])
     expect(await conversation.getChat(a.id)).toHaveLength(1)
     const run = await conversation.startRun(a.id)

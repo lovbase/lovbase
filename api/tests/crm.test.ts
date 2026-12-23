@@ -1,3 +1,4 @@
+import { addPerson, alone } from './fixtures/person'
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
@@ -29,18 +30,15 @@ describe('Sales Pipeline CRM template on per-project SQLite', () => {
   const templates = new TemplatesService(pool, schema, limits, sqlApi, db)
   const users: string[] = []
   const ids = new Set<string>()
-  type Ref = { id: string; owner_id: string; read_only: boolean }
+  type Ref = { id: string; workspace_id: string; read_only: boolean }
 
   async function fixture() {
     const userId = `crm-test-${randomUUID()}`
     users.push(userId)
-    await pool.query(
-      'INSERT INTO "user"(id,name,email,plan,"createdAt","updatedAt") VALUES($1,$1,$2,\'pro\',$3,$3)',
-      [userId, `${userId}@example.invalid`, new Date().toISOString()],
-    )
-    const created = await templates.create(userId, { templateId: 'crm', version: 1, name: 'CRM test', locale: 'en', requestId: randomUUID() })
+    await addPerson(pool, userId, { plan: 'pro' })
+    const created = await templates.create(alone(userId), { templateId: 'crm', version: 1, name: 'CRM test', locale: 'en', requestId: randomUUID() })
     ids.add(created.projectId)
-    const ref: Ref = { id: created.projectId, owner_id: userId, read_only: false }
+    const ref: Ref = { id: created.projectId, workspace_id: userId, read_only: false }
     const rows = crmData(await templates.readTables(created.projectId, 'crm'))
     return { id: created.projectId, ref, data: rows }
   }
@@ -258,7 +256,7 @@ describe('Sales Pipeline CRM template on per-project SQLite', () => {
       expect(typeof d.probability).toBe('number')
     }
     expect(typeof demo.deals[0].created_at).toBe('string')
-    const ref: Ref = { id: demoId, owner_id: '__templates__', read_only: true }
+    const ref: Ref = { id: demoId, workspace_id: '__templates__', read_only: true }
     await expect(raw(ref, `UPDATE deals SET stage='won'`)).rejects.toThrow('read_only')
     const move = crmStatement({ action: 'move-deal', id: demo.deals[0].id, from: demo.deals[0].stage, to: 'won' })
     await expect(sqlApi.query(ref, move.sql, move.params, 'app')).rejects.toThrow('read_only')

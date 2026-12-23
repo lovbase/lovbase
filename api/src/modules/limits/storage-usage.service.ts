@@ -1,3 +1,4 @@
+import type { WorkspaceId } from '../workspaces/workspace.types'
 import { Injectable } from '../../di'
 import { CREDIT_COST_USD, storageOverageCredits, utcMonth } from '@lovbase/core/billing'
 import { InjectPool, type Pool } from '../../database/pool.provider'
@@ -36,7 +37,7 @@ export class StorageUsageService {
     await this.schema.ready()
     const day = now.toISOString().slice(0, 10), period = utcMonth(now)
     const due = await this.pool.query(
-      `SELECT u.id FROM "user" u LEFT JOIN lb_storage_usage s ON s.user_id = u.id AND s.period = $1
+      `SELECT u.id FROM lb_workspaces u LEFT JOIN lb_storage_usage s ON s.workspace_id = u.id AND s.period = $1
         WHERE u.plan <> 'free' AND (s.sampled_on IS NULL OR s.sampled_on < $2) ORDER BY u.id LIMIT ${BATCH}`,
       [period, day])
     for (const { id } of due.rows) {
@@ -45,27 +46,27 @@ export class StorageUsageService {
     }
   }
 
-  private async measureAccount(userId: string, period: string, day: string) {
-    const u = await this.limits.usage(userId)
+  private async measureAccount(workspaceId: WorkspaceId, period: string, day: string) {
+    const u = await this.limits.usage(workspaceId)
     // A lapsed subscription is a free account again: over its limit it cannot write, and owes nothing.
     const over = u.plan === 'free' ? 0 : Math.max(0, u.used - u.limit) / 1024 / 1024
     // The day is claimed in the same statement that counts it, so two workers cannot both add it.
     const r = await this.pool.query(
-      `INSERT INTO lb_storage_usage(user_id, period, mb_days, sampled_on) VALUES ($1, $2, $3, $4)
-       ON CONFLICT (user_id, period) DO UPDATE SET
+      `INSERT INTO lb_storage_usage(workspace_id, period, mb_days, sampled_on) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (workspace_id, period) DO UPDATE SET
          mb_days = lb_storage_usage.mb_days + excluded.mb_days, sampled_on = excluded.sampled_on, updated_at = ${NOW}
        WHERE lb_storage_usage.sampled_on < excluded.sampled_on
        RETURNING mb_days, billed_credits`,
-      [userId, period, over, day])
+      [workspaceId, period, over, day])
     if (!r.rows[0]) return
     const billed = Number(r.rows[0].billed_credits), owed = storageOverageCredits(Number(r.rows[0].mb_days))
     if (owed <= billed) return
-    const { left, overage } = await this.credits.balanceOf(userId)
-    const charged = left <= 0 && overage.appsLeft <= 0 || await this.credits.charge(userId, {
-      kind: 'storage', credits: owed - billed, idempotencyKey: `storage:${userId}:${period}:${owed}`, note: period,
+    const { left, overage } = await this.credits.balanceOf(workspaceId)
+    const charged = left <= 0 && overage.appsLeft <= 0 || await this.credits.charge(workspaceId, {
+      kind: 'storage', credits: owed - billed, idempotencyKey: `storage:${workspaceId}:${period}:${owed}`, note: period,
       costUsd: (owed - billed) * CREDIT_COST_USD,
     })
     // Recorded only once it is in the ledger or let go. The key above makes a repeat of the same amount harmless.
-    if (charged) await this.pool.query('UPDATE lb_storage_usage SET billed_credits = $3 WHERE user_id = $1 AND period = $2', [userId, period, owed])
+    if (charged) await this.pool.query('UPDATE lb_storage_usage SET billed_credits = $3 WHERE workspace_id = $1 AND period = $2', [workspaceId, period, owed])
   }
 }
