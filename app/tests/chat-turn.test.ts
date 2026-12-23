@@ -52,6 +52,8 @@ describe('a finished turn, read off its calls', () => {
   test('a step names its subject briefly', () => {
     expect(targetOf(call('tool-edit_app_files', { files: [{ path: 'a.ts', edits: [] }, { path: 'b.ts', edits: [] }] }))).toBe('a.ts +1')
     expect(targetOf(call('tool-query', { sql: 'SELECT *\nFROM t' }))).toBe('SELECT *')
+    expect(targetOf(call('tool-query', { sql: '-- people who pay\nCREATE TABLE customers (\n  id int\n)' }))).toBe('CREATE TABLE customers')
+    expect(targetOf(call('tool-query', { sql: 'SELECT count(*)' }))).toBe('SELECT count(*)')
     expect(targetOf(call('tool-run_app_command', { command: 'bun run build' }))).toBe('bun run build')
   })
 })

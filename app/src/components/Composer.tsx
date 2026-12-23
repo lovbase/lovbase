@@ -50,7 +50,7 @@ export function Composer({ onSubmit, status = 'ready', onStop, tiers, tier, onTi
             <PromptInputBody>
               <PromptEditor listFiles={listFiles} placeholder={placeholder} onActivity={onActivity} className={lg ? 'min-h-[4.5rem] text-[16px]' : undefined} />
             </PromptInputBody>
-            <div className="flex items-center gap-1 px-2 pb-2">
+            <div className="flex items-center gap-1.5 px-2 pb-2">
               <AttachButton size={size} />
               <ModelPicker options={tiers} value={tier} onChange={onTier} size={size} />
               <div className="flex-1" />

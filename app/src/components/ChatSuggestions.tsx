@@ -39,11 +39,11 @@ export function ChatSuggestions({ kind }: { kind: TeamId | null }) {
       <div className="space-y-4">
         {groups.map(group => (
           <div key={group.title}>
-            <h3 className="mb-1.5 px-2 text-xs font-medium text-fg-dim">{group.title}</h3>
+            <h3 className="mb-1.5 px-3 text-xs font-medium text-fg-dim">{group.title}</h3>
             <div className="space-y-0.5">
               {group.items.map(({ icon: Icon, text, prompt }) => (
                 <button key={text} type="button" onClick={() => insert(prompt ?? text)}
-                  className="flex w-full cursor-pointer items-start gap-3 rounded-lg px-2 py-2 text-left text-[13.5px] leading-5 text-fg transition-colors hover:bg-panel-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  className="flex w-full cursor-pointer items-start gap-3 rounded-[1.125rem] px-3 py-2 text-left text-[13.5px] leading-5 text-fg transition-colors hover:bg-panel-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                   <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-fg-dim" strokeWidth={1.75} />
                   <span>{text}</span>
                 </button>
@@ -54,7 +54,7 @@ export function ChatSuggestions({ kind }: { kind: TeamId | null }) {
       </div>
       <button type="button"
         onClick={() => insert(t('chat.suggestions.capabilitiesPrompt', 'What can Lovbase help me build? Introduce its app creation, database editing, data analysis and CSV import capabilities, with examples.'))}
-        className="mt-5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-edge bg-panel px-3 py-2.5 text-[13px] font-medium text-fg-mid transition-colors hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+        className="mt-5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-edge bg-panel px-3 py-2.5 text-[13px] font-medium text-fg-mid transition-colors hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
         <Sparkles aria-hidden="true" className="size-4" />
         {t('chat.suggestions.capabilities', 'What can Lovbase do?')}
       </button>

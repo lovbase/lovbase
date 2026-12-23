@@ -306,6 +306,8 @@ body.is-resizing, body.is-resizing * { cursor: col-resize !important; user-selec
 /* A reply's table: one frame, the table's own. Streamdown wraps it in a second, padded one that
    only made sense with the copy / download / full-screen bar the chat turns off. */
 .lb-reply [data-streamdown="table-wrapper"] { border: 0; padding: 0; background: transparent; box-shadow: none; gap: 0 }
+/* Its copy button asks for a sidebar colour this palette does not have, and fell back to a black frame. */
+.lb-reply [data-streamdown="code-block-actions"] { border-color: var(--t-edge); border-radius: 999px; background: var(--t-panel) }
 /* The mark at work: its four cells light in turn. */
 @keyframes lb-cell { 0%, 100% { opacity: .35; transform: scale(.82) } 40% { opacity: 1; transform: none } }
 .lb-working > * { transform-box: fill-box; transform-origin: center; animation: lb-cell 1.4s ease-in-out infinite }

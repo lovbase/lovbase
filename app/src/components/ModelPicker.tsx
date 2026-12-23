@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useServerFn } from '@tanstack/react-start'
 import { useRouter } from '@tanstack/react-router'
 import type { Computer } from '@lovbase/api'
@@ -58,6 +58,7 @@ export function ModelPicker({ options, value, onChange, size }: { options: TierO
   const router = useRouter()
   const { computers, chosen, choose, refresh } = useComputers()
   const [managing, setManaging] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   const tier = options.find((o) => o.tier === value && !o.locked) ?? options.find((o) => o.isDefault) ?? options[0]
   const computer = computers?.find((c) => c.id === chosen)
   const name = (o: TierOption) => (locale === 'en' ? o.label.en : o.label.zh)
@@ -65,19 +66,27 @@ export function ModelPicker({ options, value, onChange, size }: { options: TierO
   const label = chosen ? computer?.name ?? t('composer.local', 'Local computer') : cloud
   const offline = !!computer && !computer.online
 
+  // Once something is picked the next thing is to type, so focus goes to the message. Escape puts it
+  // back on the button, and a touch screen is not made to bring its keyboard up. A pick reports no type.
+  const afterClose = (by: string) => {
+    if (by === 'keyboard' || window.matchMedia('(pointer: coarse)').matches) return true
+    return trigger.current?.closest('form')?.querySelector<HTMLElement>('.ProseMirror') ?? true
+  }
+
   return (
     <>
       <DropdownMenu onOpenChange={(open) => { if (open) void refresh().catch(() => {}) }}>
-        <DropdownMenuTrigger
+        <DropdownMenuTrigger ref={trigger}
           aria-label={`${t('composer.model', 'Answered by')}: ${label}${offline ? `, ${t('computers.offline', 'Offline')}` : ''}`}
           title={chosen ? undefined : tier && `${cloud} · ${tier.model}`}
-          className={`${size === 'lg' ? 'h-9 px-3.5 text-[13px]' : 'h-7 px-2.5 text-[12px]'} min-w-0 rounded-full border border-edge text-fg-dim hover:text-fg hover:bg-panel-2 data-popup-open:bg-panel-2 data-popup-open:text-fg cursor-pointer inline-flex items-center gap-1.5`}>
+          className={`${size === 'lg' ? 'h-9 px-3.5 text-[13px]' : 'h-7 px-2.5 text-[12px]'} min-w-0 rounded-full border border-edge text-fg-dim hover:text-fg hover:bg-panel-2 data-popup-open:bg-panel-2 data-popup-open:text-fg focus-visible:outline-offset-0 cursor-pointer inline-flex items-center gap-1.5`}>
           {chosen && <Laptop className="size-3.5 shrink-0" strokeWidth={1.75} />}
           <span className="max-w-40 truncate">{label}</span>
           {computer && <Dot online={computer.online} />}
           <ChevronDown className="size-3 shrink-0 opacity-60" strokeWidth={2} />
         </DropdownMenuTrigger>
-        <DropdownMenuContent side={size === 'lg' ? 'bottom' : 'top'} sideOffset={6} className="w-72 rounded-xl p-1.5">
+        <DropdownMenuContent side={size === 'lg' ? 'bottom' : 'top'} sideOffset={6} className="w-72 rounded-xl p-1.5"
+          finalFocus={afterClose}>
           <DropdownMenuRadioGroup value={chosen ? `computer:${chosen}` : `tier:${tier?.tier ?? ''}`}
             onValueChange={(next: string) => {
               if (next.startsWith('computer:')) { choose(next.slice('computer:'.length)); return }
