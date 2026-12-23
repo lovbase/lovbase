@@ -65,7 +65,7 @@ export function Landing() {
               {t('mk.change.title', 'Change your mind.\nKeep every row.')}
             </h2>
             <p className="text-[17px] leading-[1.75] text-fg-mid mt-6 max-w-[30rem]">
-              {t('mk.change.body', 'Most AI builders rebuild the tables whenever the requirements change, and what you already entered goes with them. In Lovbase a rename stays a rename and a new field is just added. If a change does delete something, Lovbase says so, and you can undo it from the chat.')}
+              {t('mk.change.body', 'Requirements change after the data is in, and that is when a wrong move costs you what you entered. In Lovbase a rename stays a rename and a new field is just added. If a change does delete something, Lovbase says so, and you can undo it from the chat.')}
             </p>
           </div>
           <ChangeCard />
