@@ -50,17 +50,17 @@ describe('storage past the included amount', () => {
     expect(await charged(free.id)).toBe(0)
   })
 
-  test('paid plans keep storing while there are credits; Free stops at its limit', async () => {
+  test('paid plans keep storing while there is usage left; Free stops at its limit', async () => {
     const pro = await account('pro', 1), free = await account('free', 0)
     const reserve = (a: { id: string; project: string }) =>
       limits.reserve({ userId: a.id, projectId: a.project, category: 'attachments', key: 'more:' + randomUUID() }, 1000)
     await reserve(pro)
     await expect(reserve(free)).rejects.toThrow('quota reached')
     await spendAll(pro.id)
-    await expect(reserve(pro)).rejects.toThrow('no credits are left')
+    await expect(reserve(pro)).rejects.toThrow('raise your spending limit')
   })
 
-  test('with no credits left nothing is charged', async () => {
+  test('with nothing left to pay from nothing is charged', async () => {
     const { id } = await account('pro', 10)
     await spendAll(id)
     await storage.measure(day(1))

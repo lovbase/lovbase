@@ -4,6 +4,7 @@ import { writeLayout } from '../lib/layout-prefs'
 import { Avatar } from './Avatar'
 import { useLayout } from '../lib/layout-context'
 import { Link, useRouter } from '@tanstack/react-router'
+import { usd } from '@lovbase/core/billing'
 import { useServerFn } from '@tanstack/react-start'
 import {
   ChevronDown, ChevronRight, ChevronsUpDown, Folder, FolderPlus, Home, LayoutGrid, Link2, LogOut, Menu, MoreHorizontal,
@@ -56,7 +57,7 @@ function Fold({ show, children }: { show: boolean; children: ReactNode }) {
 
 export function Sidebar({ user, credits, projects, folders, used, limit, active, view = 'all', onProject = false, projectId }: {
   user: { name: string; email: string; image?: string | null; isAdmin?: boolean; plan?: string }
-  credits?: { left: number; included: number; includedLeft?: number; bonus: number; used: number; periodEnd?: string }
+  credits?: MeterBalance
   projects: SidebarProject[]
   folders: SidebarFolder[]
   used: number
@@ -264,10 +265,10 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
         <BuildNotifications userKey={user.email} expanded={open} />
         <Row on={false} icon={<MessageSquare className="size-4 shrink-0" />} text={t('feedback.title', 'Feedback')} onClick={() => { setDrawer(false); setFeedbackOpen(true) }} />
         <Fold show={open && meterHidden}>
-          <button onClick={() => setMeter(false)} title={t('nav.meterShow', 'Show plan and credits')}
+          <button onClick={() => setMeter(false)} title={t('nav.meterShow', 'Show plan and usage')}
             className="w-full h-9 flex items-center gap-2.5 px-2.5 rounded-lg text-[13px] text-fg-mid hover:text-fg hover:bg-panel-2 transition-colors cursor-pointer whitespace-nowrap">
             <Sparkles className="size-4 shrink-0" />
-            <span className="flex-1 text-left truncate">{credits ? t('nav.creditsLeft', '{n} credits left').replace('{n}', String(credits.left)) : `${planName} · ${usedOf} ${t('nav.projectsUnit', 'projects')}`}</span>
+            <span className="flex-1 text-left truncate">{credits ? meterLabel(credits, t) : `${planName} · ${usedOf} ${t('nav.projectsUnit', 'projects')}`}</span>
             <ChevronRight className="size-3.5 -rotate-90 text-fg-dim" />
           </button>
         </Fold>
@@ -277,7 +278,7 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
               className="absolute -top-2 -right-2 size-5 grid place-items-center rounded-full border border-edge bg-panel text-fg-dim hover:text-fg shadow-sm opacity-0 group-hover/meter:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer">
               <X className="size-3" />
             </button>
-            {credits ? <CreditMeter credits={credits} t={t} /> : (
+            {credits ? <UsageMeter balance={credits} t={t} /> : (
               <div className="flex items-center gap-2">
                 <span className="size-7 rounded-md bg-panel-2 text-fg grid place-items-center shrink-0"><Sparkles className="size-4" /></span>
                 <div className="min-w-0"><p className="text-[13px] font-medium leading-tight">{planName}</p><p className="text-[11.5px] text-fg-dim">{usedOf} {t('nav.projectsUnit', 'projects')}</p></div>
@@ -291,7 +292,7 @@ export function Sidebar({ user, credits, projects, folders, used, limit, active,
         <Fold show={!open}>
           <Tooltip>
             <TooltipTrigger render={<button aria-label={canUpgrade ? t('nav.upgradePlan', 'Upgrade plan') : t('nav.usage', 'Usage')} onClick={() => canUpgrade ? upgrade.open() : openSettings('billing')} className="h-9 w-10 grid place-items-center rounded-lg text-fg-mid hover:text-fg hover:bg-panel-2 cursor-pointer" />}><Sparkles className="size-4" /></TooltipTrigger>
-            <TooltipContent side="right">{credits ? `${credits.left} credits` : canUpgrade ? t('nav.upgradePlan', 'Upgrade plan') : t('nav.usage', 'Usage')}</TooltipContent>
+            <TooltipContent side="right">{credits ? meterLabel(credits, t) : canUpgrade ? t('nav.upgradePlan', 'Upgrade plan') : t('nav.usage', 'Usage')}</TooltipContent>
           </Tooltip>
         </Fold>
         {/* account: at the foot, where a person looks for themselves rather than at the top of a nav */}
@@ -355,30 +356,45 @@ function FolderInput({ value, onChange, onDone, onCancel }: { value: string; onC
 }
 
 
+type MeterBalance = {
+  left: number; included: number; bonus: number; periodEnd?: string
+  overage?: { limit: number; used: number }
+}
+
 /**
- * Credits are the unit people are actually spending, so the number left is the headline and the
- * bar is supporting detail. It warms to the warning colour once a fifth is left, which is the
- * point at which someone needs to decide whether to upgrade.
+ * What the meter shows, in credits: what is left of the plan and the prepaid balance, or, once that
+ * is gone and more is allowed, how far into the spending limit the month is.
  */
-function CreditMeter({ credits, t }: {
-  credits: { left: number; included: number; includedLeft?: number; bonus: number; used: number; periodEnd?: string }
-  t: (k: string, f: string) => string
-}) {
-  // The wallet is already net of what it has paid for, so capacity is "allowance + wallet left"
+function meterOf(b: MeterBalance) {
+  const limit = b.overage?.limit ?? 0
+  if (b.left <= 0 && limit > 0) {
+    const used = b.overage!.used
+    return { past: true, value: used, total: limit, pct: Math.min(100, Math.round((used / limit) * 100)), low: used >= limit * 0.8 }
+  }
+  // The balance is already net of what it has paid for, so capacity is "allowance + balance left"
   // and the bar fills with how much of that is gone.
-  const total = Math.max(1, credits.included + credits.bonus)
-  const pct = Math.min(100, Math.round(((total - credits.left) / total) * 100))
-  const low = credits.left <= total * 0.2
-  const resets = credits.periodEnd ? new Date(credits.periodEnd).toISOString().slice(5, 10).replace('-', '/') : ''
+  const total = Math.max(1, b.included + b.bonus)
+  return { past: false, value: b.left, total, pct: Math.min(100, Math.round(((total - b.left) / total) * 100)), low: b.left <= total * 0.2 }
+}
+
+const meterLabel = (b: MeterBalance, t: (k: string, f: string) => string) => {
+  const m = meterOf(b)
+  return (m.past ? t('nav.usagePast', '{n} past the plan') : t('nav.usageLeft', '{n} of usage left')).replace('{n}', usd(m.value))
+}
+
+/** The amount is the headline and the bar only says how much of the total it is. */
+function UsageMeter({ balance, t }: { balance: MeterBalance; t: (k: string, f: string) => string }) {
+  const { past, value, total, pct, low } = meterOf(balance)
+  const resets = balance.periodEnd ? new Date(balance.periodEnd).toISOString().slice(5, 10).replace('-', '/') : ''
   return (
     <>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[10.5px] uppercase tracking-[.12em] text-fg-dim">Credits</span>
+        <span className="text-[11.5px] text-fg-dim">{past ? t('nav.pastPlan', 'Past the plan') : t('nav.usageRemaining', 'Usage left')}</span>
         {resets && <span className="text-[10.5px] text-fg-dim tabular-nums">{resets} {t('nav.resets', 'reset')}</span>}
       </div>
       <div className="flex items-baseline gap-1.5 mt-1">
-        <span className={`text-[22px] font-semibold tabular-nums leading-none ${low ? 'text-warn' : 'text-fg'}`}>{credits.left}</span>
-        <span className="text-[11.5px] text-fg-dim tabular-nums">/ {total}</span>
+        <span className={`text-[22px] font-semibold tabular-nums leading-none ${low ? 'text-warn' : 'text-fg'}`}>{usd(value)}</span>
+        <span className="text-[11.5px] text-fg-dim tabular-nums">/ {usd(total)}</span>
       </div>
       <div className="h-1 mt-2.5 rounded-full bg-panel-2 overflow-hidden">
         <div className={`h-full rounded-full transition-[width] duration-500 ${low ? 'bg-warn' : 'bg-fg'}`} style={{ width: `${pct}%` }} />

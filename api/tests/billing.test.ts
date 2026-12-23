@@ -64,6 +64,12 @@ async function fixture() {
   }
   const service = new BillingService(pool, cfg, schema, {refreshPriorities:async()=>{}} as any)
   Object.assign(service, { client: fake })
+  /** A credit pack checkout from before packs stopped being sold; its payment can still arrive. */
+  async function openPack(pack: 'small' | 'medium' | 'large') {
+    const session = await fake.checkout.sessions.create({ mode: 'payment', line_items: [{ price: `price_${pack}`, quantity: 1 }], metadata: { userId: id, target: pack, yearly: 'false', returnPath: '' } })
+    await query(`INSERT INTO lb_checkout_sessions(id,user_id,kind,target) VALUES($1,$2,'payment',$3)`, [session.id, id, pack])
+    return session
+  }
   function event(type: string, object: any, eventId = `evt_${++sequence}`) { return { id: eventId, type, livemode: false, data: { object } } as Stripe.Event }
   function paidSubscription(yearly = false) {
     const start = Math.floor(Date.now() / 1000) - 60, end = start + (yearly ? 365 : 30) * 86400
@@ -72,7 +78,7 @@ async function fixture() {
     invoices.set(sub.id, { id: `in_${id}`, status: 'paid', lines: [{ pricing: { price_details: { price: sub.items.data[0].price.id } }, parent: { type: 'subscription_item_details', subscription_item_details: { proration: false } }, period: { start, end } }] })
     return { sub, start, end }
   }
-  return { id, customer, user: { id, email: `${id}@test.invalid` }, service, sessions, subscriptions, invoices, fake, event, paidSubscription, counts: () => ({ created, customers }) }
+  return { id, customer, user: { id, email: `${id}@test.invalid` }, service, sessions, subscriptions, invoices, fake, event, openPack, paidSubscription, counts: () => ({ created, customers }) }
 }
 
 test('wrong-mode signed webhooks and direct application cannot touch the ledger', async () => {
@@ -181,10 +187,10 @@ describe('Stripe checkout and account ownership', () => {
   })
   test('an open checkout with an outdated price is expired instead of reused', async () => {
     const f = await fixture()
-    await f.service.creditCheckoutUrl(f.user, 'small')
+    await f.service.checkoutUrl(f.user, 'pro', false)
     const old = [...f.sessions.values()][0]
     old.line_items[0].price = 'price_retired'
-    const next = await f.service.creditCheckoutUrl(f.user, 'small')
+    const next = await f.service.checkoutUrl(f.user, 'pro', false)
     expect(old.status).toBe('expired')
     expect(next).not.toBe(old.url)
     expect(f.counts().created).toBe(2)
@@ -201,8 +207,7 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
   for (const [pack, amount] of [['small', 1000], ['medium', 2500], ['large', 10000]] as const) {
     test(`${pack} pack: unpaid does not grant; paid and duplicate events grant exactly once`, async () => {
       const f = await fixture()
-      await f.service.creditCheckoutUrl(f.user, pack)
-      const session = [...f.sessions.values()][0]
+      const session = await f.openPack(pack)
       session.status = 'complete'
       await f.service.apply(f.event('checkout.session.completed', session))
       expect((await credits.balanceOf(f.id)).bonus).toBe(0)
@@ -219,8 +224,7 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
   }
   test('a transaction failure remains retryable and never half-grants a pack', async () => {
     const f = await fixture()
-    await f.service.creditCheckoutUrl(f.user, 'small')
-    const session = [...f.sessions.values()][0]
+    const session = await f.openPack('small')
     session.payment_status = 'paid'
     session.line_items[0].price = 'price_wrong'
     const event = f.event('checkout.session.completed', session)
@@ -233,8 +237,7 @@ describe('webhooks grant paid rights once, in a database transaction', () => {
   })
   test('an async failure or expired checkout is shown as failed without granting', async () => {
     const f = await fixture()
-    await f.service.creditCheckoutUrl(f.user, 'small')
-    const session = [...f.sessions.values()][0]
+    const session = await f.openPack('small')
     await f.service.apply(f.event('checkout.session.async_payment_failed', session))
     expect(await f.service.checkoutStatus(f.id, session.id)).toMatchObject({ status: 'failed', kind: 'payment', target: 'small', yearly: false })
     expect((await credits.balanceOf(f.id)).bonus).toBe(0)

@@ -1,6 +1,6 @@
 # Stripe Live cutover
 
-Prices: Pro $9/month or $96/year; credit packs 1,000/$10, 2,500/$25, 10,000/$100. Business is no longer offered. Tax and initiation of money refunds are handled manually; Stripe Tax is not enabled. Refund results automatically reconcile credits and Pro after the refund worker release and webhook event list are deployed; see [refund operations](stripe-refunds.md).
+Prices: Pro $9/month or $96/year, plus usage past the plan on the same Stripe invoices ([rules](free-pro-entitlements.md#usage-past-the-plan)). Credit packs (1,000/$10, 2,500/$25, 10,000/$100) and Business are no longer sold; the pack prices stay configured because refunds and payments already under way still refer to them. Tax and initiation of money refunds are handled manually; Stripe Tax is not enabled. Refund results automatically reconcile credits and Pro after the refund worker release and webhook event list are deployed; see [refund operations](stripe-refunds.md).
 
 ## Changing prices
 
@@ -11,6 +11,15 @@ The catalog is versioned: `STRIPE_CATALOG_VERSION` in `stripe-contract.ts` is pa
 3. Deploy, set the five new `STRIPE_PRICE_*` IDs, and put the previous Pro price IDs in `STRIPE_PRICE_PRO_LEGACY` (comma separated). Without it, existing subscribers stop being recognised as Pro at their next sync.
 4. Run `bun run stripe:preflight`, then set `STRIPE_MODE` back.
 5. Existing subscriptions keep billing at their old price until each is moved in Stripe. Settings shows the current Pro price, so move them promptly; keep the legacy IDs until none are left.
+
+## Turning on usage billing
+
+Usage billing needs two more webhook events, `invoice.created` and `invoice.voided`. Without the first, the renewal invoice never gets its usage line and each month is billed 72 hours late on an invoice of its own.
+
+1. Deploy, then run `bun run stripe:sync-webhook --apply` with the Live key injected (without `--apply` it only reports), then `bun run stripe:preflight`.
+2. Check in Stripe that failed payments are retried and that customers are emailed about failed invoices.
+3. In Test mode, let a subscription renew on a [test clock](https://docs.stripe.com/billing/testing/test-clocks) with usage past the plan and check that the renewal invoice has exactly one usage line.
+4. Tell existing subscribers: they have no limit set, so nothing is billed until they choose one in Settings.
 
 ## Release hold
 
@@ -41,11 +50,11 @@ Billing lives in the platform database: one SQLite database, the `PlatformDb` Du
 
 ## Test and enable
 
-Regress hosted Test monthly/yearly/pack payments, declined cards, cancellation returns/scroll, duplicate/out-of-order events, renewals and cancellation at period end. Fixture tests alone do not establish hosted delivery.
+Regress hosted Test monthly/yearly payments, declined cards, cancellation returns/scroll, duplicate/out-of-order events, renewals and cancellation at period end. Fixture tests alone do not establish hosted delivery.
 
 After preflight and maintenance verification, set `STRIPE_MODE=live` on the app Worker. Verify Live Checkout amounts, return paths, Portal cancellation policy, signed delivery and server-confirmed rights. Never use test cards in Live.
 
-The owner performs one real 1,000-credit/$10 purchase. Verify exactly one grant, receipt and balance, then refund in Stripe Dashboard. Verify the automatic reversal/debt ledger and durable action completion in Admin; do not also subtract the same credits manually. Record refund ID, purchase reference, USD amount and consumed/unconsumed credits.
+The owner performs one real monthly Pro purchase. Verify the receipt, the Pro rights and the $20 limit in Settings, then refund in Stripe Dashboard. Verify that Pro is revoked, the subscription is cancelled and the durable action completes in Admin. Record refund ID, purchase reference and USD amount.
 
 ## Manual operations
 

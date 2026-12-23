@@ -3,9 +3,11 @@ import { useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect } from 'react'
 import { Check, ChevronDown, Minus } from 'lucide-react'
 import { installPricingBackGuard, pageMemory } from '../../lib/page-navigation'
-import { GITHUB_URL } from '../../lib/github'
-import { CREDIT_PACKS, FREE_WELCOME_CREDITS, PLANS, type Plan } from '@lovbase/core/plans'
-import { TIERS, USAGE_PRICES, type Tier } from '@lovbase/core/billing'
+import { GITHUB_URL, LICENSE_NAME, LICENSE_URL } from '../../lib/github'
+import {
+  FREE_WELCOME_CREDITS, OVERAGE_APP_RESERVE, OVERAGE_DEFAULT_LIMIT, OVERAGE_MIN_INVOICE, PLANS, type Plan,
+} from '@lovbase/core/plans'
+import { TIERS, USAGE_PRICES, usd, type Tier } from '@lovbase/core/billing'
 import { useT } from '../../lib/i18n'
 import { BillingToggle, PlanCards, fmtCount, fmtStorage, plansFor, yearlySavingPct, type Billing, type Viewer } from './PricingCards'
 import {
@@ -18,14 +20,20 @@ import {
 
 type T = ReturnType<typeof useT>
 type Cell = string | boolean
-type Row = { label: string; note?: string; values: Record<Plan, Cell> }
+/** Business is shown only to an account that has it, and has everything Pro does unless its own cell says otherwise. */
+type Row = { label: string; note?: string; values: { free: Cell; pro: Cell; business?: Cell } }
 
 // Numbers come from plans.ts so they can never drift; the capability rows restate that file's
 // feature lists in a comparable shape.
 const compareRows = (t: T): Row[] => [
+  { label: t('pricing.compare.usage', 'Usage included per month'), values: rec((p) => usd(PLANS[p].credits)) },
   {
-    label: t('pricing.compare.credits', 'Agent credits per month'),
-    values: rec((p) => t('pricing.compare.credits.value', '{n} credits').replace('{n}', PLANS[p].credits.toLocaleString('en-US'))),
+    label: t('pricing.compare.past', 'Past the included usage'),
+    values: {
+      free: t('pricing.compare.past.free', 'Building waits for next month'),
+      pro: t('pricing.compare.past.pro', 'Pay for what you use, up to your limit'),
+      business: t('pricing.compare.past.free', 'Building waits for next month'),
+    },
   },
   {
     label: t('pricing.compare.projects', 'Projects'),
@@ -37,7 +45,7 @@ const compareRows = (t: T): Row[] => [
     label: t('pricing.compare.dataApi', 'App traffic included, per month'),
     note: t(
       'pricing.compare.dataApi.note',
-      'Requests from your apps, and the rows they read and write. Past the allowance your apps keep running and use credits instead.',
+      'Requests from your apps, and the rows they read and write. On Pro, apps past it keep running and the rest counts as usage.',
     ),
     values: rec((p) =>
       t('pricing.compare.dataApi.value', '{requests} requests · {writes} row writes')
@@ -45,12 +53,12 @@ const compareRows = (t: T): Row[] => [
         .replace('{writes}', fmtCount(PLANS[p].dataApi.rowsWritten)),
     ),
   },
-  { label: t('pricing.compare.tables', 'A database of its own for each project'), values: { free: true, pro: true, business: true } },
-  { label: t('pricing.compare.api', 'Data API (REST)'), values: { free: true, pro: true, business: true } },
-  { label: t('pricing.compare.share', 'Public share links'), values: { free: true, pro: true, business: true } },
+  { label: t('pricing.compare.tables', 'A database of its own for each project'), values: { free: true, pro: true } },
+  { label: t('pricing.compare.api', 'Data API (REST)'), values: { free: true, pro: true } },
+  { label: t('pricing.compare.share', 'Public share links'), values: { free: true, pro: true } },
   {
-    label: t('pricing.compare.welcome', 'One-time credits for your first app'),
-    values: { free: t('pricing.compare.welcome.value', '{n} credits').replace('{n}', String(FREE_WELCOME_CREDITS)), pro: false, business: false },
+    label: t('pricing.compare.welcome', 'One-time extra for your first app'),
+    values: { free: usd(FREE_WELCOME_CREDITS), pro: false },
   },
   {
     label: t('pricing.compare.tiers', 'Model tiers'),
@@ -58,15 +66,15 @@ const compareRows = (t: T): Row[] => [
   },
   {
     label: t('pricing.compare.byok', 'Bring your own AI model key'),
-    values: { free: false, pro: PLANS.pro.byok, business: PLANS.business.byok },
+    values: { free: false, pro: PLANS.pro.byok },
   },
   {
     label: t('pricing.compare.export', 'Download your database and source code'),
-    values: { free: false, pro: true, business: true },
+    values: { free: false, pro: true },
   },
   {
     label: t('pricing.compare.domain', 'Choose your app’s web address'),
-    values: { free: false, pro: true, business: true },
+    values: { free: false, pro: true },
   },
   {
     label: t('pricing.compare.members', 'Sign-in members per app'),
@@ -74,7 +82,7 @@ const compareRows = (t: T): Row[] => [
   },
   {
     label: t('pricing.compare.queue', 'Priority building queue'),
-    values: { free: false, pro: true, business: true },
+    values: { free: false, pro: true },
   },
   {
     label: t('pricing.compare.support', 'Support'),
@@ -85,6 +93,8 @@ const compareRows = (t: T): Row[] => [
     },
   },
 ]
+
+const cellOf = (r: Row, p: Plan) => (p === 'business' ? r.values.business ?? r.values.pro : r.values[p])
 
 /** "Fast, Standard" for a plan that stops at standard; every tier up to its ceiling. */
 function tierNames(t: T, maxTier: Tier) {
@@ -101,41 +111,29 @@ function rec(f: (p: Plan) => string): Record<Plan, Cell> {
   return { free: f('free'), pro: f('pro'), business: f('business') }
 }
 
-/** What Pro includes and what each unit costs after it, from the numbers that do the charging. */
-const usageRows = (t: T) => {
-  const { storageMb, dataApi } = PLANS.pro
-  const usd = (n: number) => `$${n.toFixed(2)}`
-  const monthly = (n: number) => t('pricing.usage.monthly', '{n} a month').replace('{n}', fmtCount(n))
-  return [
-    { label: t('pricing.compare.storage', 'Data storage'), included: fmtStorage(storageMb),
-      after: t('pricing.usage.storage', '{usd} per GB a month').replace('{usd}', usd(USAGE_PRICES.storageGbMonth)) },
-    { label: t('pricing.usage.requests.label', 'App requests'), included: monthly(dataApi.requests),
-      after: t('pricing.usage.perMillion', '{usd} per million').replace('{usd}', usd(USAGE_PRICES.requestsPerM)) },
-    { label: t('dataApi.rowsWritten', 'Rows written'), included: monthly(dataApi.rowsWritten),
-      after: t('pricing.usage.perMillion', '{usd} per million').replace('{usd}', usd(USAGE_PRICES.rowsWrittenPerM)) },
-    { label: t('dataApi.rowsRead', 'Rows read'), included: monthly(dataApi.rowsRead),
-      after: t('pricing.usage.perBillion', '{usd} per billion').replace('{usd}', usd(USAGE_PRICES.rowsReadPerB)) },
-    { label: t('pricing.usage.ai.label', 'AI work'), included: t('pricing.compare.credits.value', '{n} credits').replace('{n}', PLANS.pro.credits.toLocaleString('en-US')),
-      after: t('pricing.usage.ai', '$0.01 per credit') },
-  ]
-}
-
 const faq = (t: T): { q: string; a: string }[] => [
   {
-    q: t('pricing.faq.credit.q', 'What exactly is one credit?'),
+    q: t('pricing.faq.usage.q', 'What counts as usage?'),
     a: t(
-      'pricing.faq.credit.a',
-      'One credit is one cent of usage. A request costs what it uses: a short question a credit or two, building a whole app a good deal more, and a more capable model more than a fast one. Each answer shows what it cost.',
+      'pricing.faq.usage.a',
+      'Mostly the AI. A short question costs a cent or two, building a whole app a good deal more, and a more capable model more than a fast one. Each answer shows what it cost. Your apps’ own traffic and stored data count only past what the plan includes.',
     ),
   },
   {
-    q: t('pricing.faq.outOfCredits.q', 'What happens when I run out of credits?'),
+    q: t('pricing.faq.limit.q', 'What happens when the included usage is gone?'),
     a: t(
-      'pricing.faq.outOfCredits.a',
-      'Your data stays where it is and your published apps keep running on the traffic your plan includes. Building pauses until you top up, upgrade, or the next month starts: {free} credits on Free, {pro} on Pro. Only use past what your plan includes needs credits to carry on.',
+      'pricing.faq.limit.a',
+      'On Pro you carry on and pay for what you use, up to a limit: {limit} a month to begin with, and you can change it or turn it off in Settings. At the limit building stops until the next month. Published apps may use up to {reserve} more, so your team is not cut off. On Free building waits for the next month and nothing is ever billed. Your data stays where it is either way.',
     )
-      .replace('{free}', String(PLANS.free.credits))
-      .replace('{pro}', String(PLANS.pro.credits)),
+      .replace('{limit}', usd(OVERAGE_DEFAULT_LIMIT))
+      .replace('{reserve}', usd(OVERAGE_APP_RESERVE)),
+  },
+  {
+    q: t('pricing.faq.invoice.q', 'When is extra usage billed?'),
+    a: t(
+      'pricing.faq.invoice.a',
+      'After the month it was used in. On a monthly plan it is a line on your next renewal. On a yearly plan it is charged to the same card once it comes to {min}; less than that waits for a later month.',
+    ).replace('{min}', usd(OVERAGE_MIN_INVOICE)),
   },
   {
     q: t('pricing.faq.ownership.q', 'Who actually owns the data?'),
@@ -159,24 +157,24 @@ const faq = (t: T): { q: string; a: string }[] => [
     ).replace('{n}', String(PLANS.free.appMembers)),
   },
   {
-    q: t('pricing.faq.subscription.q', 'Do I need a subscription?'),
+    q: t('pricing.faq.opensource.q', 'Is Lovbase open source?'),
     a: t(
-      'pricing.faq.subscription.a',
-      'No. You can stay on Free and buy credits when you need them, from ${price}. They do not expire.',
-    ).replace('{price}', String(CREDIT_PACKS[0].price)),
+      'pricing.faq.opensource.a',
+      'Yes. The code that runs Lovbase is on GitHub under the {license} license. You can read how your data is handled, change the code, and send us fixes.',
+    ).replace('{license}', LICENSE_NAME),
   },
   {
     q: t('pricing.faq.selfhost.q', 'Can I host Lovbase myself?'),
     a: t(
       'pricing.faq.selfhost.a',
-      'Not at the moment. Lovbase is a hosted service: we run the apps, the databases and the updates, so a small team has no servers to look after.',
+      'The license allows it, but we do not support it at the moment: there is no setup guide and we cannot help you run it. What we offer is the hosted service, where we look after the apps, the databases and the updates.',
     ),
   },
   {
     q: t('pricing.faq.byok.q', 'Can I use my own model key?'),
     a: t(
       'pricing.faq.byok.a',
-      'Yes, on Pro. Add any OpenAI-compatible endpoint and key in Settings; the key is stored encrypted, and AI usage is then billed by your provider instead of in credits. The time it takes to build and run your app still uses a few credits.',
+      'Yes, on Pro. Add any OpenAI-compatible endpoint and key in Settings; the key is stored encrypted, and your provider bills you for the AI instead of us. The time it takes to build and run your app still counts as a little usage.',
     ),
   },
   {
@@ -226,8 +224,8 @@ export function PricingView({
           <p className="text-[15px] leading-relaxed text-fg-mid mt-4 max-w-xl mx-auto text-balance">
             {t(
               'pricing.hero.sub',
-              'Free to start. One base price covers the whole team, with no limit on projects or apps. Past what it includes, pay for what you use.',
-            )}
+              'Free to start. Pro is one price for the whole team, with {n} of usage and as many projects and apps as you like. Past that you pay for what you use, up to a limit you set.',
+            ).replace('{n}', usd(PLANS.pro.credits))}
           </p>
           <div className="mt-8 flex justify-center">
             <BillingToggle value={billing} onChange={onBillingChange} />
@@ -254,102 +252,49 @@ export function PricingView({
         </Container>
       </section>
 
-      {/* ── Credits explainer ── */}
-      <section className="py-16 border-t border-edge">
-        <Container>
-          <SectionHead
-            eyebrow={t('pricing.credits.eyebrow', 'Credits')}
-            title={t('pricing.credits.title', 'One credit is one cent')}
-            sub={t(
-              'pricing.credits.sub',
-              'No conversion table and no “premium requests”. Each answer shows what it used.',
-            )}
-            className="mx-auto text-center max-w-2xl [&>p]:mx-auto"
-          />
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-10">
-            <CreditCard
-              value={t('pricing.credits.metered', 'Metered')}
-              title={t('pricing.credits.turn.title', 'Asking for a change')}
-              body={t(
-                'pricing.credits.turn.body',
-                'By how much work the AI does and which model does it. Small changes cost a few cents.',
-              )}
-            />
-            <CreditCard
-              value={t('pricing.credits.metered', 'Metered')}
-              title={t('pricing.credits.build.title', 'Building an app')}
-              body={t(
-                'pricing.credits.build.body',
-                'The largest job, because it writes and runs the whole app. New accounts get {n} extra credits for their first one.',
-              ).replace(
-                '{n}',
-                String(FREE_WELCOME_CREDITS),
-              )}
-            />
-            <CreditCard
-              value={t('pricing.credits.included', 'Included')}
-              title={t('pricing.credits.free.title', 'Using what you already built')}
-              body={t(
-                'pricing.credits.free.body',
-                'Your team opening the app and entering data is covered by the traffic in your plan. A very busy month uses credits instead of stopping.',
-              )}
-            />
-          </div>
-          {/* Packs, right under what a credit is: the question "what if I run out" arrives here,
-              and the answer used to be "subscribe to the next tier up" whether or not that fit. */}
-          <div className="mt-10 rounded-2xl border border-edge p-6 sm:p-7">
-            <div className="flex flex-wrap items-baseline justify-between gap-3">
-              <p className="text-[14px] font-medium">{t('pricing.packs.title', 'Out of credits? Buy a pack')}</p>
-              <p className="text-[12.5px] text-fg-dim">
-                {t(
-                  'pricing.packs.sub',
-                  'A one-off payment. Bought credits do not expire with the period, and are only spent once the plan\u2019s monthly allowance is gone.',
-                )}
-              </p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-5">
-              {CREDIT_PACKS.map((p) => (
-                <div key={p.id} className="rounded-xl border border-edge px-5 py-4">
-                  <p className="text-[22px] font-semibold tabular-nums leading-none">
-                    {p.credits.toLocaleString('en-US')}
-                    <span className="text-[12px] text-fg-dim font-normal"> {t('pricing.credits.unit', 'credits')}</span>
-                  </p>
-                  <p className="text-[12.5px] text-fg-dim mt-2 tabular-nums">
-                    ${p.price}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </Container>
-      </section>
-
-      {/* ── Use past the included amounts ── */}
+      {/* ── What usage is and what it costs ── */}
       <section className="py-16 border-t border-edge">
         <Container>
           <SectionHead
             eyebrow={t('pricing.usage.eyebrow', 'Usage')}
-            title={t('pricing.usage.title', 'Past what Pro includes, pay for what you use')}
+            title={t('pricing.usage.title', '{n} included, then pay for what you use').replace('{n}', usd(PLANS.pro.credits))}
             sub={t(
               'pricing.usage.sub',
-              'No bigger plan to move up to. Extra use comes out of your credits, and with no credits left it stops, so there is never a surprise bill.',
-            )}
+              'You decide how far it goes. The limit starts at {limit} a month, and you can raise it, lower it or turn it off.',
+            ).replace('{limit}', usd(OVERAGE_DEFAULT_LIMIT))}
+            className="mx-auto text-center max-w-2xl [&>p]:mx-auto"
           />
-          <div className="mt-8 overflow-x-auto rounded-2xl border border-edge bg-panel">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-10">
+            <UsageCard
+              title={t('pricing.usage.turn.title', 'Asking for a change')}
+              body={t('pricing.usage.turn.body', 'By how much work the AI does and which model does it. Small changes cost a few cents, and each answer shows what it cost.')}
+            />
+            <UsageCard
+              title={t('pricing.usage.build.title', 'Building an app')}
+              body={t('pricing.usage.build.body', 'The largest job, because it writes and runs the whole app. New accounts get {n} extra for their first one.')
+                .replace('{n}', usd(FREE_WELCOME_CREDITS))}
+            />
+            <UsageCard
+              title={t('pricing.usage.run.title', 'Using what you already built')}
+              body={t('pricing.usage.run.body', 'Your team opening the app and entering data is covered by the traffic in your plan. On Pro, a very busy month costs a little more instead of stopping.')}
+            />
+          </div>
+          <div className="mt-10 overflow-x-auto rounded-2xl border border-edge bg-panel">
             <table className="w-full min-w-[32rem] text-left border-collapse">
+              <caption className="text-left px-5 pt-5 pb-3 text-[14px] font-medium">{t('pricing.rates.title', 'What your apps cost past Pro’s allowance')}</caption>
               <thead>
-                <tr className="border-b border-edge text-[12.5px] text-fg-dim">
-                  <th className="font-normal px-5 py-3.5 w-[38%]">{t('pricing.usage.head.what', 'What')}</th>
-                  <th className="font-normal px-5 py-3.5">{t('pricing.usage.head.included', 'Included in Pro')}</th>
-                  <th className="font-normal px-5 py-3.5">{t('pricing.usage.head.after', 'After that')}</th>
+                <tr className="border-y border-edge text-[12.5px] text-fg-dim">
+                  <th className="font-normal px-5 py-3">{t('pricing.rates.what', 'What')}</th>
+                  <th className="font-normal px-5 py-3">{t('pricing.rates.included', 'Included each month')}</th>
+                  <th className="font-normal px-5 py-3">{t('pricing.rates.past', 'Past that')}</th>
                 </tr>
               </thead>
-              <tbody>
-                {usageRows(t).map((r) => (
-                  <tr key={r.label} className="border-b border-edge last:border-b-0 text-[13.5px] text-fg-mid tabular-nums">
-                    <th scope="row" className="font-normal px-5 py-3.5">{r.label}</th>
+              <tbody className="text-[13.5px] text-fg-mid tabular-nums">
+                {usageRates(t).map((r) => (
+                  <tr key={r.what} className="border-b border-edge last:border-b-0">
+                    <th scope="row" className="font-normal px-5 py-3.5">{r.what}</th>
                     <td className="px-5 py-3.5">{r.included}</td>
-                    <td className="px-5 py-3.5 text-fg">{r.after}</td>
+                    <td className="px-5 py-3.5">{r.past}</td>
                   </tr>
                 ))}
               </tbody>
@@ -367,7 +312,7 @@ export function PricingView({
             title={t('pricing.compare.title', 'What each plan includes')}
           />
           <div className="mt-8 overflow-x-auto rounded-2xl border border-edge bg-panel">
-            <table className="w-full min-w-[36rem] text-left border-collapse">
+            <table className="w-full min-w-[34rem] text-left border-collapse">
               <thead>
                 <tr className="border-b border-edge">
                   <th className="font-normal text-[12.5px] text-fg-dim px-5 py-3.5 w-[38%]">
@@ -394,14 +339,14 @@ export function PricingView({
                     </th>
                     {PLANS_SHOWN.map((p) => (
                       <td key={p} className="px-5 py-3.5 align-top">
-                        {typeof r.values[p] === 'boolean' ? (
-                          r.values[p] ? (
+                        {typeof cellOf(r, p) === 'boolean' ? (
+                          cellOf(r, p) ? (
                             <Check className="size-4 text-fg" strokeWidth={2.5} />
                           ) : (
                             <Minus className="size-4 text-fg-dim/60" />
                           )
                         ) : (
-                          <span className="text-[13.5px] text-fg-mid">{r.values[p] as string}</span>
+                          <span className="text-[13.5px] text-fg-mid">{cellOf(r, p) as string}</span>
                         )}
                       </td>
                     ))}
@@ -432,6 +377,10 @@ export function PricingView({
                 >
                   {t('pricing.faq.more.after', 'Ask on GitHub.')}
                 </a>
+                <br />
+                <a href={LICENSE_URL} target="_blank" rel="noreferrer" className="text-fg-mid hover:text-fg underline underline-offset-4 decoration-edge-strong">
+                  {t('pricing.faq.more.license', 'Read the license.')}
+                </a>
               </p>
             </div>
             <div className="rounded-2xl border border-edge bg-panel divide-y divide-edge overflow-hidden">
@@ -455,9 +404,9 @@ export function PricingView({
             {t('pricing.cta.title', 'Build the first one free')}
           </h2>
           <p className="text-[14px] text-fg-mid mt-4">
-            {t('pricing.cta.sub', 'You start with {n} credits. Get one thing your team needs working, then decide.').replace(
+            {t('pricing.cta.sub', 'You start with {n} of usage, no card needed. Get one thing your team needs working, then decide.').replace(
               '{n}',
-              String(PLANS.free.credits + FREE_WELCOME_CREDITS),
+              usd(PLANS.free.credits + FREE_WELCOME_CREDITS),
             )}
           </p>
           <div className="mt-8 flex justify-center">
@@ -471,14 +420,33 @@ export function PricingView({
   )
 }
 
-function CreditCard({ value, unit, title, body }: { value: string; unit?: string; title: string; body: string }) {
+/** Pro's allowance and the price past it, both from the tables the meter charges by. */
+function usageRates(t: T) {
+  const { dataApi, storageMb } = PLANS.pro, price = (n: number) => `$${n.toFixed(2)}`
+  return [
+    {
+      what: t('pricing.rates.requests', 'App requests'), included: fmtCount(dataApi.requests),
+      past: t('pricing.rates.perM', '{price} per million').replace('{price}', price(USAGE_PRICES.requestsPerM)),
+    },
+    {
+      what: t('pricing.rates.written', 'Rows written'), included: fmtCount(dataApi.rowsWritten),
+      past: t('pricing.rates.perM', '{price} per million').replace('{price}', price(USAGE_PRICES.rowsWrittenPerM)),
+    },
+    {
+      what: t('pricing.rates.read', 'Rows read'), included: fmtCount(dataApi.rowsRead),
+      past: t('pricing.rates.perB', '{price} per billion').replace('{price}', price(USAGE_PRICES.rowsReadPerB)),
+    },
+    {
+      what: t('pricing.rates.storage', 'Stored data'), included: fmtStorage(storageMb),
+      past: t('pricing.rates.perGb', '{price} per GB a month').replace('{price}', price(USAGE_PRICES.storageGbMonth)),
+    },
+  ]
+}
+
+function UsageCard({ title, body }: { title: string; body: string }) {
   return (
     <div className="rounded-2xl border border-edge bg-panel p-6">
-      <p className="font-display text-[30px] font-semibold leading-none tracking-tight">
-        {value}
-        {unit ? <span className="text-[13px] font-normal text-fg-dim ml-1.5">{unit}</span> : null}
-      </p>
-      <h3 className="text-[14.5px] font-medium mt-4">{title}</h3>
+      <h3 className="text-[14.5px] font-medium">{title}</h3>
       <p className="text-[13px] leading-relaxed text-fg-dim mt-1.5">{body}</p>
     </div>
   )

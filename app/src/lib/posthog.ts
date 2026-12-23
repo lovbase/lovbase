@@ -109,6 +109,7 @@ export type LovbaseEvent =
   | 'billing_purchase_failed'
   | 'billing_checkout_canceled'
   | 'billing_interval_changed'
+  | 'spend_limit_changed'
 
 export function track(event: LovbaseEvent, props: Record<string, unknown> = {}) {
   if (started) posthog.capture(event, props)

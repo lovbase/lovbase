@@ -81,7 +81,7 @@ export function ByokSettings({ llm, onUpgrade, onChange, compact }: { llm: Await
       <div className="pb-5 mb-6 border-b border-edge flex items-center justify-between gap-6">
         <div className="min-w-0">
           <p className="text-[14px] font-medium">{t('account.byok.title', 'Bring your own model')}</p>
-          <p className="text-[13px] leading-5 text-fg-dim mt-0.5">{t('account.byok.noteShort', 'Your own model uses no credits.')}</p>
+          <p className="text-[13px] leading-5 text-fg-dim mt-0.5">{t('account.byok.noteShort', 'Your provider bills you for the model; Lovbase does not.')}</p>
         </div>
         <span className="shrink-0 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-panel-2 text-[12.5px] text-fg-mid">
           <span className={`size-1.5 rounded-full ${llm.effective.includes('own key') ? 'bg-ok' : 'bg-fg-dim'}`} />

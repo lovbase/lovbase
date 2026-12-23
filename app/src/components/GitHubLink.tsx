@@ -12,15 +12,15 @@ export function GitHubMark({ className = 'size-4' }: { className?: string }) {
 }
 
 /** Sends a visitor to the repository. `from` says which one was clicked. */
-export function GitHubLink({ from, className = '' }: { from: 'header' | 'menu' | 'landing_cta'; className?: string }) {
+export function GitHubLink({ from, className = '' }: { from: 'header' | 'menu' | 'landing_cta' | 'landing_open_source'; className?: string }) {
   const t = useT()
   const stars = starLabel()
   return (
     <a href={GITHUB_URL} target="_blank" rel="noreferrer" onClick={() => track('github_clicked', { from })}
-      aria-label={t('github.star', 'Star Lovbase on GitHub')}
+      aria-label={from === 'landing_open_source' ? undefined : t('github.star', 'Star Lovbase on GitHub')}
       className={`inline-flex items-center gap-1.5 text-fg-mid hover:text-fg transition-colors ${className}`}>
       <GitHubMark />
-      {from === 'landing_cta' ? t('github.star', 'Star Lovbase on GitHub') : from === 'menu' ? 'GitHub' : t('github.starShort', 'Star')}
+      {from === 'landing_cta' ? t('github.star', 'Star Lovbase on GitHub') : from === 'landing_open_source' ? t('github.read', 'Read the code on GitHub') : from === 'menu' ? 'GitHub' : t('github.starShort', 'Star')}
       {stars && <span className="inline-flex items-center gap-0.5 tabular-nums"><Star className="size-3 fill-current" aria-hidden />{stars}</span>}
     </a>
   )

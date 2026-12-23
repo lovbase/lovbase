@@ -7,7 +7,9 @@ import { randomUUID } from 'node:crypto'
 import { addWalletGrant, walletReady } from '../credits/wallet'
 import { priceMatches, STRIPE_API_VERSION, STRIPE_EVENTS } from './stripe-contract'
 import { Stripe } from 'stripe'
-import { CREDIT_PACKS, PLANS, packOf, type Plan } from '@lovbase/core/plans'
+import { usd } from '@lovbase/core/billing'
+import { OVERAGE_APP_RESERVE, OVERAGE_DEFAULT_LIMIT, PLANS, packOf, type Plan } from '@lovbase/core/plans'
+import { OverageService } from './overage.service'
 import { ConfigService } from '../../config/config.service'
 import { InjectPool, type Pool, type PoolClient, type Queryable } from '../../database/pool.provider'
 import { bool, date, iso, isoIn, NOW } from '../../database/sql'
@@ -25,6 +27,12 @@ const terminal = new Set(['canceled', 'incomplete_expired'])
 const LEASE_MS = 120_000, LEASE_WAIT_MS = 60_000
 /** User fields a webhook's Stripe reads are judged against; a change meanwhile means retry. */
 const SNAPSHOT = ['plan', 'stripe_customer_id', 'stripe_account_id', 'stripe_mode', 'stripe_subscription_id', 'stripe_paid_start', 'stripe_paid_until']
+/**
+ * Marks a subscription whose checkout stated the terms of usage billing below. Only such a one
+ * starts with a spending limit; anyone who subscribed before stays at none until they choose it.
+ */
+const USAGE_TERMS = '1'
+const USAGE_NOTICE = `Includes ${usd(PLANS.pro.credits)} of usage a month. Usage past that is billed monthly, up to ${usd(OVERAGE_DEFAULT_LIMIT)}, plus at most ${usd(OVERAGE_APP_RESERVE)} to keep your published apps running. Change the limit or turn it off in Settings at any time.`
 type PackPayment = { pack: NonNullable<ReturnType<typeof packOf>>; paymentIntentId: string; chargeId: string; facts: ChargeFacts }
 
 @Injectable()
@@ -39,6 +47,7 @@ export class BillingService {
     private readonly schema: SchemaService,
     private readonly queues: JobQueueService,
     @Optional() private refunds?: RefundsService,
+    @Optional() private readonly overage?: OverageService,
   ) {}
 
   private get refundService() { return this.refunds ??= new RefundsService(this.pool, this.cfg, this.schema, this.queues) }
@@ -71,7 +80,6 @@ export class BillingService {
       enabled: this.enabled,
       monthly: this.enabled && !!this.cfg.stripePriceId('pro', false),
       yearly: this.enabled && !!this.cfg.stripePriceId('pro', true),
-      packs: CREDIT_PACKS.filter(p => this.enabled && this.cfg.stripeCreditPriceId(p.id)).map(p => p.id),
     }
   }
 
@@ -142,29 +150,20 @@ export class BillingService {
     if (plan !== 'pro') throw new DomainError('This plan is not available for self-service purchase')
     const price = this.cfg.stripePriceId(plan, yearly)
     await this.validatePrice(price, yearly ? PLANS.pro.yearlyPrice * 12 : PLANS.pro.price, yearly ? 'year' : 'month')
-    return this.createCheckout(user.id, 'subscription', plan, price, yearly, billingReturnPath(returnPath))
+    return this.createCheckout(user.id, plan, price, yearly, billingReturnPath(returnPath))
   }
 
-  async creditCheckoutUrl(user: { id: string; email: string }, packId: string) {
-    const pack = packOf(packId)
-    if (!pack) throw new NotFound('No such credit pack')
-    const price = this.cfg.stripeCreditPriceId(pack.id)
-    await this.validatePrice(price, pack.price)
-    return this.createCheckout(user.id, 'payment', pack.id, price, false)
-  }
-
-  private async createCheckout(userId: string, mode: 'subscription' | 'payment', target: string, price: string, yearly: boolean, returnPath?: string) {
+  private async createCheckout(userId: string, target: string, price: string, yearly: boolean, returnPath?: string) {
     return this.withUser(userId, async (row) => {
       const customer = await this.customerFor(row)
-      if (mode === 'subscription') {
-        const subscriptions = await this.stripe.subscriptions.list({ customer, status: 'all', limit: 100 })
-        if (subscriptions.has_more) throw new DomainError('Contact support to manage your subscriptions')
-        if (subscriptions.data.some(s => !terminal.has(s.status))) return this.createPortal(customer)
-      }
+      const subscriptions = await this.stripe.subscriptions.list({ customer, status: 'all', limit: 100 })
+      if (subscriptions.has_more) throw new DomainError('Contact support to manage your subscriptions')
+      if (subscriptions.data.some(s => !terminal.has(s.status))) return this.createPortal(customer)
       const open = await this.stripe.checkout.sessions.list({ customer, status: 'open', limit: 100 })
       if (open.has_more) throw new DomainError('Too many pending payments; contact support')
       const expired = new Set<string>()
-      for (const matching of open.data.filter(s => s.mode === mode && s.metadata?.target === target && s.metadata?.yearly === String(yearly) && (s.metadata?.returnPath ?? '') === (returnPath ?? '') && s.url)) {
+      // One opened before usage billing did not state its terms, so it is replaced, not reused.
+      for (const matching of open.data.filter(s => s.mode === 'subscription' && s.metadata?.target === target && s.metadata?.yearly === String(yearly) && s.metadata?.usage === USAGE_TERMS && (s.metadata?.returnPath ?? '') === (returnPath ?? '') && s.url)) {
         const lines = await this.stripe.checkout.sessions.listLineItems(matching.id, { limit: 2 })
         if (!lines.has_more && lines.data.length === 1 && lines.data[0].price?.id === price && lines.data[0].quantity === 1) {
           await this.recordCheckout(this.pool, matching, userId, target, yearly)
@@ -175,15 +174,14 @@ export class BillingService {
       }
       // A user can switch the billing toggle after opening Checkout. Expire the previous
       // subscription session so paying two tabs cannot create two subscriptions.
-      if (mode === 'subscription') {
-        for (const session of open.data.filter(s => s.mode === 'subscription' && !expired.has(s.id))) await this.stripe.checkout.sessions.expire(session.id)
-      }
+      for (const session of open.data.filter(s => s.mode === 'subscription' && !expired.has(s.id))) await this.stripe.checkout.sessions.expire(session.id)
       const session = await this.stripe.checkout.sessions.create({
-        mode, customer, line_items: [{ price, quantity: 1 }], allowed_payment_method_types: ['card'],
+        mode: 'subscription', customer, line_items: [{ price, quantity: 1 }], allowed_payment_method_types: ['card'],
         success_url: `${this.cfg.billingOrigin}${returnPath ?? '/settings'}${returnPath?.includes('?') ? '&' : '?'}checkout={CHECKOUT_SESSION_ID}`,
-        cancel_url: returnPath ? `${this.cfg.billingOrigin}${returnPath}${returnPath.includes('?') ? '&' : '?'}canceled=1` : mode === 'subscription' ? `${this.cfg.billingOrigin}/pricing?canceled=1` : `${this.cfg.billingOrigin}/settings?canceled=1`,
-        metadata: { userId, target, yearly: String(yearly), returnPath: returnPath ?? '' },
-        ...(mode === 'subscription' ? { subscription_data: { metadata: { userId, plan: 'pro' } } } : {}),
+        cancel_url: returnPath ? `${this.cfg.billingOrigin}${returnPath}${returnPath.includes('?') ? '&' : '?'}canceled=1` : `${this.cfg.billingOrigin}/pricing?canceled=1`,
+        metadata: { userId, target, yearly: String(yearly), usage: USAGE_TERMS, returnPath: returnPath ?? '' },
+        subscription_data: { metadata: { userId, plan: 'pro', usage: USAGE_TERMS } },
+        custom_text: { submit: { message: USAGE_NOTICE } },
       })
       if (!session.url) throw new Error('Stripe did not return a Checkout URL')
       await this.recordCheckout(this.pool, session, userId, target, yearly)
@@ -301,6 +299,9 @@ export class BillingService {
             stripe_subscription_id=$2, stripe_status=$3, stripe_interval=$4, stripe_paid_start=$5,
             stripe_paid_until=$6, stripe_cancel_at_period_end=$7,stripe_entitlement_revoked_at=null WHERE id=$1 AND plan<>'business'`,
           [row.id, sub.id, sub.status, sub.items.data[0].price.recurring?.interval ?? null, start, end, sub.cancel_at_period_end || !!sub.cancel_at])
+          // Agreed to at checkout. Never over a choice already made, "off" included.
+          if (sub.metadata?.usage === USAGE_TERMS)
+            await db.query('UPDATE "user" SET spend_limit=$2 WHERE id=$1 AND spend_limit IS NULL', [row.id, OVERAGE_DEFAULT_LIMIT])
         }
         for (const session of sessions) {
           const current = await db.query('SELECT stripe_subscription_id, stripe_paid_until FROM "user" WHERE id=$1', [row.id])
@@ -316,6 +317,8 @@ export class BillingService {
     }).then(async changed => {
       // The event and the durable work item commit together. Duplicate delivery can retry sync.
       await this.retrySync(account.rows[0].id)
+      // Also on a duplicate: a failure here answers Stripe with an error, and the redelivery is the retry.
+      if (evt.type.startsWith('invoice.')) await this.overage?.onInvoice(account.rows[0].id, evt.type, object.id)
       return changed
     })
   }

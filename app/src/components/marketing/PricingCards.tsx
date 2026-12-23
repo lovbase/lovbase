@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 import { startCheckout } from '../../functions/account'
 import { Check } from 'lucide-react'
+import { usd } from '@lovbase/core/billing'
 import { OFFERED_PLANS, PLANS, type Plan, type PlanSpec } from '@lovbase/core/plans'
 import { useT } from '../../lib/i18n'
 import { savePagePosition } from '../../lib/page-navigation'
@@ -58,7 +59,7 @@ export function BillingToggle({ value, onChange }: { value: Billing; onChange: (
   )
 }
 
-export type Viewer = { signedIn: boolean; plan: string | null; billing?: { enabled: boolean; monthly: boolean; yearly: boolean; packs: string[] } }
+export type Viewer = { signedIn: boolean; plan: string | null; billing?: { enabled: boolean; monthly: boolean; yearly: boolean } }
 
 /** What is on sale, plus the plan the viewer is on when that one no longer is. */
 export const plansFor = (viewer?: Viewer): Plan[] =>
@@ -67,7 +68,7 @@ export const plansFor = (viewer?: Viewer): Plan[] =>
 export function PlanCards({ billing, compact = false, viewer }: { billing: Billing; compact?: boolean; viewer?: Viewer }) {
   const plans = plansFor(viewer)
   return (
-    <div className={`grid grid-cols-1 gap-4 items-start ${plans.length > 2 ? 'md:grid-cols-3' : 'md:grid-cols-2 max-w-4xl mx-auto'}`}>
+    <div className={`grid grid-cols-1 gap-4 items-stretch ${plans.length > 2 ? 'md:grid-cols-3' : 'md:grid-cols-2 max-w-4xl mx-auto'}`}>
       {plans.map((id) => <PlanCard key={id} plan={PLANS[id]} billing={billing} compact={compact} viewer={viewer} />)}
     </div>
   )
@@ -99,7 +100,7 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
 
       <div className="flex items-baseline justify-between">
         <h3 className="font-display text-[17px] font-semibold">{plan.name}</h3>
-        <span className="font-mono text-[11px] text-fg-dim">{t('pricing.card.creditsPerMonth', '{n} credits / mo').replace('{n}', plan.credits.toLocaleString('en-US'))}</span>
+        <span className="font-mono text-[11px] text-fg-dim">{t('pricing.card.included', '{n} of usage included').replace('{n}', usd(plan.credits))}</span>
       </div>
       <p className="text-[13px] text-fg-dim mt-1.5">{tagline}</p>
 
@@ -115,20 +116,19 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
             : t('pricing.card.billedMonthly', 'Billed monthly, cancel anytime')}
       </p>
 
-      {/* Checkout is server-authorized. */}
+      {/* Checkout is server-authorized; an account an admin put on Business already has all of Pro. */}
       {(() => {
         const cls = `mt-5 inline-flex items-center justify-center py-2.5 rounded-lg text-[13.5px] font-medium transition-colors ${
           featured ? 'bg-fg text-panel hover:opacity-85' : 'border border-edge text-fg-mid hover:text-fg hover:border-edge-strong'}`
-        if (compact && plan.id !== 'free' && plan.id !== viewer?.plan)
-          return <Link to="/pricing" className={cls} onClick={() => plan.id === 'pro' && track('billing_option_clicked', { ...props, stage: 'pricing_redirect' })}>{`${t('pricing.card.choose', 'Choose')} ${plan.name}`}</Link>
+        const choose = `${t('pricing.card.choose', 'Choose')} ${plan.name}`
+        if (viewer?.signedIn && (plan.id === viewer.plan || (viewer.plan === 'business' && plan.id === 'pro')))
+          return <span className="mt-5 inline-flex items-center justify-center py-2.5 rounded-lg text-[13.5px] font-medium border border-edge bg-panel-2 text-fg-dim cursor-default">{viewer?.plan === 'business' ? t('pricing.card.covered', 'Included in your plan') : t('pricing.card.current', 'Current plan')}</span>
+        if (compact && plan.id !== 'free')
+          return <Link to="/pricing" className={cls} onClick={() => track('billing_option_clicked', { ...props, stage: 'pricing_redirect' })}>{choose}</Link>
         if (!viewer?.signedIn) {
-          return <Link to="/signup" search={plan.id === 'pro' ? { returnTo: `/pricing?plan=pro&billing=${billing}` } : {}} className={cls} onClick={() => plan.id === 'pro' && track('billing_option_clicked', { ...props, stage: 'signup_redirect' })}>{plan.id === 'free' ? t('cta.startFree', 'Start free') : `${t('pricing.card.choose', 'Choose')} ${plan.name}`}</Link>
+          return <Link to="/signup" search={plan.id === 'pro' ? { returnTo: `/pricing?plan=pro&billing=${billing}` } : {}} className={cls} onClick={() => plan.id === 'pro' && track('billing_option_clicked', { ...props, stage: 'signup_redirect' })}>{plan.id === 'free' ? t('cta.startFree', 'Start free') : choose}</Link>
         }
-        if (plan.id === viewer.plan) {
-          return <span className={`${cls} border border-edge text-fg-dim cursor-default`}>{t('pricing.card.current', 'Current plan')}</span>
-        }
-        // On Business there is nothing to switch to here: Pro would be a step down it does not need.
-        if (plan.id === 'free' || viewer.plan === 'business') return <Link to="/home" className={cls}>{t('nav.workspace', 'Open workspace')}</Link>
+        if (plan.id === 'free') return <Link to="/home" className={cls}>{t('nav.workspace', 'Open workspace')}</Link>
         const available = !!viewer.billing?.[billing]
         return <div>
           <button type="button" disabled={busy || !available} className={`${cls} w-full cursor-pointer disabled:opacity-70 disabled:cursor-default`}
@@ -146,7 +146,7 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
               }
               finally { setBusy(false) }
             }}>
-            {busy ? t('billing.opening', 'Opening checkout…') : !available ? t('billing.unavailable', 'Payments coming soon') : `${t('pricing.card.choose', 'Choose')} ${plan.name}`}
+            {busy ? t('billing.opening', 'Opening checkout…') : !available ? t('billing.unavailable', 'Payments coming soon') : choose}
           </button>
           {error && <p role="alert" className="mt-2 text-[12px] text-red-500">{error}</p>}
         </div>
