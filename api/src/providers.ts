@@ -48,6 +48,7 @@ import { ModelMeterService } from './modules/billing/model-meter.service'
 import { JobRepository } from './modules/jobs/job.repository'
 import { JobQueueService } from './modules/jobs/job-queue.service'
 import { FeedbackService } from './modules/feedback/feedback.service'
+import { BuildRequestsService } from './modules/build-requests/build-requests.service'
 import { PushService } from './modules/push/push.service'
 import { AppOperationsService } from './modules/development/app-operations.service'
 import { TemplatesService } from './modules/templates/templates.service'
@@ -74,7 +75,7 @@ export const WEB_PROVIDERS: Token[] = [
   StorageReconciler, StorageService, AttachmentsService, AvatarsService, CoversService,
   GenerationService, AgentService, NamingService, SkillsService, TurnService, ReferencesService,
   AnalyticsService, EdgeAnalyticsService, BillingService, RefundsService, OverageService, RatesService, ModelMeterService,
-  JobRepository, JobQueueService, FeedbackService, PushService,
+  JobRepository, JobQueueService, FeedbackService, BuildRequestsService, PushService,
   AppOperationsService, TemplatesService, InventoryService, Product3dService, LedgerService, CommunityTemplatesService,
   ComputersService,
   // Runs jobs and maintenance: in this process locally, from Queue messages and Cron Triggers on Cloudflare.

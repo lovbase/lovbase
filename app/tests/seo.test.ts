@@ -59,7 +59,8 @@ describe('publicSitemapPaths', () => {
       'https://lovbase.dev/templates',
       'https://lovbase.dev/templates?lang=zh',
     ])
-    expect(urls).toHaveLength(6 + teamKinds.length * 2 + listedTemplates.length * 2)
+    expect(urls).toContain('https://lovbase.dev/built-for-you')
+    expect(urls).toHaveLength(8 + teamKinds.length * 2 + listedTemplates.length * 2)
     expect(urls).toContain('https://lovbase.dev/for/startups')
     expect(urls).toContain('https://lovbase.dev/for/startups?lang=zh')
     expect(urls).not.toContain('https://lovbase.dev/templates/inkwave')

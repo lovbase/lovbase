@@ -142,6 +142,7 @@ export function MarketingFooter() {
               <FooterHash hash="features">{t('nav.features', 'Features')}</FooterHash>
               <FooterTo to="/templates">{t('nav.templates', 'Templates')}</FooterTo>
               <FooterTo to="/pricing">{t('nav.pricing', 'Pricing')}</FooterTo>
+              <FooterTo to="/built-for-you">{t('nav.builtForYou', 'Built for you')}</FooterTo>
             </FooterCol>
             <FooterCol title={t('footer.getStarted', 'Get started')}>
               <FooterTo to="/signup">{t('footer.signup', 'Sign up')}</FooterTo>
@@ -176,7 +177,7 @@ function FooterCol({ title, children }: { title: string; children: ReactNode }) 
   )
 }
 
-function FooterTo({ to, children }: { to: '/signup' | '/login' | '/pricing' | '/templates'; children: ReactNode }) {
+function FooterTo({ to, children }: { to: '/signup' | '/login' | '/pricing' | '/templates' | '/built-for-you'; children: ReactNode }) {
   return <li><Link to={to} className="text-fg-mid hover:text-fg transition-colors">{children}</Link></li>
 }
 

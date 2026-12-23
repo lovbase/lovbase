@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Check, Cloud, Database, FileSpreadsheet, TriangleAlert, Undo2, Users } from 'lucide-react'
 import { usd } from '@lovbase/core/billing'
+import { BUILD_SERVICE } from '@lovbase/core/build-requests'
 import { PLANS } from '@lovbase/core/plans'
 import { LICENSE_NAME, LICENSE_URL } from '../../lib/github'
 import { useT } from '../../lib/i18n'
@@ -207,6 +208,9 @@ function FromSheet() {
             </li>
           ))}
         </ol>
+        <Link to="/built-for-you" className="inline-flex items-center gap-1.5 mt-12 text-[15px] font-medium hover:text-accent transition-colors">
+          {t('mk.sheet.forYou', 'No time to do it yourself? We build it for you, ${price} once').replace('{price}', String(BUILD_SERVICE.price))} <ArrowRight className="size-4" />
+        </Link>
       </Container>
     </section>
   )

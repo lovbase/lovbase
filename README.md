@@ -59,6 +59,7 @@ project database.
 | Route | What it is |
 |---|---|
 | `/` | The public site, for startups; `/for/startups` and a few older team pages live at `/for/:id` (`core/src/teams.ts`) |
+| `/built-for-you` | Ask us to build the first app for you; requests land in `/admin` (`core/src/build-requests.ts`) |
 | `/home` | A prompt box that starts building, first apps suggested for a startup, plus your projects (per-plan caps live in `core/src/plans.ts`) |
 | `/p/:id` | Builder: Agents / Preview / Database / Code |
 | `/s/:token` | Share link: no sign-in, can read and enter data, cannot change the schema |

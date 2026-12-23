@@ -11,6 +11,7 @@ import { useI18n } from '../lib/i18n'
 import { adminRefunds } from '../functions/admin'
 import { AdminRefunds } from '../components/AdminRefunds'
 import { AdminFeedback } from '../components/AdminFeedback'
+import { AdminBuildRequests } from '../components/AdminBuildRequests'
 import { seoNoIndex } from '../lib/seo'
 import { AdminModelSettings } from '../components/AdminModelSettings'
 import { AdminTemplates } from '../components/AdminTemplates'
@@ -23,6 +24,7 @@ const ADMIN_TABS = [
   { id: 'models', label: 'Models', key: 'admin.tab.models' },
   { id: 'billing', label: 'Billing', key: 'admin.tab.billing' },
   { id: 'templates', label: 'Templates', key: 'admin.tab.templates' },
+  { id: 'requests', label: 'Build requests', key: 'admin.tab.requests' },
   { id: 'feedback', label: 'Feedback', key: 'admin.tab.feedback' },
 ] as const
 type AdminTab = (typeof ADMIN_TABS)[number]['id']
@@ -260,6 +262,8 @@ function Admin() {
           <AdminRefunds data={d.refunds} />
           </>}
           {tab === 'templates' && <AdminTemplates />}
+          {tab === 'requests' && <AdminBuildRequests />}
+
           {tab === 'feedback' && <>
           <AdminFeedback />
           </>}

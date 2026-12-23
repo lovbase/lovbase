@@ -7,6 +7,7 @@
   "type": "module",
   "exports": {
     "./feedback": "./src/feedback.ts",
+    "./build-requests": "./src/build-requests.ts",
     "./ir": {
       "types": "./src/ir.ts",
       "default": "./src/ir.ts"
