@@ -1,6 +1,7 @@
 import { createIsomorphicFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { usd } from '@lovbase/core/billing'
+import { BUILD_SERVICE } from '@lovbase/core/build-requests'
 import { OFFERED_PLANS, PLANS } from '@lovbase/core/plans'
 import { teamKinds, type TeamKind } from '@lovbase/core/teams'
 import { listedTemplates, type Template } from '@lovbase/core/templates'
@@ -8,7 +9,7 @@ import type { Locale } from './i18n'
 import { GITHUB_URL } from './github'
 import { localeFromCookie, localeFromValue } from './i18n'
 
-export type SeoPage = 'home' | 'pricing' | 'templates'
+export type SeoPage = 'home' | 'pricing' | 'templates' | 'builtForYou'
 
 const serverRequest = createIsomorphicFn()
   .client(() => null)
@@ -50,12 +51,23 @@ const COPY: Record<SeoPage, Record<Locale, SeoCopy>> = {
       description: '给创业团队用的 CRM、工单、招聘和项目应用。带示例数据，先试用，再改成你自己的。',
     },
   },
+  builtForYou: {
+    en: {
+      title: `Your spreadsheet, built into an app for $${BUILD_SERVICE.price} · Lovbase`,
+      description: `Tell us about the spreadsheet your startup runs on. We build the app and import your rows. Pay $${BUILD_SERVICE.price} once, only if you keep it.`,
+    },
+    zh: {
+      title: `把你的表格做成应用，$${BUILD_SERVICE.price} 一次付清 · Lovbase`,
+      description: `说说你们团队在用的那张表格，我们把应用做好，数据也导进去。先试用，决定留下再付 $${BUILD_SERVICE.price}。`,
+    },
+  },
 }
 
 const PATHS: Record<SeoPage, string> = {
   home: '/',
   pricing: '/pricing',
   templates: '/templates',
+  builtForYou: '/built-for-you',
 }
 
 /** One page per kind of team (core/src/teams.ts). */

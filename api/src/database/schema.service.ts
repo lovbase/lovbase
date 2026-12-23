@@ -9,6 +9,7 @@ import { InjectPool, type Pool } from './pool.provider'
 import { once } from './once'
 import { NOW } from './sql'
 import { feedbackSchema } from '../modules/feedback/schema'
+import { buildRequestsSchema } from '../modules/build-requests/schema'
 import { runtimeSchema } from '../modules/jobs/runtime.schema'
 import { leaseSchema } from '../modules/sandbox/lease.schema'
 import { teamProfileSchema } from '../modules/accounts/team-profile.schema'
@@ -369,6 +370,6 @@ const dropIntegrations = once('drop-integrations', [
 
 /** Everything above and in the modules, with its fingerprint. */
 function schema() {
-  const statements = [...dropIntegrations, ...toWorkspacesBefore, ...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...computersSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema, ...teamProfileSchema, ...toWorkspacesAfter]
+  const statements = [...dropIntegrations, ...toWorkspacesBefore, ...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...computersSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...buildRequestsSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema, ...teamProfileSchema, ...toWorkspacesAfter]
   return { statements, version: fingerprint(statements) }
 }

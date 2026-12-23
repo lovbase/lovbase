@@ -95,6 +95,7 @@ export type LovbaseEvent =
   | 'app_member_added'
   | 'template_published'
   | 'landing_prompt_submitted'
+  | 'build_request_submitted'
   /** What kind of team it is, and which ready-made first request it started from. */
   | 'team_kind_picked'
   | 'starter_picked'
