@@ -18,6 +18,7 @@ import { Avatar } from './Avatar'
 import { useDialogs } from './Dialogs'
 import { Group, Item } from './settings-rows'
 import { UpgradeButton } from './UpgradeButton'
+import { Loading } from './ui/loading'
 
 type T = ReturnType<typeof useT>
 const roleName = (role: WorkspaceRole, t: T) => (role === 'owner' ? t('workspace.role.owner', 'Owner') : t('workspace.role.member', 'Member'))
@@ -120,7 +121,7 @@ export function WorkspacePanel({ workspace, model, used, limit, close }: {
       </Group>
 
       <Group title={t('members.list', 'Members')}>
-        {!people && !error && <p className="py-4 text-[13px] text-fg-dim">{t('common.loading', 'Loading…')}</p>}
+        {!people && !error && <Loading />}
         {people?.members.map((m) => {
           const who = m.name || m.email
           const self = m.userId === people.me

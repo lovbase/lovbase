@@ -254,6 +254,9 @@ body.is-resizing, body.is-resizing * { cursor: col-resize !important; user-selec
 @keyframes lb-z    { 0% { opacity: 0; transform: translateY(3px) } 30% { opacity: .9 } 100% { opacity: 0; transform: translateY(-7px) } }
 .lb-fill  { animation: lb-fill 2.4s cubic-bezier(.3, .7, .3, 1) infinite; transform-box: fill-box; transform-origin: center }
 .lb-z     { animation: lb-z 2s ease-in-out infinite }
+/* A wait that is over within a moment never shows its loader: a flash of one reads as a glitch. */
+.lb-loading { animation: lb-appear .2s ease-out .15s both }
+@keyframes lb-appear { from { opacity: 0 } to { opacity: 1 } }
 /* The caret on the sign-in page's typing line: a thin bar, as in the composer it stands in for. */
 .lb-caret {
   display: inline-block; width: 1.5px; height: 1.15em; margin-left: 2px;

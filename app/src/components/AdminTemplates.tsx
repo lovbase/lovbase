@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import { Plus } from 'lucide-react'
 import { useI18n, useT } from '../lib/i18n'
 import { useDialogs } from './Dialogs'
+import { Loading, LoadFailed } from './ui/loading'
 
 type Data = Awaited<ReturnType<typeof adminTemplates>>
 const NONE = '__none__'
@@ -50,10 +51,12 @@ export function AdminTemplates() {
   const saveCategory = useServerFn(adminSaveTemplateCategory)
   const deleteCategory = useServerFn(adminDeleteTemplateCategory)
   const [data, setData] = useState<Data | null>(null)
+  const [failed, setFailed] = useState(false)
   const [filter, setFilter] = useState<TemplateStatus | 'all'>('pending')
   const [editing, setEditing] = useState<string | null>(null)
   const reload = useCallback(() => load().then(setData), [load])
-  useEffect(() => { void reload() }, [reload])
+  const start = useCallback(() => { setFailed(false); reload().catch(() => setFailed(true)) }, [reload])
+  useEffect(() => { start() }, [start])
 
   const fail = (e: unknown) => dialogs.alert({ title: t('dialog.error', 'Something went wrong'), description: e instanceof Error ? e.message : String(e) })
   const act = (id: string, patch: Omit<Parameters<typeof review>[0]['data'], 'id'>) => review({ data: { id, ...patch } }).then(reload).catch(fail)
@@ -72,7 +75,7 @@ export function AdminTemplates() {
     return id
   }
 
-  if (!data) return <p className="text-[14px] text-fg-dim">{t('common.loading', 'Loading…')}</p>
+  if (!data) return failed ? <LoadFailed cover onRetry={start} /> : <Loading cover />
   const shown = data.items.filter((x) => filter === 'all' || x.status === filter)
   const count = (s: TemplateStatus | 'all') => data.items.filter((x) => s === 'all' || x.status === s).length
 

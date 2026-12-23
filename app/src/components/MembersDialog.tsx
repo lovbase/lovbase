@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useT } from '../lib/i18n'
 import { track } from '../lib/posthog'
 import { useDialogs } from './Dialogs'
+import { Loading } from './ui/loading'
 
 type Access = Awaited<ReturnType<typeof appAccess>>
 type T = ReturnType<typeof useT>
@@ -164,7 +165,7 @@ export function MembersDialog({ projectId, open, onOpenChange, onAccessChange, o
           </DialogDescription>
         </DialogHeader>
 
-        {!access && !error && <p className="text-[13px] text-fg-dim">{t('common.loading', 'Loading…')}</p>}
+        {!access && !error && <Loading />}
 
         {access && (
           <section className="space-y-2">

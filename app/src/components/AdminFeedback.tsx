@@ -6,6 +6,7 @@ import { adminFeedback, adminFeedbackStatus } from '../functions/feedback'
 import { useI18n } from '../lib/i18n'
 import { Button } from './ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
+import { Loading } from './ui/loading'
 
 export function AdminFeedback() {
   const { t, locale } = useI18n()
@@ -39,7 +40,7 @@ export function AdminFeedback() {
     </div>
     <div className="divide-y divide-edge" aria-busy={loading}>
       {error && <p role="alert" className="p-5 text-xs text-red-600">{error}</p>}
-      {loading ? <p role="status" className="p-5 text-sm text-fg-dim">{t('feedback.loading', 'Loading feedback…')}</p> : !error && <>
+      {loading ? <Loading className="min-h-80" label={t('feedback.loading', 'Loading feedback…')} /> : !error && <>
         {!data?.rows.length && <p className="p-5 text-sm text-fg-dim">{t('feedback.empty', 'No feedback yet.')}</p>}
         {data?.rows.map(row => <article key={row.id} className="space-y-3 p-5 text-sm">
           <div className="flex flex-wrap items-center gap-3">

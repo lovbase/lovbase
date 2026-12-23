@@ -10,6 +10,7 @@ import { AuthShowcase } from './AuthShowcase'
 import { track } from '../lib/posthog'
 import { Turnstile } from './Turnstile'
 import type { authOptions } from '../functions/account'
+import { Spinner } from './ui/spinner'
 
 type AuthOptions = Awaited<ReturnType<typeof authOptions>>
 
@@ -123,10 +124,10 @@ export function AuthForm({ mode, options, oauthError, returnTo }: { mode: 'login
             )}
 
             <button type="submit" disabled={busy || !email || !password || needCaptcha}
-              className="w-full py-2.5 bg-accent text-on-accent rounded-lg text-[13.5px] font-medium
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 bg-accent text-on-accent rounded-lg text-[13.5px] font-medium
                          hover:bg-accent-soft disabled:opacity-40 disabled:cursor-not-allowed
                          transition-colors cursor-pointer">
-              {busy ? t('auth.submitting', 'One moment…') : isLogin ? t('auth.login.title', 'Log in') : t('auth.signup.submit', 'Sign up')}
+              {busy && <Spinner />}{busy ? t('auth.submitting', 'One moment…') : isLogin ? t('auth.login.title', 'Log in') : t('auth.signup.submit', 'Sign up')}
             </button>
           </form>
         </div>

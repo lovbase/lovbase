@@ -14,6 +14,7 @@ import { AdminFeedback } from '../components/AdminFeedback'
 import { seoNoIndex } from '../lib/seo'
 import { AdminModelSettings } from '../components/AdminModelSettings'
 import { AdminTemplates } from '../components/AdminTemplates'
+import { Loading } from '../components/ui/loading'
 
 /** The page grew one section at a time into a single long scroll; these are its rooms. */
 const ADMIN_TABS = [
@@ -48,7 +49,7 @@ function Admin() {
   const grant = useServerFn(adminGrantCredits)
   const detail = useServerFn(adminUsage)
   const [open, setOpen] = useState<string | null>(null)
-  const [rows, setRows] = useState<{ day: string; kind: string; credits: number; turns: number }[]>([])
+  const [rows, setRows] = useState<{ day: string; kind: string; credits: number; turns: number }[] | null>(null)
 
   /**
    * Hand a user credits — an apology, a trial, a customer who paid another way. The amount is
@@ -78,14 +79,14 @@ function Admin() {
 
   async function inspect(workspaceId: string) {
     if (open === workspaceId) { setOpen(null); return }
-    setOpen(workspaceId); setRows([])
-    try { setRows(await detail({ data: { workspaceId } })) } catch { /* shown as empty */ }
+    setOpen(workspaceId); setRows(null)
+    try { setRows(await detail({ data: { workspaceId } })) } catch { setRows([]) /* shown as empty */ }
   }
 
   return (
     <div className="min-h-screen bg-ink text-fg antialiased flex">
       <Sidebar user={d.user} workspaces={d.workspaces} credits={(d as any).credits} projects={d.projects} folders={d.folders} used={d.projects.length} limit={d.limit} active="admin" />
-      <main className="flex-1 min-w-0 m-2 sm:ml-0 panel-card flex flex-col overflow-hidden">
+      <main className="relative flex-1 min-w-0 m-2 sm:ml-0 panel-card flex flex-col overflow-hidden">
         <div data-page-scroll="admin" className="max-w-5xl mx-auto w-full px-4 sm:px-8 pt-16 sm:pt-4 pb-16 space-y-8 overflow-y-auto">
           <div>
             <h1 className="font-display text-[24px] font-semibold">{t('nav.admin', 'Admin')}</h1>
@@ -233,7 +234,7 @@ function Admin() {
                     <tr key={a.id + ':usage'} className="border-b border-edge/60 bg-panel-2/40">
                       <td colSpan={6} className="px-5 py-3">
                         <p className="text-[12px] text-fg-dim mb-2">{t('admin.usage30d', 'Usage, last 30 days')}</p>
-                        {rows.length === 0 ? <p className="text-[12.5px] text-fg-dim">{t('admin.noUsage', 'No usage recorded yet')}</p> : (
+                        {!rows ? <Loading size={20} className="py-3" /> : rows.length === 0 ? <p className="text-[12.5px] text-fg-dim">{t('admin.noUsage', 'No usage recorded yet')}</p> : (
                           <div className="flex flex-wrap gap-x-6 gap-y-1">
                             {rows.map((r, i) => (
                               <span key={i} className="text-[12.5px] text-fg-mid tabular-nums">

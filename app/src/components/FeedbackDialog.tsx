@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useServerFn } from '@tanstack/react-start'
-import { Check, Loader2, MessageSquare, X } from 'lucide-react'
+import { Check, MessageSquare, X } from 'lucide-react'
 import { FEEDBACK_IMAGE_BYTES, FEEDBACK_IMAGE_COUNT, type FeedbackInput } from '@lovbase/core/feedback'
 import { submitFeedback } from '../functions/feedback'
 import { useT } from '../lib/i18n'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
 import { Button } from './ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
+import { Spinner } from './ui/spinner'
 
 const asDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader()
@@ -98,7 +99,7 @@ export function FeedbackDialog({ open, onOpenChange, projectId }: {
         </div>)}</div>}
         {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
         <div className="flex justify-end"><Button type="submit" disabled={busy || reading || !message.trim()}>
-          {(busy || reading) && <Loader2 className="size-4 animate-spin" />}{t('feedback.submit', 'Submit feedback')}
+          {(busy || reading) && <Spinner />}{t('feedback.submit', 'Submit feedback')}
         </Button></div>
       </form>}
     </DialogContent>

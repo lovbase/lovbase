@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { Avatar } from './Avatar'
 import { useT } from '../lib/i18n'
+import { Spinner } from './ui/spinner'
 
 /** Matches AvatarsService. Checked here too so an obvious mistake never leaves the browser. */
 const MAX_BYTES = 2 * 1024 * 1024
@@ -64,8 +65,8 @@ export function AvatarPicker({ user }: { user: { name: string; email: string; im
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <button onClick={() => input.current?.click()} disabled={busy}
-            className="px-3 py-1.5 rounded-lg border border-edge text-[12.5px] text-fg-mid hover:text-fg hover:border-edge-strong disabled:opacity-50 transition-colors cursor-pointer">
-            {busy ? t('avatar.uploading', 'Uploading…') : shown ? t('avatar.change', 'Change picture') : t('avatar.upload', 'Upload avatar')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-edge text-[12.5px] text-fg-mid hover:text-fg hover:border-edge-strong disabled:opacity-50 transition-colors cursor-pointer">
+            {busy && <Spinner className="size-3.5" />}{busy ? t('avatar.uploading', 'Uploading…') : shown ? t('avatar.change', 'Change picture') : t('avatar.upload', 'Upload avatar')}
           </button>
           {shown && (
             <button onClick={clear} disabled={busy}

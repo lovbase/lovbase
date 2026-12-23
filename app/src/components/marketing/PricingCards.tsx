@@ -10,6 +10,7 @@ import { useT } from '../../lib/i18n'
 import { savePagePosition } from '../../lib/page-navigation'
 import { workspaceName } from '../../lib/workspace'
 import { track } from '../../lib/posthog'
+import { Spinner } from '../ui/spinner'
 
 export type Billing = 'monthly' | 'yearly'
 
@@ -152,7 +153,7 @@ function PlanCard({ plan, billing, compact, viewer }: { plan: PlanSpec; billing:
               }
               finally { setBusy(false) }
             }}>
-            {busy ? t('billing.opening', 'Opening checkout…') : !available ? t('billing.unavailable', 'Payments coming soon') : choose}
+            {busy && <Spinner className="mr-2 inline align-[-3px]" />}{busy ? t('billing.opening', 'Opening checkout…') : !available ? t('billing.unavailable', 'Payments coming soon') : choose}
           </button>
           <p className="mt-2 text-center text-[12px] text-fg-dim truncate">{forName}</p>
           {error && <p role="alert" className="mt-2 text-[12px] text-red-500">{error}</p>}

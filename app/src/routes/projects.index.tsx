@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
-import { Folder, LayoutTemplate, Loader2, MoreHorizontal, Plus, Star } from 'lucide-react'
+import { Folder, LayoutTemplate, MoreHorizontal, Plus, Star } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { getProjects, newProject, projectMove, projectStar, removeProject } from '../functions'
 import { Sidebar } from '../components/Sidebar'
@@ -14,6 +14,7 @@ import { track } from '../lib/posthog'
 import { UpgradeButton } from '../components/UpgradeButton'
 import { seoNoIndex } from '../lib/seo'
 import { PublishTemplateDialog } from '../components/PublishTemplateDialog'
+import { Spinner } from '../components/ui/spinner'
 
 export const Route = createFileRoute('/projects/')({
   validateSearch: (s: Record<string, unknown>): { view?: string } => (typeof s.view === 'string' && s.view ? { view: s.view } : {}),
@@ -111,7 +112,7 @@ function Projects() {
                       <Cover src={p.cover} name={p.name || t('builder.untitled', 'Untitled project')} tables={p.tables} />
                       {going && (
                         <div className="absolute inset-0 grid place-items-center rounded-xl bg-ink/70">
-                          <Loader2 className="size-5 animate-spin text-fg-mid" />
+                          <Spinner className="size-5 text-fg-mid" />
                         </div>
                       )}
                     </div>

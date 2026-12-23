@@ -19,6 +19,7 @@ import { useT } from '../lib/i18n'
 import { useDialogs } from './Dialogs'
 import { chatErrorKind } from '../lib/chat-recovery'
 import type { AppSketch } from '../lib/sketch'
+import { Loading } from './ui/loading'
 
 // Loaded when first shown, not with the page. The code pane carries CodeMirror and five language
 // grammars, and none of it is needed to watch an app being built — which is what the page opens
@@ -353,7 +354,7 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
                     </button>
                   } />
         )}
-        <Suspense fallback={<div className="h-full grid place-items-center"><LogoLoader size={32} /></div>}>
+        <Suspense fallback={<Loading className="h-full" />}>
           {pane === 'database' && <DatabasePane projectId={projectId} apiToken={state.project.apiToken} refreshKey={hashOf(state.ddl)} />}
           {pane === 'analytics' && <AnalyticsPane projectId={projectId} />}
           {pane === 'code' && <CodePane key={appId} projectId={projectId} appId={appId} ddl={state.ddl} onSaved={() => setNonce((n) => n + 1)} openFile={focus?.pane === 'code' ? focus : null} />}
