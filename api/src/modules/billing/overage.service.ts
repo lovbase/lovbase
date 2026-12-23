@@ -52,8 +52,10 @@ export class OverageService {
     await this.schema.ready()
     if (!(OVERAGE_LIMITS as readonly number[]).includes(limit)) throw new DomainError('Choose one of the offered limits')
     const row = await readBilling(this.pool, userId)
-    if (!row || !(await overageOf(this.pool, userId, row)).available)
-      throw new DomainError('Usage past the plan needs an active Pro subscription')
+    const current = row && await overageOf(this.pool, userId, row)
+    if (!current?.available) throw new DomainError('Usage past the plan needs an active Pro subscription')
+    if (limit > current.maxLimit)
+      throw new DomainError(`Limits above ${usd(current.maxLimit)} open once your card has paid a second time, for a renewal or for usage`)
     await this.pool.query('UPDATE "user" SET spend_limit=$2 WHERE id=$1', [userId, limit])
   }
 

@@ -123,7 +123,7 @@ const faq = (t: T): { q: string; a: string }[] => [
     q: t('pricing.faq.limit.q', 'What happens when the included usage is gone?'),
     a: t(
       'pricing.faq.limit.a',
-      'On Pro you carry on and pay for what you use, up to a limit: {limit} a month to begin with, and you can change it or turn it off in Settings. At the limit building stops until the next month. Published apps may use up to {reserve} more, so your team is not cut off. On Free building waits for the next month and nothing is ever billed. Your data stays where it is either way.',
+      'On Pro you carry on and pay for what you use, up to a limit: {limit} a month to begin with. You can lower it or turn it off in Settings, and raise it after your first renewal or payment for usage. At the limit building stops until the next month. Published apps may use up to {reserve} more, so your team is not cut off. On Free building waits for the next month and nothing is ever billed. Your data stays where it is either way.',
     )
       .replace('{limit}', usd(OVERAGE_DEFAULT_LIMIT))
       .replace('{reserve}', usd(OVERAGE_APP_RESERVE)),
@@ -260,7 +260,7 @@ export function PricingView({
             title={t('pricing.usage.title', '{n} included, then pay for what you use').replace('{n}', usd(PLANS.pro.credits))}
             sub={t(
               'pricing.usage.sub',
-              'You decide how far it goes. The limit starts at {limit} a month, and you can raise it, lower it or turn it off.',
+              'You decide how far it goes. The limit starts at {limit} a month. You can lower it or turn it off at any time, and raise it after your first renewal.',
             ).replace('{limit}', usd(OVERAGE_DEFAULT_LIMIT))}
             className="mx-auto text-center max-w-2xl [&>p]:mx-auto"
           />

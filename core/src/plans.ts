@@ -191,6 +191,11 @@ export const OVERAGE_DEFAULT_LIMIT = 2000
 /** What an owner may choose; 0 is off. Anything higher is credit we extend, so it takes a conversation. */
 export const OVERAGE_LIMITS = [0, 1000, 2000, 5000, 10_000] as const
 /**
+ * The most an account may choose until its card has paid a second time. Usage is paid after it is
+ * used, and one payment says little about whether the next will go through.
+ */
+export const OVERAGE_FIRST_LIMIT = 2000
+/**
  * What published apps and stored data may use beyond the limit, so that an owner's own building
  * never switches off the app a team works in. Only while a limit is set, and said wherever it is.
  */

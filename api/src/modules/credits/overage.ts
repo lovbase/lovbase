@@ -1,5 +1,5 @@
 import { creditPeriod, effectivePlan } from '@lovbase/core/billing'
-import { OVERAGE_APP_RESERVE, planOf, type Plan } from '@lovbase/core/plans'
+import { OVERAGE_APP_RESERVE, OVERAGE_FIRST_LIMIT, OVERAGE_LIMITS, planOf, type Plan } from '@lovbase/core/plans'
 import type { Queryable } from '../../database/pool.provider'
 import { NOW } from '../../database/sql'
 
@@ -12,7 +12,7 @@ import { NOW } from '../../database/sql'
 
 /** The columns of "user" every function here reads. */
 export const BILLING_COLUMNS = `plan, period_start, credits_bonus, credit_debt, paid_credit_locked, spend_limit,
-  stripe_subscription_id, stripe_status, stripe_interval, stripe_paid_start, stripe_paid_until`
+  stripe_subscription_id, stripe_status, stripe_interval, stripe_paid_start, stripe_paid_until, stripe_renewed_at`
 
 export type BillingRow = {
   plan: Plan
@@ -24,6 +24,7 @@ export type BillingRow = {
   stripe_interval?: string | null
   stripe_paid_start?: string | null
   stripe_paid_until?: string | null
+  stripe_renewed_at?: string | null
 }
 
 /** Paid credits use the paid invoice anchor; a lapsed subscription returns to calendar-month Free. */
@@ -46,6 +47,8 @@ export type Overage = {
   available: boolean
   /** Credits past the plan the owner agreed to pay for each month; 0 is off. */
   limit: number
+  /** The highest limit the owner may choose now: all of them once the card has paid a second time. */
+  maxLimit: number
   /** Credits past the plan so far this month, all of them on the next invoice. */
   used: number
   /** What building may still use. */
@@ -63,14 +66,17 @@ const billable = (row: BillingRow) =>
 export async function overageOf(db: Queryable, userId: string, row: BillingRow): Promise<Overage> {
   const r = await db.query(
     `SELECT (SELECT credits FROM lb_overage WHERE user_id=$1 AND period_start=$2) AS used,
-            EXISTS (SELECT 1 FROM lb_overage WHERE user_id=$1 AND status='failed') AS unpaid`,
+            EXISTS (SELECT 1 FROM lb_overage WHERE user_id=$1 AND status='failed') AS unpaid,
+            EXISTS (SELECT 1 FROM lb_overage WHERE user_id=$1 AND status='paid') AS paid`,
     [userId, periodOf(row).start.toISOString()])
   const used = Number(r.rows[0]?.used ?? 0), unpaid = !!Number(r.rows[0]?.unpaid ?? 0)
   const available = billable(row)
   const limit = available ? Number(row.spend_limit ?? 0) : 0
   const open = limit > 0 && !unpaid
+  // A renewal, or an invoice for usage, which is the only second payment a yearly plan makes for a year.
+  const paidAgain = !!row.stripe_renewed_at || !!Number(r.rows[0]?.paid ?? 0)
   return {
-    available, limit, used, unpaid,
+    available, limit, used, unpaid, maxLimit: paidAgain ? Math.max(...OVERAGE_LIMITS) : OVERAGE_FIRST_LIMIT,
     left: open ? Math.max(0, limit - used) : 0,
     appsLeft: open ? Math.max(0, limit + OVERAGE_APP_RESERVE - used) : 0,
   }

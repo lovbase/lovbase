@@ -58,6 +58,8 @@ export const billingSchema = [
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, period_start TEXT NOT NULL,
     level TEXT NOT NULL, sent_at TEXT, created_at ${CREATED}, PRIMARY KEY (user_id, period_start, level)
   )`,
+  // When a subscription renewal was first seen paid, which opens the higher spending limits.
+  `ALTER TABLE "user" ADD COLUMN stripe_renewed_at TEXT`,
 ]
 
 /** The refund-aware wallet: purchase lots, spends, reversals, debt and the durable action outbox. */
