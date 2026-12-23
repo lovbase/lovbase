@@ -294,11 +294,12 @@ export class BillingService {
           else if (paid.pack) await this.grantPack(db, row.id, paid.session, paid.pack)
         }
         if (coverage?.sub) {
-          const { sub, start, end } = coverage
+          const { sub, start, end, renewed } = coverage
           await db.query(`UPDATE "user" SET plan='pro', plan_since=coalesce(plan_since,${NOW}),
             stripe_subscription_id=$2, stripe_status=$3, stripe_interval=$4, stripe_paid_start=$5,
             stripe_paid_until=$6, stripe_cancel_at_period_end=$7,stripe_entitlement_revoked_at=null WHERE id=$1 AND plan<>'business'`,
           [row.id, sub.id, sub.status, sub.items.data[0].price.recurring?.interval ?? null, start, end, sub.cancel_at_period_end || !!sub.cancel_at])
+          if (renewed) await db.query(`UPDATE "user" SET stripe_renewed_at=coalesce(stripe_renewed_at,${NOW}) WHERE id=$1`, [row.id])
           // Agreed to at checkout. Never over a choice already made, "off" included.
           if (sub.metadata?.usage === USAGE_TERMS)
             await db.query('UPDATE "user" SET spend_limit=$2 WHERE id=$1 AND spend_limit IS NULL', [row.id, OVERAGE_DEFAULT_LIMIT])
@@ -384,14 +385,15 @@ export class BillingService {
     const supported = subscriptions.data.filter(s => !revoked.has(s.id) && s.items.data.length === 1 && this.cfg.stripeProPriceIds.includes(s.items.data[0].price.id))
     const candidates = supported.toSorted((a, b) => b.created - a.created)
     let sub = candidates[0]
-    if (!sub) return { revoked: revokedList, sub: undefined, start: null, end: null }
-    let start: Date | null = null, end: Date | null = null
+    if (!sub) return { revoked: revokedList, sub: undefined, start: null, end: null, renewed: false }
+    let start: Date | null = null, end: Date | null = null, renewed = false
     // A newer abandoned or unpaid Checkout must not replace an older paid subscription.
     for (const candidate of candidates) {
       const price = candidate.items.data[0].price.id
       const invoices = await this.stripe.invoices.list({ customer: row.stripe_customer_id, subscription: candidate.id, status: 'paid', limit: 1 })
       const invoice = invoices.data[0]
       if (invoice?.status === 'paid') {
+        renewed ||= invoice.billing_reason === 'subscription_cycle' && invoice.amount_paid > 0
         const lines = await this.stripe.invoices.listLineItems(invoice.id, { limit: 100 })
         const line = lines.data.find(l => l.pricing?.price_details?.price === price && l.parent?.type === 'subscription_item_details' && !l.parent.subscription_item_details?.proration)
         if (line && line.period.end > line.period.start) {
@@ -406,6 +408,6 @@ export class BillingService {
       }
       if (end) { sub = candidate; break }
     }
-    return { revoked: revokedList, sub, start, end }
+    return { revoked: revokedList, sub, start, end, renewed }
   }
 }

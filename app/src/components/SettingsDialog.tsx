@@ -302,10 +302,13 @@ function SpendLimit({ overage, included, yearly, onChange, onPortal }: {
             <SelectValue>{(value: number) => name(value)}</SelectValue>
           </SelectTrigger>
           <SelectContent>
-            {OVERAGE_LIMITS.map((limit) => <SelectItem key={limit} value={limit}>{name(limit)}</SelectItem>)}
+            {OVERAGE_LIMITS.map((limit) => <SelectItem key={limit} value={limit} disabled={limit > overage.maxLimit}>{name(limit)}</SelectItem>)}
           </SelectContent>
         </Select>
       </Item>
+      {overage.maxLimit < Math.max(...OVERAGE_LIMITS) && <p className="py-3 text-[13px] text-fg-dim">{(yearly
+        ? t('billing.limitLaterYearly', 'Limits above {n} open after your first payment for usage past the plan.')
+        : t('billing.limitLaterMonthly', 'Limits above {n} open after your first renewal.')).replace('{n}', usd(overage.maxLimit))}</p>}
       {(overage.limit > 0 || overage.used > 0) && <div className="py-4 space-y-3">
         <p className="text-[14px] tabular-nums">{usd(overage.used)} <span className="text-fg-dim">{overage.limit > 0 && `/ ${usd(overage.limit)} `}{t('billing.soFar', 'so far this month')}</span></p>
         <Bar pct={overage.limit ? (overage.used / overage.limit) * 100 : 100} />

@@ -1,7 +1,7 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
-import { OVERAGE_APP_RESERVE, OVERAGE_DEFAULT_LIMIT, PLANS } from '@lovbase/core/plans'
+import { OVERAGE_APP_RESERVE, OVERAGE_DEFAULT_LIMIT, OVERAGE_FIRST_LIMIT, PLANS } from '@lovbase/core/plans'
 import { randomUUID } from 'node:crypto'
 import type { Stripe } from 'stripe'
 import { QuotaExceeded } from '../src/common/errors'
@@ -133,8 +133,8 @@ describe('what goes on the bill', () => {
 
   test('the limit is one of those offered, and needs a subscription', async () => {
     const u = await subscriber({ limit: null })
-    await overage.setLimit(u, 5000)
-    expect((await credits.balanceOf(u)).overage.limit).toBe(5000)
+    await overage.setLimit(u, 1000)
+    expect((await credits.balanceOf(u)).overage.limit).toBe(1000)
     await expect(overage.setLimit(u, 1_000_000)).rejects.toThrow('offered')
     const free = `usage-${randomUUID()}`
     await pool.query(`INSERT INTO "user"(id,name,email) VALUES($1,$1,$1)`, [free])
@@ -267,6 +267,42 @@ test('a subscription starts with a limit only when its checkout stated the terms
     await billing.apply(event('customer.subscription.updated', { id: sub, customer: `cus_${id}` }))
     expect(await limit()).toBe(0)
   }
+})
+
+describe('limits above the first one', () => {
+  const max = async (id: string) => (await credits.balanceOf(id)).overage.maxLimit
+
+  test('open after a paid renewal, not after the first payment or a renewal that cost nothing', async () => {
+    const u = await subscriber(), sub = `sub_${u}`, start = Math.floor(Date.now() / 1000) - 60
+    Object.assign(subscriptions.get(sub), { created: start, cancel_at_period_end: false, metadata: { usage: '1' }, items: { data: [{ price: { id: 'price_month', recurring: { interval: 'month' } } }] } })
+    const pay = async (billing_reason: string, amount_paid: number) => {
+      const invoice = { id: `in_${randomUUID()}`, customer: `cus_${u}`, subscription: sub, status: 'paid', billing_reason, amount_paid, lines: [{ pricing: { price_details: { price: 'price_month' } }, parent: { type: 'subscription_item_details', subscription_item_details: { proration: false } }, period: { start, end: start + 30 * 86400 } }] }
+      invoices.set(invoice.id, invoice)
+      await billing.apply(event('invoice.paid', invoice))
+    }
+    await pay('subscription_create', 900)
+    await pay('subscription_cycle', 0)
+    expect(await max(u)).toBe(OVERAGE_FIRST_LIMIT)
+    await expect(overage.setLimit(u, 5000)).rejects.toThrow('Limits above $20')
+    await overage.setLimit(u, 1000)
+    await pay('subscription_cycle', 900)
+    await overage.setLimit(u, 10_000)
+    // Stays open when a later invoice is of another kind.
+    await pay('subscription_update', 100)
+    expect((await credits.balanceOf(u)).overage).toMatchObject({ limit: 10_000, maxLimit: 10_000 })
+  })
+
+  test('open on a yearly plan once an invoice for usage is paid', async () => {
+    const u = await subscriber({ interval: 'year' })
+    await spend(u, INCLUDED + 800)
+    await close(u, 3 * 3600_000)
+    await overage.run()
+    expect(await max(u)).toBe(OVERAGE_FIRST_LIMIT)
+    const invoice = invoices.get(linesFor(u)[0].invoice)
+    invoice.status = 'paid'
+    await billing.apply(event('invoice.paid', invoice))
+    await expect(overage.setLimit(u, 5000)).resolves.toBeUndefined()
+  })
 })
 
 describe('storage past the plan', () => {
