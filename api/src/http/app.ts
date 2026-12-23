@@ -14,6 +14,7 @@ import { filesRoutes } from '../modules/storage/files.routes'
 import { snapshotRoutes } from '../modules/storage/snapshot.routes'
 import { mcpClientRoutes } from '../modules/integrations/mcp.routes'
 import { integrationsRoutes } from '../modules/integrations/integrations.routes'
+import { computersRoutes } from '../modules/computers/computers.routes'
 import { pushRoutes } from '../modules/push/push.routes'
 import { exportsRoutes } from '../modules/entitlements/exports.routes'
 import { billingRoutes } from '../modules/billing/billing.routes'
@@ -59,6 +60,7 @@ export function createHttp(c: Container, fallback?: Fallback) {
     .route('/api/integrations/mcp', mcpClientRoutes(c))
     .route('/api/integrations', integrations)
     .route('/api/integrations/google', integrations)
+    .route('/api/computers', computersRoutes(c))
     .route('/api/push', pushRoutes(c))
     .route('/api/projects/:projectId/export', exportsRoutes(c))
     .route('/api/billing', billingRoutes(c))

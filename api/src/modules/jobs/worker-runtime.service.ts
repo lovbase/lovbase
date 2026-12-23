@@ -25,6 +25,7 @@ import { JobQueueService, type ContainerReleaseData, type ScheduledTask } from '
 import { CLOUDFLARE, type CloudflareBindings } from '../../runtime/cloudflare'
 import { JobRepository } from './job.repository'
 import type { JobRow, TurnRecovery } from './job.types'
+import { ComputersService } from '../computers/computers.service'
 import { isOutOfCredits } from '../credits/credits.service'
 
 const CANCEL_POLL_MS = 2_000
@@ -77,6 +78,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     private readonly overage: OverageService,
     private readonly storageUsage: StorageUsageService,
     @Optional() @Inject(CLOUDFLARE) private readonly cf?: CloudflareBindings,
+    @Optional() private readonly computers?: ComputersService,
   ) {}
 
   async onModuleInit() {
@@ -189,13 +191,13 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
         await this.jobs.finish(row.id, 'cancelled')
         return
       }
-      let [project, app, cfg] = await Promise.all([
+      const [project, app, cfg] = await Promise.all([
         this.projects.get(row.project_id),
         this.apps.get(row.project_id, row.app_id),
-        row.input.operation ? null : this.llm.configFor(row.user_id, row.input.tier),
+        row.input.operation || row.input.computerId ? null : this.llm.configFor(row.user_id, row.input.tier),
       ])
       if (project.owner_id !== row.user_id) throw new Error('Project not found')
-      if (!cfg && !row.input.operation) throw new Error('No model configured')
+      if (!cfg && !row.input.operation && !row.input.computerId) throw new Error('No model configured')
       if (row.input.importId) {
         await this.sheetImports.execute(row.user_id, row.project_id, row.app_id, row.input.importId, row.id)
         Object.assign(project, await this.projects.get(row.project_id))
@@ -229,12 +231,12 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
         await this.jobs.finish(row.id, 'succeeded', undefined, result)
         return
       }
-      cfg=await this.llm.configFor(row.user_id,row.input.tier)
-      if (!cfg) throw new Error('No model configured')
-      const [forModel, pricer] = await Promise.all([
-        this.attachments.rehydrate(row.input.messages),
-        this.rates.pricerFor(cfg.model, cfg.tier),
-      ])
+      const turn = { runId: row.run_id, project, app, userId: row.user_id, stored: row.input.messages }
+      const { generation } = lease
+      const input = row.input.computerId
+        ? { ...turn, open: (signal: AbortSignal) => this.computers!.open(row, generation, signal) }
+        : { ...turn, ...await this.cloudModel(row) }
+      const before = row.input.computerId ? await this.apps.versions(row.app_id) : null
       if (!await this.jobs.markRunning(row.id, this.workerId)) {
         await this.jobs.finish(row.id, 'cancelled')
         return
@@ -255,12 +257,11 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
         })
       }, CANCEL_POLL_MS)
       cancelPoll.unref?.()
-      const live = await this.turns.start({
-        runId: row.run_id, project, app, userId: row.user_id, cfg,
-        stored: row.input.messages, forModel, pricer, byok: cfg.source === 'user',
-      })
+      const live = await this.turns.start(input)
       liveTurn = live
       await live.done
+      // A computer's tool calls are served by other requests, so what they changed is read back here.
+      if (before) live.touched = (await this.apps.versions(row.app_id)).sourceVersion > before.sourceVersion
       if (leaseLost) {
         await this.jobs.finish(row.id, 'interrupted', 'Sandbox lease was lost')
         return
@@ -312,6 +313,16 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
       await this.queues.endHeartbeat(row.id)
       this.active.delete(row.id)
     }
+  }
+
+  private async cloudModel(row: JobRow) {
+    const cfg = await this.llm.configFor(row.user_id, row.input.tier)
+    if (!cfg) throw new Error('No model configured')
+    const [forModel, pricer] = await Promise.all([
+      this.attachments.rehydrate(row.input.messages),
+      this.rates.pricerFor(cfg.model, cfg.tier),
+    ])
+    return { cfg, forModel, pricer, byok: cfg.source === 'user' }
   }
 
   private async finishCreditExhaustion(row: JobRow, touched: boolean, chatSaved: boolean) {

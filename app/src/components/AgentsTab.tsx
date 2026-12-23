@@ -17,6 +17,7 @@ import type { Pane } from './Workspace'
 import { useT } from '../lib/i18n'
 import { Composer, useComposerHint, useTier } from './Composer'
 import { track } from '../lib/posthog'
+import { chosenComputer, computerErrorKind } from '../lib/computer-choice'
 import { AppWindow, Database, FileCode, FileDiff, FilePen, FolderTree, Lightbulb, Sparkles, Table2, Undo2, Wand2, ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronsDownUp, CircleAlert, CircleCheck, CircleX, Loader2, Copy, Pencil, RefreshCw, Search, Terminal, X } from 'lucide-react'
 import { Conversation, ConversationContent, ConversationScrollButton } from './ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from './ai-elements/message'
@@ -93,7 +94,10 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
   const [checkFailed, setCheckFailed] = useState(false)
   const [transport] = useState(() => new DefaultChatTransport({
     api: `/api/chat/${projectId}`,
-    body: () => ({ appId: appRef.current, tier: tierRef.current }),
+    body: () => {
+      const computerId = chosenComputer()
+      return { appId: appRef.current, tier: tierRef.current, ...(computerId ? { computerId } : {}) }
+    },
     fetch: async (input, init) => {
       // Bind the receipt to this POST. A later reconnect or an older aborted stream must
       // not resolve a different submission's receipt.
@@ -462,7 +466,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
           {error && !creditNotice && !tooBusy(error) && !restarting(error) && chatErrorKind(error) !== 'conflict' && (
             <div className="flex min-h-7 items-start gap-2 py-1 text-[12.5px]">
               <CircleAlert className="mt-px size-3.5 shrink-0 text-warn" />
-              <span className="flex-1 whitespace-pre-wrap break-words text-fg-mid">{error.message}</span>
+              <span className="flex-1 whitespace-pre-wrap break-words text-fg-mid">{computerError(t, error.message) ?? error.message}</span>
             </div>
           )}
           <SheetsWorkspace projectId={projectId} appId={appId} seed={sheetInput?.url}
@@ -1108,7 +1112,8 @@ function TurnFooter({ message, tools, disabled, onRetry }: { message: UIMessage;
   const [copied, setCopied] = useState(false)
   const m = (message.metadata ?? {}) as TurnMeta
   const steps = tally(tools).steps
-  const cost = typeof m.credits !== 'number' ? null
+  const cost = m.computer ? t('chat.cost.computer', 'Your computer · no charge')
+    : typeof m.credits !== 'number' ? null
     : m.byok && !m.credits ? t('chat.cost.byok', 'Own model · no charge')
     : m.credits > 0 ? usd(m.credits) : null
   const stats = [
@@ -1370,7 +1375,7 @@ function hasOpenRun(chat: UIMessage[] | undefined): boolean {
 const textOf = (m: UIMessage) => m.parts.filter((p) => p.type === 'text').map((p: any) => p.text).join('\n').trim()
 
 /** What the server says this turn cost. Attached to the finished message, so it survives a reload. */
-type TurnMeta = { credits?: number; ms?: number; byok?: boolean; tier?: string; model?: string; inTokens?: number; outTokens?: number; at?: number; requests?: number; cachedTokens?: number; modelCredits?: number; containerCredits?: number; unmeasuredRequests?: number; usageSummaryUnavailable?: boolean }
+type TurnMeta = { computer?: boolean; credits?: number; ms?: number; byok?: boolean; tier?: string; model?: string; inTokens?: number; outTokens?: number; at?: number; requests?: number; cachedTokens?: number; modelCredits?: number; containerCredits?: number; unmeasuredRequests?: number; usageSummaryUnavailable?: boolean }
 
 /**
  * A clock that ticks while something is running. Rendered only for live work: a reloaded
@@ -1568,6 +1573,15 @@ const outOfCredits = (e: Error) => chatErrorKind(e) === 'credits'
 const tooBusy = (e: Error) => /"error":"busy"|\bbusy\b/.test(e.message)
 /** The server is being replaced and would not start a turn it could not finish. */
 const restarting = (e: Error) => /"error":"restarting"/.test(e.message)
+/** A turn given to the user's own computer that it could not take, or did not finish. */
+function computerError(t: T, message: string): string | null {
+  switch (computerErrorKind(message)) {
+    case 'offline': return t('chat.computer.offline', 'Your computer is offline, so this message was not answered. Start the connector on it again, or choose a cloud model below.')
+    case 'lost': return t('chat.computer.lost', 'The connection to your computer was lost. What was already done is kept; send a message to go on.')
+    case 'timeout': return t('chat.computer.timeout', 'This turn took too long and was stopped. What was already done is kept; send a message to go on.')
+    default: return null
+  }
+}
 
 
 /** Fires once when the paywall is shown; the rate of this is the clearest pricing signal we get. */

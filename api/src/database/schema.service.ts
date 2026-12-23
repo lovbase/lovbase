@@ -1,4 +1,5 @@
 import { entitlementsSchema } from '../modules/limits/entitlements.schema'
+import { computersSchema } from '../modules/computers/schema'
 import { mcpServerSchema } from '../modules/mcp-server/schema'
 import { Injectable, type OnModuleInit } from '../di'
 import { Logger } from '../common/logger'
@@ -363,6 +364,6 @@ const CORE: string[] = [
 
 /** Everything above and in the modules, with its fingerprint. */
 function schema() {
-  const statements = [...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...integrationSchema, ...mcpServerSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema, ...teamProfileSchema]
+  const statements = [...CORE, ...billingSchema, ...templateSchema, ...skillsSchema, ...integrationSchema, ...mcpServerSchema, ...computersSchema, ...entitlementsSchema, ...refundWalletSchema, ...feedbackSchema, ...leaseSchema, ...runtimeSchema, ...membersSchema, ...teamProfileSchema]
   return { statements, version: fingerprint(statements) }
 }

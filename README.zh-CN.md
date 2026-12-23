@@ -346,6 +346,17 @@ description: 统一项目界面规范。
 
 运行 `bun test api/tests/skills.test.ts`，验证格式校验、持久化、隔离和 Agent 上下文。
 
+### 用自己电脑上的 AI 回答
+
+在对话框里打开模型菜单，选择 **连接本地电脑**，会得到一条命令，在装好并登录了
+[Claude Code](https://claude.com/claude-code) 的 Mac 或 Linux 电脑上运行。命令运行期间，选中这台电脑后发出的消息由它的
+Claude Code 回答，使用你自己的 Claude 账号，不消耗 Lovbase 额度。项目仍在 Lovbase，预览、撤销和对话记录都不变。
+
+- 连接器是一个零依赖的文件 [`app/public/connect.mjs`](./app/public/connect.mjs)，只向外发请求。
+- 启动 Claude Code 时关闭了内置工具、个人设置、hooks 和其他 MCP 服务器。它只能使用 Lovbase 的工具，不能读取这台电脑的文件或执行命令。
+- 单轮最长 12 分钟。这类回合不能使用已连接的 MCP 服务器和 `edit_app`。
+- 服务端代码在 `api/src/modules/computers`。接入其他 agent 只需要把它的输出转换成 `turn-events.ts` 里的事件。
+
 ### 远程 MCP 服务器
 
 设置 `MCP_ENABLED=true` 后，在 **连接器 → 添加 MCP 服务器** 中填写名称和 HTTPS URL。连接保存在个人账户下；从项目中添加成功后，自动对当前项目启用，其他项目需单独启用。账户设置也可以管理连接。账户“停用”会阻止所有项目继续调用，项目开关仅影响当前项目。
