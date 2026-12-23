@@ -34,6 +34,7 @@ export class PlatformDb extends DurableObject {
   }
   commit(session: string) { return this.attempt(() => this.server.commit(session)) }
   rollback(session: string) { return this.attempt(() => this.server.rollback(session)) }
+  migrate(version: string, statements: string[]) { return this.attempt(() => this.server.migrate(version, statements)) }
 
   // ── Recovery (operators only, through the sandbox Worker's /platform) ──
   // Durable Object storage keeps 30 days of point-in-time history: that is the backup.

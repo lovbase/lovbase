@@ -121,11 +121,13 @@ const app = new Hono<{ Bindings: Env; Variables: { sandbox: SandboxCtx } }>()
     const stub = nearTheApp(c.env.PlatformDb).get(c.env.PlatformDb.idFromName('platform'))
     const m = JSON.parse(await c.req.text(), unblobs) as
       | { op: 'begin' | 'exec' | 'commit' | 'rollback'; session: string | null; sql?: string; params?: unknown[] }
+      | { op: 'migrate'; version: string; statements: string[] }
       | { op: 'bookmark'; at?: number } | { op: 'restore'; bookmark: string }
     // Point-in-time recovery (DEPLOY.md, "Backups"). The object aborts itself to apply a restore.
     if (m.op === 'bookmark') return c.json(await stub.bookmark(m.at))
     if (m.op === 'restore') { await stub.restore(m.bookmark).catch(() => {}); return c.json({ result: null }) }
-    const reply = m.op === 'exec' ? await stub.exec(m.session, m.sql ?? '', m.params ?? [])
+    const reply = m.op === 'migrate' ? await stub.migrate(m.version, m.statements)
+      : m.op === 'exec' ? await stub.exec(m.session, m.sql ?? '', m.params ?? [])
       : m.op === 'begin' ? await stub.begin(m.session!)
       : m.op === 'commit' ? await stub.commit(m.session!)
       : await stub.rollback(m.session!)

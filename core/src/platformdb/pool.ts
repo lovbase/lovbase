@@ -18,6 +18,8 @@ export interface PoolClient extends Queryable {
 }
 export interface Pool extends Queryable {
   connect(): Promise<PoolClient>
+  /** Brings the schema to `version`; see `PlatformServer.migrate`. */
+  migrate(version: string, statements: readonly string[]): Promise<void>
   end(): Promise<void>
 }
 
@@ -27,6 +29,7 @@ export interface PlatformBackend {
   exec(session: string | null, sql: string, params: readonly unknown[]): Promise<Reply>
   commit(session: string): Promise<void>
   rollback(session: string): Promise<void>
+  migrate(version: string, statements: readonly string[]): Promise<void>
   close?(): Promise<void> | void
 }
 
@@ -80,6 +83,7 @@ export function createPool(backend: PlatformBackend): Pool {
         },
       }
     },
+    migrate: (version, statements) => backend.migrate(version, statements),
     async end() { await backend.close?.() },
   }
 }

@@ -26,27 +26,33 @@ const unwrap = <T>(r: T | Failure): T => {
   return r
 }
 
-/** The PlatformDb object as a backend, given something that speaks its four calls. */
-export function durableBackend(call: (op: 'begin' | 'exec' | 'commit' | 'rollback', session: string | null, sql?: string, params?: readonly unknown[]) => Promise<unknown>): PlatformBackend {
+type Migrate = (version: string, statements: readonly string[]) => Promise<unknown>
+
+/** The PlatformDb object as a backend, given something that speaks its calls. */
+export function durableBackend(call: (op: 'begin' | 'exec' | 'commit' | 'rollback', session: string | null, sql?: string, params?: readonly unknown[]) => Promise<unknown>, migrate: Migrate): PlatformBackend {
   return {
     begin: async (s) => { unwrap(await call('begin', s)) },
     exec: async (s, sql, params) => unwrap(await call('exec', s, sql, params)) as never,
     commit: async (s) => { unwrap(await call('commit', s)) },
     rollback: async (s) => { unwrap(await call('rollback', s)) },
+    migrate: async (version, statements) => { unwrap(await migrate(version, statements)) },
   }
 }
 
 /** The object behind the sandbox Worker's `/platform`, for an API running outside Workers. */
 export function httpBackend(url: string, token: string): PlatformBackend {
-  return durableBackend(async (op, session, sql, params) => {
+  const send = async (body: Record<string, unknown>) => {
     const r = await fetch(`${url.replace(/\/+$/, '')}/platform`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ op, session, sql, params }, toBase64),
+      body: JSON.stringify(body, toBase64),
     })
     if (r.status >= 500 || r.status === 401) throw new PlatformSqlError(`platform database unavailable (${r.status})`)
     return JSON.parse(await r.text(), fromBase64)
-  })
+  }
+  return durableBackend(
+    (op, session, sql, params) => send({ op, session, sql, params }),
+    (version, statements) => send({ op: 'migrate', version, statements }))
 }
 
 /** The PlatformDb Durable Object namespace, when the API itself runs in a Worker. */
@@ -57,12 +63,14 @@ export type PlatformNamespace = {
     exec(s: string | null, sql: string, params: readonly unknown[]): Promise<unknown>
     commit(s: string): Promise<unknown>
     rollback(s: string): Promise<unknown>
+    migrate(version: string, statements: readonly string[]): Promise<unknown>
   }
 }
 export function bindingBackend(ns: PlatformNamespace): PlatformBackend {
   const stub = () => ns.get(ns.idFromName('platform'), { locationHint: 'wnam' })
   return durableBackend((op, s, sql, params) =>
-    op === 'exec' ? stub().exec(s, sql ?? '', params ?? []) : stub()[op](s!))
+    op === 'exec' ? stub().exec(s, sql ?? '', params ?? []) : stub()[op](s!),
+    (version, statements) => stub().migrate(version, statements))
 }
 
 /** Registers the pool. A Worker passes its own backend (the binding); otherwise DATA decides. */

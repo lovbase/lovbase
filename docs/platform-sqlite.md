@@ -75,6 +75,16 @@ So: keep transactions short, never await a network call (Stripe, model, sandbox)
 open, and do not open a second transaction from inside one (it would wait for itself).
 `pool.query()` outside a transaction waits for any open transaction to finish.
 
+## Changing the schema
+
+`SchemaService` fingerprints its statements. The first request after a change sends them all to the
+database in one call (`pool.migrate`), which runs them there without interruption, so every
+statement must be safe to run again. While a deployment rolls out, the previous version may still
+apply its own list: only add tables and columns, never rename or drop one it reads.
+
+In a Worker, never keep a promise that does I/O where another request can await it: it belongs to
+the request that started it, and never settles if that visitor leaves. Keep the result instead.
+
 ## Types in code
 
 Replace `import type pg from 'pg'` with

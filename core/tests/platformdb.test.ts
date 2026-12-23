@@ -72,6 +72,29 @@ for (const [name, make] of [['local file', () => localPool(':memory:')], ['undo 
       await expect(pool.query(`INSERT INTO kids (parent_id) VALUES ('nope')`)).rejects.toMatchObject({ code: '23503' })
     })
 
+    test('a schema is applied once per version, and a new one is safe to apply over it', async () => {
+      const pool = make()
+      const v1 = [`CREATE TABLE IF NOT EXISTS parents (id TEXT PRIMARY KEY, name TEXT NOT NULL)`, `ALTER TABLE parents ADD COLUMN n INTEGER NOT NULL DEFAULT 0`]
+      await Promise.all([pool.migrate('1', v1), pool.migrate('1', v1)])
+      await pool.query(`INSERT INTO parents (id, name) VALUES ('p', 'x')`)
+      await pool.migrate('1', ['this would fail if it ran'])
+      await pool.migrate('2', [...v1, `ALTER TABLE parents ADD COLUMN extra TEXT`])
+      expect((await pool.query('SELECT * FROM parents')).rows).toEqual([{ id: 'p', name: 'x', n: 0, extra: null }])
+      // A column the migration added is covered by ROLLBACK like any other.
+      const c = await pool.connect()
+      await c.query('BEGIN')
+      await c.query(`UPDATE parents SET extra = 'changed'`)
+      await c.query('ROLLBACK')
+      expect((await pool.query('SELECT extra FROM parents')).rows).toEqual([{ extra: null }])
+    })
+
+    test('a schema that fails is not recorded, and the database stays usable', async () => {
+      const pool = make()
+      await expect(pool.migrate('1', [`CREATE TABLE a (id INTEGER)`, 'nonsense'])).rejects.toThrow('nonsense')
+      await pool.migrate('1', [`CREATE TABLE IF NOT EXISTS a (id INTEGER)`, `CREATE TABLE b (id INTEGER)`])
+      expect((await pool.query('SELECT count(*) AS c FROM b')).rows[0].c).toBe(0)
+    })
+
     test('a client released mid-transaction rolls back', async () => {
       const pool = make()
       await schema(pool)
