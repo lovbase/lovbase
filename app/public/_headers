@@ -6,3 +6,5 @@
   Cache-Control: no-cache
 /offline.html
   Cache-Control: no-cache
+/connect.mjs
+  Cache-Control: no-cache

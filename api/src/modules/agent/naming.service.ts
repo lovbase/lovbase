@@ -40,7 +40,7 @@ export class NamingService {
   /** Fire-and-forget: a failed naming is a project that keeps its placeholder, never a failed turn. */
   async nameFromFirstMessage(project: Project, appId: string, userId: string, messages: UIMessage[]) {
     try {
-      if (named(project.name)) return
+      if (isNamed(project.name)) return
       const said = firstUserText(messages)
       if (!said) return
       // The cheap tier, whatever the turn itself is running on: this is a few tokens in and a
@@ -49,20 +49,24 @@ export class NamingService {
       if (!cfg) return
       const title = clean(await this.llm.chat(cfg, NamingService.SYSTEM, said, {userId,projectId:project.id,runId:crypto.randomUUID()}))
       if (!title) return
-      await this.projects.setName(project.id, title)
-      // The app carries the same name while it is the only one and still carries the default name. A second
-      // app, or one the user has named, is its own thing and keeps what it has.
-      const apps = await this.apps.list(project.id)
-      if (apps.length === 1 && apps[0].id === appId && apps[0].name === DEFAULT_APP_NAME)
-        await this.apps.rename(project.id, appId, title)
+      await this.apply(project.id, appId, title)
     } catch (err) {
       this.log.warn(`naming ${project.id} failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
+
+  /** The app carries the same name while it is the only one and still carries the default name. A second
+   * app, or one the user has named, is its own thing and keeps what it has. */
+  async apply(projectId: string, appId: string, title: string) {
+    await this.projects.setName(projectId, title)
+    const apps = await this.apps.list(projectId)
+    if (apps.length === 1 && apps[0].id === appId && apps[0].name === DEFAULT_APP_NAME)
+      await this.apps.rename(projectId, appId, title)
+  }
 }
 
 /** `Untitled` is what an empty IR carries, so it counts as unnamed rather than as a name. */
-const named = (name: string | null) => !!name?.trim() && name.trim() !== 'Untitled'
+export const isNamed = (name: string | null) => !!name?.trim() && name.trim() !== 'Untitled'
 
 function firstUserText(messages: UIMessage[]): string {
   const first = messages.find((m) => m.role === 'user')

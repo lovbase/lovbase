@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatStatus, FileUIPart } from 'ai'
-import { Check, ChevronDown, Lock } from 'lucide-react'
-import { useI18n, useT } from '../lib/i18n'
+import { useT } from '../lib/i18n'
 import { PromptInput, PromptInputBody, PromptInputProvider, PromptInputSubmit, usePromptInputAttachments } from './ai-elements/prompt-input'
 import { PromptEditor } from './PromptEditor'
 import { PlusMenu } from './PlusMenu'
-import { AnchoredPopup } from './AnchoredPopup'
-import { UpgradeButton } from './UpgradeButton'
+import { ModelPicker } from './ModelPicker'
 
 export type TierOption = { tier: string; label: { zh: string; en: string }; model: string; isDefault: boolean; ratio?: number; locked?: boolean }
 export type ComposerMessage = { text: string; files: FileUIPart[] }
@@ -54,7 +52,7 @@ export function Composer({ onSubmit, status = 'ready', onStop, tiers, tier, onTi
             </PromptInputBody>
             <div className="flex items-center gap-1 px-2 pb-2">
               <AttachButton size={size} />
-              <TierPicker options={tiers} value={tier} onChange={onTier} size={size} />
+              <ModelPicker options={tiers} value={tier} onChange={onTier} size={size} />
               <div className="flex-1" />
               <PromptInputSubmit disabled={submitDisabled} status={submitDisabled ? 'ready' : status} className={lg ? 'rounded-full size-10' : 'rounded-full'} onStop={onStop} />
             </div>
@@ -96,50 +94,6 @@ export function useTier(tiers: TierOption[]) {
   }, [tiers])
   const pick = (t: string) => { setTier(t); try { localStorage.setItem('lovbase:tier', t) } catch { /* private mode */ } }
   return [tier, pick] as const
-}
-
-/** "0.2×", "1×", "3.5×": rounded up, so the badge never says a tier is cheaper than it is. */
-const ratio = (r: number) => {
-  const up = Math.ceil(Number((r * 10).toFixed(6))) / 10
-  return `${Number.isInteger(up) ? up : up.toFixed(1)}×`
-}
-
-function TierPicker({ options, value, onChange, size }: { options: TierOption[]; value: string; onChange: (t: string) => void; size: 'sm' | 'lg' }) {
-  const { locale, t } = useI18n()
-  const [open, setOpen] = useState(false)
-  const btn = useRef<HTMLButtonElement>(null)
-  if (options.length < 2) return null
-  const current = options.find((o) => o.tier === value && !o.locked) ?? options.find((o) => o.isDefault) ?? options[0]
-  const name = (o: TierOption) => (locale === 'en' ? o.label.en : o.label.zh)
-  return (
-    <>
-      <button ref={btn} type="button" onClick={() => setOpen((v) => !v)} title={`${name(current)} · ${current.model}`}
-        className={`${size === 'lg' ? 'h-9 px-3.5 text-[13px]' : 'h-7 px-2.5 text-[12px]'} rounded-full border border-edge text-fg-dim hover:text-fg hover:bg-panel-2 cursor-pointer inline-flex items-center gap-1`}>
-        {name(current)}
-        <ChevronDown className="size-3 opacity-60" strokeWidth={2} />
-      </button>
-      <AnchoredPopup anchorRef={btn} open={open} onClose={() => setOpen(false)} width={224}>
-        {options.map((o) => o.locked ? (
-          // Above the plan: listed so the better model is visible, and a way to it rather than a pick.
-          <UpgradeButton key={o.tier} plan="free" source="tier_picker"
-            className="w-full text-left px-3 py-2 hover:bg-panel-2 cursor-pointer flex items-center gap-2 text-fg-dim">
-            <Lock className="size-3.5 shrink-0" strokeWidth={2} />
-            <span className="text-[12.5px] flex-1">{name(o)}</span>
-            <span className="text-[10.5px] rounded border border-edge px-1.5 py-px">{t('composer.tierLocked', 'Pro')}</span>
-          </UpgradeButton>
-        ) : (
-          <button type="button" key={o.tier}
-            onMouseDown={(e) => { e.preventDefault(); onChange(o.tier); setOpen(false) }}
-            className="w-full text-left px-3 py-2 hover:bg-panel-2 cursor-pointer flex items-center gap-2">
-            <Check className={`size-3.5 shrink-0 ${o.tier === current.tier ? 'text-fg' : 'opacity-0'}`} strokeWidth={2} />
-            <span className="text-[12.5px] text-fg flex-1">{name(o)}</span>
-            {o.ratio != null && <span className="text-[11px] text-fg-dim tabular-nums" title={t('composer.ratio', 'Credits per message, relative to the default tier')}>{ratio(o.ratio)}</span>}
-            <span className="font-mono text-[10.5px] text-fg-dim truncate max-w-20">{o.model}</span>
-          </button>
-        ))}
-      </AnchoredPopup>
-    </>
-  )
 }
 
 /** Composer hint text; the same line under both boxes. */

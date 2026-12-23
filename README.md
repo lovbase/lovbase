@@ -378,6 +378,19 @@ ZIP packages, supporting files and scripts are not imported. No extra agent tool
 
 Run `bun test api/tests/skills.test.ts` for format, persistence, isolation and agent-context checks.
 
+### Answering with the AI on your own computer
+
+In the chat box, open the model menu and choose **Connect a computer**. It gives you one command to run on
+a Mac or Linux computer that has [Claude Code](https://claude.com/claude-code) installed and signed in. While that command
+runs, messages sent with the computer chosen are answered by its Claude Code, on your own Claude account,
+and use no Lovbase credits. The project itself stays in Lovbase, so preview, undo and the transcript are the same.
+
+- The connector is one file without dependencies, [`app/public/connect.mjs`](./app/public/connect.mjs). It only makes outgoing requests.
+- Claude Code is started with its built-in tools, settings, hooks and other MCP servers switched off. It works
+  through Lovbase's own tools and cannot read files or run commands on the computer.
+- A turn may take 12 minutes. Connected MCP servers and `edit_app` are not available in these turns.
+- The server side is `api/src/modules/computers`. Another agent needs only its own reducer to the events in `turn-events.ts`.
+
 ### Remote MCP servers
 
 Enable `MCP_ENABLED=true`, then open **Connectors → Add MCP server**. Connections belong to the signed-in account. Adding from a project automatically enables that project after a successful connection; other projects opt in separately. Account-level Disable stops future calls from every project.

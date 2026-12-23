@@ -1,6 +1,6 @@
 import { Injectable, type OnApplicationShutdown } from '../../di'
 import { Logger } from '../../common/logger'
-import { JsonToSseTransformStream, readUIMessageStream, type UIMessage } from 'ai'
+import { createUIMessageStream, JsonToSseTransformStream, readUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai'
 import type { LlmConfig } from '../llm/llm.service'
 import type { Project } from '../projects/project.types'
 import type { App } from '../apps/apps.service'
@@ -51,6 +51,12 @@ export type TurnInput = {
   byok: boolean
 }
 
+/** A turn whose model loop runs somewhere else: on the user's own computer. */
+export type RemoteTurnInput = Pick<TurnInput, 'runId' | 'project' | 'app' | 'userId' | 'stored'> & {
+  /** The loop's output. Called once the app's container is ready for its tools. */
+  open: (signal: AbortSignal) => ReadableStream<UIMessageChunk>
+}
+
 export type LiveTurn = {
   runId: string
   projectId: string
@@ -82,8 +88,8 @@ export class TurnService implements OnApplicationShutdown {
   ) {}
 
   /** Start the turn. Returns as soon as the model has been called; the work goes on without the caller. */
-  async start(input: TurnInput): Promise<LiveTurn> {
-    const { runId, project, app, userId, cfg, stored, forModel, pricer, byok } = input
+  async start(input: TurnInput | RemoteTurnInput): Promise<LiveTurn> {
+    const { runId, project, app, userId, stored } = input
     const startedAt = Date.now()
     const abort = new AbortController()
     let toolCredits = 0
@@ -92,11 +98,13 @@ export class TurnService implements OnApplicationShutdown {
 
     // The container starts coming up now, under the model's first tokens — see `AgentService.prepare`.
     const ensureSource = this.agent.prepare(project, app.id)
-    const stream = await this.agent.stream(project, cfg, forModel, app.id, app.name, userId,
+    const stream = 'open' in input ? null : await this.agent.stream(project, input.cfg, input.forModel, app.id, app.name, userId,
       (p) => { void this.conversation.saveProgress(project.id, p) },
       (credits) => { toolCredits += credits },
       () => { live.touched = true },
       ensureSource, abort.signal, runId)
+    // A computer's tool calls arrive as requests of their own, and should find the app's source there.
+    if (!stream) await ensureSource()
 
     // Every save of the transcript goes through one chain, so a slower partial save can never
     // land on top of the final one.
@@ -110,8 +118,9 @@ export class TurnService implements OnApplicationShutdown {
 
     let finished = false
     let receiptPromise: Promise<Record<string, unknown>> | undefined
-    const receipt = () => receiptPromise ??= this.meter.summarizeRun(runId, userId)
-      .catch(error => {
+    const receipt = () => receiptPromise ??= 'open' in input
+      ? Promise.resolve({ runId, credits: 0, ms: Date.now() - startedAt, at: Date.now(), computer: true })
+      : this.meter.summarizeRun(runId, userId).catch(error => {
         this.log.warn(`Usage summary unavailable for ${runId}: ${error instanceof Error ? error.message : String(error)}`)
         return { runId, usageSummaryUnavailable: true }
       })
@@ -131,7 +140,25 @@ export class TurnService implements OnApplicationShutdown {
       }
     }
 
-    const ui = stream.toUIMessageStream({
+    const onFinish = async ({ messages: all }: { messages: UIMessage[] }) => {
+      const usage = await receipt()
+      const last = all.at(-1)
+      await finish(last?.role === 'assistant' ? [
+        ...all.slice(0, -1), { ...last, metadata: { ...(last.metadata as object), ...usage } },
+      ] : all)
+    }
+    const onError = (e: unknown) => {
+      live.error ??= e
+      live.outOfCredits ||= isOutOfCredits(e)
+      return live.outOfCredits ? 'out_of_credits' : e instanceof Error ? e.message : String(e)
+    }
+
+    const ui = ('open' in input ? createUIMessageStream({
+      originalMessages: stored,
+      generateId: () => crypto.randomUUID(),
+      execute: ({ writer }) => writer.merge(input.open(abort.signal)),
+      onFinish, onError,
+    }) : stream!.toUIMessageStream({
       originalMessages: stored,
       generateMessageId: () => crypto.randomUUID(),
       /**
@@ -148,26 +175,15 @@ export class TurnService implements OnApplicationShutdown {
         return {
           credits: toolCredits,
           ms: Date.now() - startedAt,
-          byok, tier: pricer.tier, model: cfg.model,
+          byok: input.byok, tier: input.pricer.tier, model: input.cfg.model,
           inTokens: usage.inTokens, outTokens: usage.outTokens,
           // When, as well as how long: a transcript read back the next morning has no other way
           // to place a turn in the day, and duration alone says nothing about when it happened.
           at: Date.now(),
         }
       },
-      onFinish: async ({ messages: all }) => {
-        const usage = await receipt()
-        const last = all.at(-1)
-        await finish(last?.role === 'assistant' ? [
-          ...all.slice(0, -1), { ...last, metadata: { ...(last.metadata as object), ...usage } },
-        ] : all)
-      },
-      onError: (e) => {
-        live.error ??= e
-        live.outOfCredits ||= isOutOfCredits(e)
-        return live.outOfCredits ? 'out_of_credits' : e instanceof Error ? e.message : String(e)
-      },
-    }).pipeThrough(new TransformStream({
+      onFinish, onError,
+    }) as ReadableStream<UIMessageChunk>).pipeThrough(new TransformStream({
       async transform(chunk, controller) {
         if (chunk.type === 'error') {
           live.error ??= new Error(chunk.errorText)
