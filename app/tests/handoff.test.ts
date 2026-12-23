@@ -6,7 +6,7 @@ import { stashStart, takeStart, type ProjectStart } from '../src/lib/handoff'
 // on a state that is not its own.
 
 const start = (projectId: string): ProjectStart =>
-  ({ projectId, prompt: 'p', files: [], state: {} as ProjectStart['state'], shell: {} as ProjectStart['shell'] })
+  ({ projectId, prompt: 'p', files: [], since: 0, state: {} as ProjectStart['state'], shell: {} as ProjectStart['shell'] })
 
 describe('takeStart', () => {
   test('hands the start over once', () => {

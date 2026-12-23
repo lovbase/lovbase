@@ -4,6 +4,7 @@ import { localPool } from '@lovbase/core/platformdb/local'
 import { SchemaService } from '../src/database/schema.service'
 import { JobRepository } from '../src/modules/jobs/job.repository'
 import { JobQueueService } from '../src/modules/jobs/job-queue.service'
+import { WorkerRuntimeService } from '../src/modules/jobs/worker-runtime.service'
 import { TurnService } from '../src/modules/agent/turn.service'
 
 const pool = localPool(':memory:')
@@ -49,6 +50,50 @@ test('reconcile settles jobs whose executor went quiet without touching live one
   await queue.reconcile()
   expect((await jobs.get('publish'))?.status).toBe('queued')
   expect((await jobs.get('publish'))?.input).toEqual({ operation: 'publish' })
+})
+
+test('on Cloudflare a job is started once, however often it is asked for, and again only if that failed', async () => {
+  const started: string[] = []
+  let fault = ''
+  const runs = { create: async ({ id, params }: { id: string; params: { jobId: string } }) => {
+    if (fault) throw new Error(fault)
+    if (started.includes(id)) throw new Error('(instance.already_exists) Instance already exists')
+    expect(params).toEqual({ jobId: id })
+    started.push(id)
+  } }
+  const queue = new JobQueueService(pool, schema, jobs, { JOB_RUNS: runs } as any)
+  await project('wf')
+  await job('wf', { status: 'queued' })
+  fault = 'Too many requests'
+  expect(await queue.enqueue('wf')).toBe(false)
+  expect((await jobs.unenqueued()).map((j) => j.id)).toContain('wf')
+  fault = ''
+  await queue.reconcile()
+  expect(started).toContain('wf')
+  expect((await jobs.unenqueued()).map((j) => j.id)).not.toContain('wf')
+  // Started, but the note of it was lost: asking again is refused, and that counts as started.
+  await query("UPDATE lb_jobs SET enqueued_at = NULL WHERE id = 'wf'")
+  expect(await queue.enqueue('wf')).toBe(true)
+  expect(started.filter((id) => id === 'wf')).toHaveLength(1)
+  expect((await jobs.get('wf'))?.enqueued_at).toBeTruthy()
+  await jobs.finish('wf', 'cancelled')
+})
+
+test('a run is tried again only while its job has not been claimed', async () => {
+  const runtime = (execute: () => Promise<void>) => Object.assign(Object.create(WorkerRuntimeService.prototype), {
+    jobs, execute, log: { error() {} },
+  }) as WorkerRuntimeService
+  await project('attempt')
+  await job('attempt', { status: 'queued' })
+  const unreachable = runtime(async () => { throw new Error('database unavailable') })
+  await expect(unreachable.runJob('attempt')).rejects.toThrow('database unavailable')
+  const failing = runtime(async () => {
+    await jobs.claim('attempt', 'w:1')
+    await jobs.finish('attempt', 'failed', 'model refused')
+    throw new Error('model refused')
+  })
+  await failing.runJob('attempt')
+  expect((await jobs.get('attempt'))?.status).toBe('failed')
 })
 
 test('redelivery with a fresh process identity interrupts the dead run and preserves terminal results', async () => {

@@ -15,12 +15,14 @@ import type { AppFile } from './modules/apps/apps.service'
 // ── Lovbase as a Cloudflare Worker ──
 // The web app's Worker (app/src/server.ts) calls this with its `env`. One container per isolate,
 // built on first use: the platform database and every project's are Durable Objects bound in
-// `env`; jobs arrive as Queue messages; maintenance runs on a Cron Trigger. Configuration comes
+// `env`; each job runs in a Workflow instance; maintenance runs on a Cron Trigger. Configuration comes
 // from `process.env`, which the `nodejs_compat_populate_process_env` flag fills from vars and
 // secrets.
 
 export type WorkerEnv = CloudflareBindings & Record<string, unknown>
 export type WorkerApi = Api & {
+  /** One job, start to end: the body of a Workflow instance (app/src/worker.ts). */
+  runJob(jobId: string): Promise<void>
   queue(messages: { body: unknown; ack(): void; retry(): void }[]): Promise<void>
   /** The per-minute Cron Trigger. */
   scheduled(scheduledTime: number): Promise<void>
@@ -64,10 +66,13 @@ function build(env: WorkerEnv, fallback?: Fallback): WorkerApi {
     },
     close: () => container.close(),
     express: () => { throw new Error('no Express in a Worker') },
+    async runJob(jobId) {
+      await schema.onModuleInit()
+      await runtime.runJob(jobId)
+    },
     async queue(messages) {
       await schema.onModuleInit()
-      // Each message is its own job; they run side by side within the batch.
-      // A failed delivery is retried on its own; the job row stays the source of truth either way.
+      // A failed delivery is retried on its own; the database stays the source of truth either way.
       await Promise.all(messages.map(async (m) => {
         try { await runtime.handle(m.body as JobMessage); m.ack() }
         catch { m.retry() }

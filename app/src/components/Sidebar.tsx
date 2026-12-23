@@ -3,7 +3,7 @@ import { UpgradeButton } from './UpgradeButton'
 import { WorkspaceSwitcher } from './WorkspaceSwitcher'
 import { Badge } from './Badge'
 import { canUpgrade as canUpgradeOf, workspaceName } from '../lib/workspace'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { writeLayout } from '../lib/layout-prefs'
 import { Avatar } from './Avatar'
 import { useLayout } from '../lib/layout-context'
@@ -22,6 +22,7 @@ import { MessageSquare } from 'lucide-react'
 import { folderCreate, folderDelete, folderRename } from '../functions'
 import { planOf } from '@lovbase/core/plans'
 import { useT } from '../lib/i18n'
+import { ROW_OFF, ROW_ON, SIDEBAR_ROW } from '../lib/sidebar-row'
 import { Logo } from './Logo'
 import { signOut } from '../lib/auth-client'
 import { identify, resetIdentity } from '../lib/posthog'
@@ -57,7 +58,7 @@ function Fold({ show, children }: { show: boolean; children: ReactNode }) {
   )
 }
 
-export function Sidebar({ user, workspaces, credits, projects, folders, used, limit, active, view = 'all', onProject = false, projectId }: {
+export function Sidebar({ user, workspaces, credits, projects, folders, used, limit, active, view = 'all', onProject = false, projectId, appId, chatOpen }: {
   user: { name: string; email: string; image?: string | null; isAdmin?: boolean; workspace: Workspace }
   workspaces: Workspace[]
   credits?: MeterBalance
@@ -69,6 +70,9 @@ export function Sidebar({ user, workspaces, credits, projects, folders, used, li
   view?: View
   onProject?: boolean
   projectId?: string
+  /** What the project page shows, so notifications do not repeat it. */
+  appId?: string
+  chatOpen?: boolean
 }) {
   const { workspace } = user
   // The plan card is a nudge; someone who has read it can fold it to one line. Per browser only.
@@ -90,12 +94,22 @@ export function Sidebar({ user, workspaces, credits, projects, folders, used, li
   const renameF = useServerFn(folderRename)
   const deleteF = useServerFn(folderDelete)
   const layout = useLayout()
-  const [open, setOpen] = useState(onProject ? layout.sidebarProject : layout.sidebar)
+  const [pinned, setOpen] = useState(onProject ? layout.sidebarProject : layout.sidebar)
+  // The home page becomes a project page in place while the project is created (ProjectStarting):
+  // the same rail then moves to the width it has there, instead of jumping when the page changes.
+  const context = useRef(onProject)
+  useEffect(() => {
+    if (context.current === onProject) return
+    context.current = onProject
+    setOpen(onProject ? layout.sidebarProject : layout.sidebar)
+  }, [onProject, layout])
   const [projectsOpen, setProjectsOpen] = useState(true)
   // On a phone the rail cannot be a rail: at 375px it is the whole screen. Below `sm` it slides in
   // over the page instead, and this is the only state that says so — the collapsed/expanded cookie
   // stays the desktop's, so opening the drawer on a phone does not re-open the rail on a laptop.
   const [drawer, setDrawer] = useState(false)
+  // The drawer is always full width, so it always has its labels.
+  const open = pinned || drawer
   const [editing, setEditing] = useState<{ id: string | 'new'; name: string } | null>(null)
   // Two fields, because the two contexts want different things: on a project page the preview is
   // the work and the rail starts collapsed, everywhere else the nav starts open. One shared field
@@ -120,10 +134,10 @@ export function Sidebar({ user, workspaces, credits, projects, folders, used, li
   }
 
   const isProjects = active === 'projects'
-  // Fixed geometry: 8px gutter + 36px row = icons sit at x=8+10 in both states.
-  const rowCls = (on: boolean) =>
-    `group flex items-center gap-2.5 h-9 pl-2.5 pr-2 rounded-lg text-[13.5px] whitespace-nowrap overflow-hidden transition-colors ${
-      on ? 'bg-panel-2 text-fg' : 'text-fg-mid hover:text-fg hover:bg-panel-2/70'}`
+  const recent = projects.slice(0, 6)
+  // The project on screen is marked itself; the list it came from only stands in when it is not shown.
+  const onRecent = recent.some((p) => p.id === projectId)
+  const rowCls = (on: boolean) => `group gap-2.5 pl-2.5 pr-2 ${SIDEBAR_ROW} ${on ? ROW_ON : ROW_OFF}`
   const fade = `transition-opacity ${EASE} ${open ? 'opacity-100' : 'opacity-0 pointer-events-none'}`
   const Row = ({ on, icon, text, to, search, onClick, right }: {
     on: boolean; icon: ReactNode; text: string; to?: string; search?: Record<string, string>; onClick?: () => void; right?: ReactNode
@@ -136,6 +150,9 @@ export function Sidebar({ user, workspaces, credits, projects, folders, used, li
       <Tooltip><TooltipTrigger render={<span className="block" />}>{el}</TooltipTrigger><TooltipContent side="right">{text}</TooltipContent></Tooltip>
     )
   }
+  const planAction = canUpgrade
+    ? <UpgradeButton workspace={workspace} source="sidebar" className="text-[12px] font-medium text-accent hover:text-accent-soft transition-colors cursor-pointer">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton>
+    : <button onClick={() => openSettings('billing')} className="text-[12px] font-medium text-fg-mid hover:text-fg transition-colors cursor-pointer">{t('nav.usage', 'Usage')}</button>
   return (
     <>
     <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} projects={projects} isAdmin={!!user.isAdmin} ownerName={workspaceName(workspace, t)} />
@@ -153,13 +170,14 @@ export function Sidebar({ user, workspaces, credits, projects, folders, used, li
       // A tap that goes somewhere closes the drawer behind itself; on a phone the page it opened
       // is otherwise hidden under the thing that opened it.
       onClick={(e) => { if ((e.target as HTMLElement).closest('a')) setDrawer(false) }}
-      className={`shrink-0 h-screen sticky top-0 bg-ink flex flex-col overflow-hidden transition-[width] ${EASE} ${open ? 'w-64' : 'w-14'}
+      // The rail clips what leaves it, so a focus ring has to be drawn inside its control.
+      className={`shrink-0 h-screen sticky top-0 bg-ink [&_:focus-visible]:-outline-offset-2! flex flex-col overflow-hidden transition-[width] ${EASE} ${open ? 'w-64' : 'w-14'}
                   max-sm:fixed max-sm:inset-y-0 max-sm:left-0 max-sm:z-50 max-sm:w-64! max-sm:border-r max-sm:border-edge
                   max-sm:transition-transform ${drawer ? 'max-sm:translate-x-0' : 'max-sm:-translate-x-full'}`}>
       {/* brand row: logo fixed at the left; in the collapsed state the logo is the expand control */}
       <div className="h-14 flex items-center pl-3.5 pr-3 shrink-0">
         <button onClick={toggle} disabled={open} title={open ? undefined : t('nav.expandSidebar', 'Expand sidebar (⌘B)')}
-          className={`flex items-center rounded-lg ${open ? 'gap-2.5 cursor-default' : 'gap-0 cursor-pointer hover:bg-panel-2 -ml-1.5 p-1.5'}`}>
+          className={`flex items-center rounded-lg ${open ? 'gap-2 cursor-default' : 'gap-0 cursor-pointer hover:bg-panel-2 -ml-1.5 p-1.5'}`}>
           <Logo />
           <span className={`text-[15px] font-semibold tracking-tight whitespace-nowrap overflow-hidden transition-all ${EASE} ${open ? 'opacity-100 max-w-[7rem]' : 'opacity-0 max-w-0 pointer-events-none'}`}>Lovbase</span>
         </button>
@@ -174,7 +192,7 @@ export function Sidebar({ user, workspaces, credits, projects, folders, used, li
         </button>
       </div>
 
-      <div className="px-2 pb-2 shrink-0"><WorkspaceSwitcher workspace={workspace} workspaces={workspaces} open={open} onProject={onProject} /></div>
+      <div className="px-2 pb-3 shrink-0"><WorkspaceSwitcher workspace={workspace} workspaces={workspaces} open={open} onProject={onProject} /></div>
 
       <nav className="px-2 space-y-0.5">
         <Row on={active === 'home'} icon={<Home className="size-4 shrink-0" />} text={t('nav.home', 'Home')} to="/home" />
@@ -182,31 +200,32 @@ export function Sidebar({ user, workspaces, credits, projects, folders, used, li
           right={<kbd className="text-[10.5px] text-fg-dim border border-edge rounded px-1.5 py-px bg-panel">⌘K</kbd>} />
       </nav>
 
-      <div className="px-2 mt-5 space-y-0.5 min-h-0 overflow-y-auto overflow-x-hidden">
+      <div className="px-2 pb-3 mt-5 space-y-0.5 min-h-0 overflow-y-auto overflow-x-hidden">
         <Fold show={open}><p className="eyebrow px-2.5 mb-1.5">{t('nav.projects', 'Projects')}</p></Fold>
-        <div className={`${rowCls(isProjects && view === 'all')} relative`}>
+        <div>
+        <div className={`${rowCls(isProjects && view === 'all' && !onRecent)} relative`}>
           <Link to="/projects" search={{}} className="absolute inset-0" aria-label={t('nav.allProjects', 'All projects')} />
           <LayoutGrid className="size-4 shrink-0 relative" />
           <span className={`truncate relative pointer-events-none ${fade}`}>{t('nav.allProjects', 'All projects')}</span>
           <span className={`ml-auto flex items-center gap-1 relative ${fade}`}>
             <button onClick={() => setEditing({ id: 'new', name: '' })} title={t('nav.newFolder', 'New folder')}
-              className="opacity-0 group-hover:opacity-100 text-fg-dim hover:text-fg cursor-pointer p-0.5"><FolderPlus className="size-3.5" /></button>
-            <button onClick={() => setProjectsOpen((o) => !o)} className="text-fg-dim hover:text-fg cursor-pointer p-0.5">
-              {projectsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-            </button>
-          </span>
-        </div>
-        <Fold show={open && projectsOpen}>
-          <div className="ml-4 pl-2 border-l border-edge space-y-0.5 py-0.5">
-            {folders.length === 0 && editing?.id !== 'new' && (
-              <button onClick={() => setEditing({ id: 'new', name: '' })} className="flex items-center gap-2 w-full px-2 py-1.5 text-[12.5px] text-fg-dim hover:text-fg cursor-pointer whitespace-nowrap">
-                {t('nav.folders.none', 'No folders')} <FolderPlus className="size-3.5 ml-auto" />
+              aria-label={t('nav.newFolder', 'New folder')}
+              className={`${folders.length ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100' : ''} text-fg-dim hover:text-fg cursor-pointer p-0.5`}><FolderPlus className="size-3.5" /></button>
+            {folders.length > 0 && (
+              <button onClick={() => setProjectsOpen((o) => !o)} aria-expanded={projectsOpen} aria-label={t('nav.folders.toggle', 'Folders')}
+                className="text-fg-dim hover:text-fg cursor-pointer p-0.5">
+                {projectsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
               </button>
             )}
+          </span>
+        </div>
+        {/* Without folders there is no list, only the button on the row above that starts one. */}
+        <Fold show={open && (editing?.id === 'new' || projectsOpen && folders.length > 0)}>
+          <div className="ml-[18px] pl-2 border-l border-edge space-y-0.5 py-0.5">
             {folders.map((f) => editing?.id === f.id ? (
               <FolderInput key={f.id} value={editing.name} onChange={(name) => setEditing({ id: f.id, name })} onDone={commitEdit} onCancel={() => setEditing(null)} />
             ) : (
-              <div key={f.id} className={`group/f flex items-center gap-2 rounded-md text-[13px] whitespace-nowrap ${view === `folder:${f.id}` ? 'bg-panel-2 text-fg' : 'text-fg-mid hover:text-fg hover:bg-panel-2/70'}`}>
+              <div key={f.id} className={`group/f flex items-center gap-2 rounded-[8px] text-[13px] whitespace-nowrap transition-colors ${view === `folder:${f.id}` ? ROW_ON : ROW_OFF}`}>
                 <Link to="/projects" search={{ view: `folder:${f.id}` }} className="flex items-center gap-2 flex-1 min-w-0 px-2 py-1.5"><Folder className="size-3.5 shrink-0" /><span className="truncate">{f.name}</span></Link>
                 <DropdownMenu>
                   <DropdownMenuTrigger render={<button className="opacity-0 group-hover/f:opacity-100 data-[popup-open]:opacity-100 mr-1 text-fg-dim hover:text-fg cursor-pointer" />}><MoreHorizontal className="size-3.5" /></DropdownMenuTrigger>
@@ -220,21 +239,22 @@ export function Sidebar({ user, workspaces, credits, projects, folders, used, li
             {editing?.id === 'new' && <FolderInput value={editing.name} onChange={(name) => setEditing({ id: 'new', name })} onDone={commitEdit} onCancel={() => setEditing(null)} />}
           </div>
         </Fold>
+        </div>
         <Row on={isProjects && view === 'starred'} icon={<Star className="size-4 shrink-0" />} text={t('nav.starred', 'Starred')} to="/projects" search={{ view: 'starred' }} />
         <Row on={isProjects && view === 'mine'} icon={<User className="size-4 shrink-0" />} text={t('nav.mine', 'Created by me')} to="/projects" search={{ view: 'mine' }} />
 
         <Fold show={open && projects.length > 0}>
           <div className="pt-5">
             <p className="eyebrow px-2.5 mb-1.5">{t('nav.recent', 'Recent')}</p>
-            {/* Cards, not lines: each project is a thing with an identity, and a coloured initial
-                is enough of one to find it again by eye. The hue is the name's, so it never moves. */}
-            <div className="space-y-1.5">
-              {projects.slice(0, 6).map((p) => {
+            {/* Rows like the rest of the nav, so the one that is open is the one that stands out. The
+                coloured initial is enough to find a project by eye; its hue is the name's. */}
+            <div className="space-y-0.5">
+              {recent.map((p) => {
                 const name = p.name || t('builder.untitled', 'Untitled project')
                 return (
                   <Link key={p.id} to="/projects/$projectId" params={{ projectId: p.id }}
-                    className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl border border-edge bg-panel text-[13px] text-fg
-                               hover:border-edge-strong hover:shadow-[0_2px_8px_-4px_rgb(0_0_0/.15)] transition-all whitespace-nowrap">
+                    aria-current={p.id === projectId ? 'page' : undefined}
+                    className={`gap-2 px-2 ${SIDEBAR_ROW} ${p.id === projectId ? ROW_ON : ROW_OFF}`}>
                     <Badge name={name} />
                     <span className="truncate">{name}</span>
                   </Link>
@@ -245,32 +265,30 @@ export function Sidebar({ user, workspaces, credits, projects, folders, used, li
         </Fold>
       </div>
 
-      <div className="mt-auto p-2 space-y-2">
-        <BuildNotifications userKey={user.email} expanded={open} />
+      <div className="mt-auto shrink-0 p-2 space-y-0.5">
+        <BuildNotifications userKey={user.email} expanded={open} here={projectId ? { projectId, appId, chatOpen } : undefined} />
         <Row on={false} icon={<MessageSquare className="size-4 shrink-0" />} text={t('feedback.title', 'Feedback')} onClick={() => { setDrawer(false); setFeedbackOpen(true) }} />
         <Fold show={open && meterHidden}>
           <button onClick={() => setMeter(false)} title={t('nav.meterShow', 'Show plan and usage')}
-            className="w-full h-9 flex items-center gap-2.5 px-2.5 rounded-lg text-[13px] text-fg-mid hover:text-fg hover:bg-panel-2 transition-colors cursor-pointer whitespace-nowrap">
+            className={`w-full gap-2.5 px-2.5 cursor-pointer ${SIDEBAR_ROW} ${ROW_OFF}`}>
             <Sparkles className="size-4 shrink-0" />
             <span className="flex-1 text-left truncate">{credits ? meterLabel(credits, t) : `${planName} · ${usedOf} ${t('nav.projectsUnit', 'projects')}`}</span>
             <ChevronRight className="size-3.5 -rotate-90 text-fg-dim" />
           </button>
         </Fold>
         <Fold show={open && !meterHidden}>
-          <div className="group/meter relative rounded-xl border border-edge bg-panel px-3.5 py-3 whitespace-nowrap">
+          <div className="group/meter relative my-1.5 rounded-[12px] border border-edge bg-panel px-3 py-2.5 whitespace-nowrap">
             <button onClick={() => setMeter(true)} aria-label={t('nav.meterHide', 'Hide')} title={t('nav.meterHide', 'Hide')}
-              className="absolute -top-2 -right-2 size-5 grid place-items-center rounded-full border border-edge bg-panel text-fg-dim hover:text-fg shadow-sm opacity-0 group-hover/meter:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer">
+              className="absolute top-1 right-1 size-5 grid place-items-center rounded-full border border-edge bg-panel text-fg-dim hover:text-fg shadow-sm opacity-0 group-hover/meter:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer">
               <X className="size-3" />
             </button>
-            {credits ? <UsageMeter balance={credits} t={t} /> : (
+            {credits ? <UsageMeter balance={credits} t={t} action={planAction} /> : (
               <div className="flex items-center gap-2">
                 <span className="size-7 rounded-md bg-panel-2 text-fg grid place-items-center shrink-0"><Sparkles className="size-4" /></span>
-                <div className="min-w-0"><p className="text-[13px] font-medium leading-tight">{planName}</p><p className="text-[11.5px] text-fg-dim">{usedOf} {t('nav.projectsUnit', 'projects')}</p></div>
+                <div className="min-w-0 flex-1"><p className="text-[13px] font-medium leading-tight">{planName}</p><p className="text-[11.5px] text-fg-dim">{usedOf} {t('nav.projectsUnit', 'projects')}</p></div>
+                {planAction}
               </div>
             )}
-            {canUpgrade
-              ? <UpgradeButton workspace={workspace} source="sidebar" className="mt-3 w-full inline-flex items-center justify-center h-8 rounded-lg bg-fg text-ink text-[12.5px] font-medium hover:opacity-90 transition-opacity">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton>
-              : <button onClick={() => openSettings('billing')} className="mt-3 w-full inline-flex items-center justify-center h-8 rounded-lg border border-edge text-fg-mid hover:text-fg text-[12.5px] cursor-pointer">{t('nav.usage', 'Usage')}</button>}
           </div>
         </Fold>
         <Fold show={!open}>
@@ -282,7 +300,7 @@ export function Sidebar({ user, workspaces, credits, projects, folders, used, li
         {/* account: at the foot, where a person looks for themselves rather than at the top of a nav */}
       <div>
         <DropdownMenu>
-          <DropdownMenuTrigger render={<button className={`h-11 flex items-center rounded-lg transition-colors cursor-pointer text-left overflow-hidden whitespace-nowrap ${open ? 'w-full gap-2.5 px-2 border border-edge bg-panel hover:border-edge-strong' : 'w-10 mx-auto justify-center hover:bg-panel-2'}`} />}>
+          <DropdownMenuTrigger render={<button className={`h-11 flex items-center rounded-[10px] transition-colors cursor-pointer text-left overflow-hidden whitespace-nowrap hover:bg-fg/5 data-popup-open:bg-fg/5 ${open ? 'w-full gap-2 pl-1.5 pr-2' : 'w-10 mx-auto justify-center'}`} />}>
             <Avatar src={user.image} seed={user.email} name={user.name || user.email} size={24} />
             <span className={`flex-1 min-w-0 ${open ? '' : 'hidden'} ${fade}`}>
               <span className="block text-[13px] font-medium truncate leading-tight">{user.name || user.email}</span>
@@ -355,10 +373,10 @@ function meterOf(b: MeterBalance) {
     const used = b.overage!.used
     return { past: true, value: used, total: limit, pct: Math.min(100, Math.round((used / limit) * 100)), low: used >= limit * 0.8 }
   }
-  // The balance is already net of what it has paid for, so capacity is "allowance + balance left"
-  // and the bar fills with how much of that is gone.
+  // The balance is already net of what it has paid for, so capacity is "allowance + balance left".
+  // The bar shows what the number beside it says: what is left.
   const total = Math.max(0, b.included + b.bonus)
-  return { past: false, value: b.left, total, pct: total ? Math.min(100, Math.round(((total - b.left) / total) * 100)) : 100, low: b.left <= total * 0.2 }
+  return { past: false, value: b.left, total, pct: total ? Math.max(0, Math.min(100, Math.round((b.left / total) * 100))) : 0, low: b.left <= total * 0.2 }
 }
 
 const meterLabel = (b: MeterBalance, t: (k: string, f: string) => string) => {
@@ -367,21 +385,21 @@ const meterLabel = (b: MeterBalance, t: (k: string, f: string) => string) => {
 }
 
 /** The amount is the headline and the bar only says how much of the total it is. */
-function UsageMeter({ balance, t }: { balance: MeterBalance; t: (k: string, f: string) => string }) {
+function UsageMeter({ balance, t, action }: { balance: MeterBalance; t: (k: string, f: string) => string; action: ReactNode }) {
   const { past, value, total, pct, low } = meterOf(balance)
   const resets = balance.periodEnd ? new Date(balance.periodEnd).toISOString().slice(5, 10).replace('-', '/') : ''
   return (
     <>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11.5px] text-fg-dim">{past ? t('nav.pastPlan', 'Past the plan') : t('nav.usageRemaining', 'Usage left')}</span>
-        {resets && <span className="text-[10.5px] text-fg-dim tabular-nums">{resets} {t('nav.resets', 'reset')}</span>}
+      <div className="flex items-baseline justify-between gap-2 text-[12px]">
+        <span className="text-fg-mid">{past ? t('nav.pastPlan', 'Past the plan') : t('nav.usageRemaining', 'Usage left')}</span>
+        <span className="text-fg-dim tabular-nums"><span className={`font-medium ${low ? 'text-warn' : 'text-fg'}`}>{usd(value)}</span> / {usd(total)}</span>
       </div>
-      <div className="flex items-baseline gap-1.5 mt-1">
-        <span className={`text-[22px] font-semibold tabular-nums leading-none ${low ? 'text-warn' : 'text-fg'}`}>{usd(value)}</span>
-        <span className="text-[11.5px] text-fg-dim tabular-nums">/ {usd(total)}</span>
-      </div>
-      <div className="h-1 mt-2.5 rounded-full bg-panel-2 overflow-hidden">
+      <div className="h-1 my-2 rounded-full bg-fg/10 overflow-hidden">
         <div className={`h-full rounded-full transition-[width] duration-500 ${low ? 'bg-warn' : 'bg-fg'}`} style={{ width: `${pct}%` }} />
+      </div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11.5px] text-fg-dim tabular-nums">{resets && `${resets} ${t('nav.resets', 'reset')}`}</span>
+        {action}
       </div>
     </>
   )

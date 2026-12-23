@@ -24,8 +24,10 @@ import { planOf } from '@lovbase/core/plans'
 import { seoNoIndex } from '../lib/seo'
 
 export const Route = createFileRoute('/projects/$projectId')({
-  validateSearch: (s: Record<string, unknown>): { app?: string; checkout?: string; canceled?: boolean } => ({
+  validateSearch: (s: Record<string, unknown>): { app?: string; chat?: true; checkout?: string; canceled?: boolean } => ({
     app: typeof s.app === 'string' ? s.app : undefined,
+    // Arriving from a notification about a turn: open the chat, which may be folded away.
+    chat: s.chat === true ? true : undefined,
     checkout: typeof s.checkout === 'string' && /^cs_[A-Za-z0-9_]+$/.test(s.checkout) ? s.checkout : undefined,
     canceled: (s.canceled === '1' || s.canceled === 1 || s.canceled === true) ? true : undefined,
   }),
@@ -33,7 +35,7 @@ export const Route = createFileRoute('/projects/$projectId')({
     // Arriving from the home composer: everything is already in hand (see lib/handoff.ts), and
     // the layout cookie is readable right here. No request at all between the click and the page.
     const start = takeStart(params.projectId)
-    if (start) return { state: start.state, shell: start.shell, layout: decodeLayout(document.cookie), prompt: start.prompt, files: start.files }
+    if (start) return { state: start.state, shell: start.shell, layout: decodeLayout(document.cookie), prompt: start.prompt, files: start.files, since: start.since }
     try {
       const [state, shell, layout] = await Promise.all([
         getProjectState({ data: { projectId: params.projectId } }),
@@ -41,7 +43,7 @@ export const Route = createFileRoute('/projects/$projectId')({
         // Panel geometry, so the first paint is already the right shape — see lib/layout-prefs.ts.
         getLayout(),
       ])
-      return { state, shell, layout, prompt: '', files: [] }
+      return { state, shell, layout, prompt: '', files: [], since: undefined }
     } catch (err) {
       if (err instanceof Error && /not found/i.test(err.message)) throw notFound()
       throw err
@@ -71,8 +73,11 @@ function BuilderPending() {
 }
 
 function Builder() {
-  const { state, shell, layout, prompt, files } = Route.useLoaderData()
-  const { app: appParam } = Route.useSearch()
+  const { state, shell, layout, prompt, files, since } = Route.useLoaderData()
+  // ProjectStarting already drew this page: it takes over in place, without rising in again.
+  // Read once: a reload of the loader's data must not start the animation in the middle of a turn.
+  const [rise] = useState(since === undefined ? 'lb-rise-slow' : '')
+  const { app: appParam, chat: chatParam } = Route.useSearch()
   const navigate = useNavigate()
   const projectId = state.project.id
   const appId = state.apps.find((a) => a.id === appParam)?.id ?? state.apps[0]?.id ?? projectId
@@ -91,10 +96,16 @@ function Builder() {
   // Chat column collapse, remembered per browser in the layout cookie. ⌘/ toggles it.
   // A prompt handed over from the home page is about to be sent here, so the column opens for it
   // whatever the cookie says — without rewriting the preference behind it.
-  const [chatOpen, setChatOpen] = useState(layout.chat || !!prompt)
+  const [chatOpen, setChatOpen] = useState(layout.chat || since !== undefined)
+  // Asked for once, then dropped from the address, so folding the chat again sticks.
+  useEffect(() => {
+    if (!chatParam) return
+    setChatOpen(true)
+    void navigate({ to: '/projects/$projectId', params: { projectId }, search: (s) => ({ ...s, chat: undefined }), replace: true })
+  }, [chatParam, navigate, projectId])
   const [focus, setFocus] = useState<Focus | null>(null)
   const [building, setBuilding] = useState(false)
-  const [working, setWorking] = useState(false)
+  const [working, setWorking] = useState(!!prompt || files.length > 0)
   const [sketch, setSketch] = useState<AppSketch | null>(null)
   const chat = useResizable(
     layout.chatWidth, CHAT_WIDTH.min, CHAT_WIDTH.max, 'right',
@@ -112,12 +123,12 @@ function Builder() {
   return (
     <div className="h-screen flex bg-ink text-fg antialiased">
       <Sidebar user={shell.user} workspaces={shell.workspaces} credits={shell.credits} projects={shell.projects} folders={shell.folders}
-        used={shell.projects.length} limit={shell.limit} active="projects" onProject projectId={projectId} />
+        used={shell.projects.length} limit={shell.limit} active="projects" onProject projectId={projectId} appId={appId} chatOpen={chatOpen} />
 
       {/* One card and two rails. The sidebar and the chat are chrome and sit on the page ground;
           the workspace is the thing being built, so it is the only thing lifted into a card. */}
       <div className="flex-1 min-w-0 min-h-0 flex">
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col panel-card overflow-hidden m-2 sm:ml-0 lb-rise-slow">
+      <div className={`flex-1 min-w-0 min-h-0 flex flex-col panel-card overflow-hidden m-2 sm:ml-0 ${rise}`}>
       {/* `[&>*]:shrink-0`: the bar scrolls, so nothing in it should be squeezed — without it
           "Share" folds onto two lines before the row is willing to overflow. */}
       <header className="h-12 shrink-0 flex items-center px-3 gap-3 border-b border-edge bg-panel/40 overflow-x-auto max-sm:pl-12 [&>*]:shrink-0">
@@ -170,7 +181,7 @@ function Builder() {
       <aside className={`shrink-0 min-h-0 flex flex-col overflow-hidden py-2 ${chat.dragging ? '' : 'transition-[width] duration-200'}
                          ${chatOpen ? 'max-sm:fixed max-sm:inset-0 max-sm:z-50 max-sm:w-full! max-sm:py-0 max-sm:bg-ink' : 'max-sm:hidden'}`}
         style={{ width: chatOpen ? chat.width : 0 }}>
-        <div className={`h-full flex flex-col min-h-0 lb-rise-slow ${chatOpen ? 'max-sm:w-full!' : ''}`} style={{ width: chat.width }}>
+        <div className={`h-full flex flex-col min-h-0 ${rise} ${chatOpen ? 'max-sm:w-full!' : ''}`} style={{ width: chat.width }}>
         {/* The panel's own bar: it carries the control for this column, and gives the transcript a
             solid edge to scroll under instead of disappearing beneath a rounded border. */}
         <div className="h-12 shrink-0 flex items-center justify-between pl-3.5 pr-2 bg-ink">
@@ -181,7 +192,7 @@ function Builder() {
           </button>
         </div>
         <div className="flex-1 min-h-0">
-        <AgentsTab state={state} appId={appId} initialPrompt={prompt} initialFiles={files}
+        <AgentsTab state={state} appId={appId} initialPrompt={prompt} initialFiles={files} initialSince={since}
           onPreview={setPreviewUrl} onAppChanged={() => setPreviewNonce((n) => n + 1)}
           onFocus={(pane, file) => setFocus({ pane, file, n: Date.now() })}
           onBuilding={setBuilding} onWorking={setWorking} onSketch={setSketch} />

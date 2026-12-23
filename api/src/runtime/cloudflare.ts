@@ -32,6 +32,9 @@ export type ProjectDbStub = {
 }
 export type JobQueue = { send(body: unknown, opts?: { delaySeconds?: number }): Promise<void> }
 
+/** Cloudflare Workflows, as far as starting a run goes. Creating an id that exists throws. */
+export type JobWorkflow = { create(opts: { id: string; params: { jobId: string } }): Promise<unknown> }
+
 export type CloudflareBindings = {
   PlatformDb?: PlatformNamespace
   ProjectDb?: Namespace<ProjectDbStub>
@@ -39,7 +42,9 @@ export type CloudflareBindings = {
   EventsHub?: Namespace<EventsHubStub>
   /** The web app's static files (packaged templates live there too). */
   ASSETS?: { fetch(request: Request): Promise<Response> }
-  /** Kicks the job consumer: `{ jobId }`, or `{ task }` for maintenance. */
+  /** Runs each job in an instance of its own, named after the job (app/src/worker.ts). */
+  JOB_RUNS?: JobWorkflow
+  /** Delayed reminders to look at the scheduled tasks: `{ task: 'due' }`. */
   JOBS?: JobQueue
 }
 

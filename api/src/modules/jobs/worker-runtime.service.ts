@@ -33,15 +33,17 @@ const CANCEL_POLL_MS = 2_000
 /** How often a running job says it is alive. Well inside HEARTBEAT_TIMEOUT_MS. */
 const HEARTBEAT_MS = 10_000
 
-/** A Queue message: run a job, or look at the scheduled tasks that have come due. */
+/** A Queue message: look at the scheduled tasks that have come due. Jobs were sent this way too, and
+ *  one sent before the change to Workflows still runs. */
 export type JobMessage = { jobId: string } | { task: 'due' }
 
 /**
  * Executes jobs (agent turns and app operations) and the platform's periodic maintenance.
  *
  * Locally (development, tests) it is part of the one server process: deliveries arrive as
- * calls from JobQueueService and maintenance runs on timers. On Cloudflare there are no timers:
- * the Worker hands it Queue messages (`handle`) and Cron Trigger ticks (`tick`).
+ * calls from JobQueueService and maintenance runs on timers. On Cloudflare there are no timers: a
+ * Workflow instance runs each job (`runJob`), and the Worker hands it Queue messages (`handle`) and
+ * Cron Trigger ticks (`tick`).
  */
 @Injectable()
 export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown {
@@ -81,7 +83,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
   ) {}
 
   async onModuleInit() {
-    // On Cloudflare the Worker drives everything through `handle` and `tick`.
+    // On Cloudflare the Worker drives everything through `runJob`, `handle` and `tick`.
     if (this.cf?.JOBS) return
     this.queues.onDeliver((jobId) => this.deliver(jobId))
     const every = (ms: number, fn: () => Promise<unknown>, name: string) => {
@@ -120,13 +122,22 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
     }
   }
 
-  /** A Queue message (Cloudflare). Resolves when the job is done; a throw lets the Queue retry. */
+  /** A Queue message (Cloudflare). A throw lets the Queue retry. */
   async handle(message: JobMessage) {
     if ('task' in message) return this.runDue()
-    try { await this.execute(message.jobId) } catch (error) {
-      // The job is already settled (failed/interrupted) in the database; a redelivery could only
-      // interrupt it again, so the message is not retried.
-      this.log.error(`job ${message.jobId} failed: ${error instanceof Error ? error.message : String(error)}`)
+    return this.runJob(message.jobId)
+  }
+
+  /**
+   * One job, from claiming it to its end (Cloudflare). Resolves when the job is settled, whichever way
+   * it went; throws only when it was never started, so that whoever called can try again.
+   */
+  async runJob(jobId: string) {
+    try { await this.execute(jobId) } catch (error) {
+      this.log.error(`job ${jobId} failed: ${error instanceof Error ? error.message : String(error)}`)
+      // Once claimed, a job is settled in the database, and running it again could only interrupt it.
+      // Still queued, nothing has happened yet and nobody else will come for it.
+      if ((await this.jobs.get(jobId))?.status === 'queued') throw error
     }
   }
 

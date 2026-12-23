@@ -53,7 +53,7 @@ export function WorkspaceSwitcher({ workspace, workspaces, open, onProject }: {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger disabled={busy} render={<button title={open ? undefined : name} aria-label={t('workspace.switch', 'Workspace: {name}').replace('{name}', name)}
-        className={`h-11 flex items-center rounded-lg transition-colors cursor-pointer text-left overflow-hidden whitespace-nowrap disabled:opacity-60 ${open ? 'w-full gap-2.5 px-2 hover:bg-panel-2' : 'w-10 mx-auto justify-center hover:bg-panel-2'}`} />}>
+        className={`h-11 flex items-center rounded-[10px] transition-colors cursor-pointer text-left overflow-hidden whitespace-nowrap disabled:opacity-60 hover:bg-fg/5 data-popup-open:bg-fg/5 ${open ? 'w-full gap-2 pl-1.5 pr-2' : 'w-10 mx-auto justify-center'}`} />}>
         <Badge name={name} size="lg" />
         <span className={`flex-1 min-w-0 ${open ? '' : 'hidden'}`}>
           <span className="block text-[13px] font-medium truncate leading-tight">{name}</span>

@@ -9,7 +9,7 @@ development runs the same code against SQLite files (see the end of this page).
 |---|---|---|
 | Web app + API + jobs | `lovbase` Worker (`app/wrangler.jsonc`) | `bun run dev` (Vite dev server) |
 | Lovbase's database, project databases | SQLite Durable Objects in the sandbox Worker (`DATA=cloudflare`) | SQLite files under `.data/` (`DATA=local`) |
-| Job delivery, maintenance | Cloudflare Queue `lovbase-jobs`, Cron Triggers | In-process calls and timers |
+| Jobs, maintenance | Cloudflare Workflow and Queue `lovbase-jobs`, Cron Triggers | In-process calls and timers |
 | Run recordings, browser events | `RunStream` / `EventsHub` Durable Objects | Memory |
 | Attachments | Cloudflare R2 | MinIO (`docker-compose.yml`), optional |
 | Sandbox | `lovbase-sandbox` Worker + Containers | `bun run runner` (Docker) or `wrangler dev` |
@@ -31,11 +31,12 @@ worker process. Production refuses to start with `DATA=local`.
   the app calls at `SANDBOX_URL`.
 - **`lovbase`** (`app/wrangler.jsonc`) — the web app (TanStack Start SSR + static assets) and the API
   (`api/src/worker-entry.ts`) in one Worker, built by `vite build` with `@cloudflare/vite-plugin`. It
-  binds the four Durable Objects above by `script_name: "lovbase-sandbox"`, produces and consumes the
-  Queue `lovbase-jobs` (binding `JOBS`), and runs maintenance on Cron Triggers. Its `placement`
-  region (`aws:us-west-2`) runs requests next to the Durable Objects rather than next to each visitor;
-  static assets are still served near the visitor. The `cf-placement` response header says where a
-  request ran: `remote-…` is right, `local-…` is not.
+  binds the four Durable Objects above by `script_name: "lovbase-sandbox"`, runs jobs in the
+  Workflow `lovbase-jobs` (binding `JOB_RUNS`), uses the Queue of the same name for reminders (binding
+  `JOBS`), and runs maintenance on Cron Triggers. Its `placement` region (`aws:us-west-2`) runs requests
+  next to the Durable Objects rather than next to each visitor; static assets are still served near the
+  visitor. The `cf-placement` response header says where a request ran: `remote-…` is right, `local-…`
+  is not.
 
 The flags `nodejs_compat` and `nodejs_compat_populate_process_env` are set on the app Worker, so its
 vars and secrets arrive as `process.env` — the API reads its configuration exactly as it does in Node.
@@ -63,8 +64,9 @@ cd app
 bunx wrangler queues create lovbase-jobs
 ```
 
-The app Worker is both producer and consumer. A message only says "go and claim job X" (or "look
-at the scheduled tasks that are due"); the job row in the platform database is the source of truth.
+The app Worker is both producer and consumer. A message only says "look at the scheduled tasks that
+are due". Jobs themselves run in the Workflow `lovbase-jobs`, one instance per job, which `wrangler
+deploy` creates; the job row in the platform database is the source of truth.
 See [QUEUE-SCHEDULING.md](QUEUE-SCHEDULING.md).
 
 ### Secrets
@@ -113,7 +115,7 @@ Secrets persist across deploys.
 | `FREE_MONTHLY_BUDGET_USD` | Provider and container spend allowed across all free accounts per UTC month; default `50`. Past it free work pauses until next month. |
 
 `TURN_WORKER_CONCURRENCY` only applies to local development, where jobs run in the dev server; on
-Cloudflare, concurrency is the queue consumer's `max_concurrency` in `app/wrangler.jsonc`.
+Cloudflare every job starts at once, and `SANDBOX_SLOT_COUNT` is what limits them.
 `MAX_ACTIVE_BUILDS` is read but no longer enforced; `SANDBOX_SLOT_COUNT` replaced it.
 
 `BETTER_AUTH_SECRET` and `SANDBOX_INTERNAL_TOKEN` have development defaults so `bun run dev`

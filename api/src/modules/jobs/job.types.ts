@@ -46,6 +46,18 @@ export type JobRow = {
   updated_at: Date
 }
 
+/** Why a task failed, as far as the user can act on it. The raw error stays on the server. */
+export type NoticeReason = 'credits' | 'computer_offline' | 'computer_lost' | 'computer_timeout' | 'no_model' | 'interrupted'
+
+export type JobNotice = {
+  id: string; projectId: string; appId: string; appName: string; projectName: string
+  kind: 'completed' | 'failed'
+  /** Absent for a chat turn. */
+  operation: TurnJobInput['operation'] | null
+  reason: NoticeReason | null
+  finishedAt: string
+}
+
 export type JobState = {
   id: string
   runId: string

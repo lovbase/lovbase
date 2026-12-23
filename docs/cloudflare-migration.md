@@ -12,8 +12,8 @@
 - `lovbase-sandbox`(`sandbox/wrangler.jsonc`):Sandbox 容器、`ProjectDb`、`PlatformDb`、`RunStream`、
   `EventsHub` 这几个 Durable Object,以及用户内容域名上的预览和已发布应用。
 - `lovbase`(`app/wrangler.jsonc`):TanStack Start(SSR + 静态资源)和 Hono API 在同一个 Worker 里,
-  用 `@cloudflare/vite-plugin` 构建;按 `script_name` 绑定上面的 Durable Object,生产并消费
-  Queue `lovbase-jobs`,用 Cron Trigger 跑周期维护,用 `placement` 固定在靠近数据的区域。
+  用 `@cloudflare/vite-plugin` 构建;按 `script_name` 绑定上面的 Durable Object,在 Workflow
+  `lovbase-jobs` 里执行任务,用 Cron Trigger 跑周期维护,用 `placement` 固定在靠近数据的区域。
 
 | 原来 | 现在 |
 |---|---|
@@ -21,7 +21,7 @@
 | Postgres `public.lb_*` 和 Better Auth 表 | `PlatformDb` Durable Object(一个 SQLite),`pg` 形状的外观层;本地为 `DATA_DIR/platform.sqlite` |
 | Postgres `p_<id>` schema + role | `ProjectDb` Durable Object,每个项目一个 SQLite;本地为 `DATA_DIR/projects/<id>.sqlite` |
 | `FOR UPDATE` / advisory lock | 平台数据库一次只运行一个事务;需要跨网络调用保持串行的地方用租约行 |
-| BullMQ + Railway Worker | `lb_jobs` 为队列,Cloudflare Queue 只负责提醒;任务在 `lovbase` Worker 的 Queue consumer 里执行;本地在同一进程内执行 |
+| BullMQ + Railway Worker | `lb_jobs` 为队列,每个任务由 `lovbase` Worker 的一个 Workflow 实例执行;本地在同一进程内执行 |
 | Redis 沙箱槽位租约 | 平台数据库里的 `lb_sandbox_*` 表 |
 | Redis 延迟任务(容器释放) | `lb_scheduled` 表 + 带延迟的 Queue 消息 / Cron Trigger |
 | Redis Stream `lb:run:*:chunks` | 每个 run 一个 `RunStream` Durable Object(RPC 读写,闹钟到期清理);本地在内存 |
@@ -34,8 +34,9 @@
 
 - **平台表没有放进 D1,而是 `PlatformDb` Durable Object。** 平台服务需要"读、判断、写"跨多次调用的交互式
   事务,D1 不提供。`Account` DO 也没有做:单个平台数据库一次一个事务已经给出了串行化。
-- **turn 不在 Durable Object / Workflow 里执行,** 而是在 `lovbase` Worker 的 Queue consumer 里,每条消息一次
-  调用。消息只携带 `jobId`,`lb_jobs` 仍是事实来源;丢失的提醒由周期 reconcile 补投,失联的执行者由心跳超时结算。
+- **turn 在 Workflow 里只占一个步骤,** 每个任务一个实例,只携带 `jobId`,`lb_jobs` 仍是事实来源;没启动成功的
+  由周期 reconcile 补投,失联的执行者由心跳超时结算。最初在 Queue consumer 里执行,但 Queues 在处理一批消息期间
+  不会增加 consumer,几分钟的任务会让后来的任务一直等着。
 - **没有 `SandboxSlots` DO,** 槽位和租约是平台数据库里的表。
 - **仍是两个 Worker,`SANDBOX_URL` 这一跳保留,** 用于驱动容器;数据库和运行时对象则由 `lovbase` Worker
   按 `script_name` 直接绑定。

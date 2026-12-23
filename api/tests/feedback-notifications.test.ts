@@ -111,6 +111,25 @@ test('ordinary chat and cancellation stay quiet; build and failure outcomes prod
   expect(notices.find(row=>row.id===build)?.kind).toBe('completed')
 })
 
+test('failure notices say what was running and why it stopped, never the raw error', async () => {
+  const cases = [
+    [{ operation: 'publish' }, 'failed', 'secret stack trace', { operation: 'publish', reason: null }],
+    [{}, 'interrupted', 'Worker lock was lost', { operation: null, reason: 'interrupted' }],
+    [{}, 'failed', 'Error: computer_offline', { operation: null, reason: 'computer_offline' }],
+    [{}, 'failed', 'No model configured', { operation: null, reason: 'no_model' }],
+  ] as const
+  for (const [input, status, error, expected] of cases) {
+    const id = await job(input)
+    await jobs.finish(id, status, error)
+    const notice = (await jobs.notifications('owner')).find(row => row.id === id)!
+    expect(notice).toMatchObject(expected)
+    expect(JSON.stringify(notice)).not.toContain(error)
+  }
+  const credits = await job()
+  await jobs.finish(credits, 'interrupted', 'out_of_credits', { terminationReason: 'out_of_credits' })
+  expect((await jobs.notifications('owner')).find(row => row.id === credits)?.reason).toBe('credits')
+})
+
 test('reading all notifications includes older pages, isolates users and leaves future results unread', async () => {
   const ids: string[] = []
   for (let i = 0; i < 25; i++) {
