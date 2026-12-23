@@ -27,6 +27,13 @@ jobs:
       # exist (and carry any new migration) before the app that uses them goes out.
       - name: Deploy sandbox Worker
         run: bun run --cwd sandbox deploy
+      # For the "Star" button. Optional: without it the button just has no number.
+      - name: Count GitHub stars
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stars=$(gh api "repos/$GITHUB_REPOSITORY" --jq .stargazers_count) || stars=
+          echo "VITE_GITHUB_STARS=$stars" >> "$GITHUB_ENV"
       - name: Deploy app Worker
         run: bun run --cwd app deploy
         env:

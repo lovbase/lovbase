@@ -100,6 +100,7 @@ export type LovbaseEvent =
   | 'upgrade_clicked'
   | 'out_of_credits'
   | 'locale_switched'
+  | 'github_clicked'
   | 'billing_option_clicked'
   | 'billing_checkout_created'
   | 'billing_checkout_error'

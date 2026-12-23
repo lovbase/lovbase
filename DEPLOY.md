@@ -121,7 +121,7 @@ needs no setup. Those defaults are in a public repository, so in production the 
 start if any of them is still the default, naming all of them at once rather than one per failed
 boot.
 
-`VITE_POSTHOG_KEY`, `VITE_POSTHOG_HOST` and `VITE_GITHUB_URL` are not secrets: `vite build` inlines
+`VITE_POSTHOG_KEY`, `VITE_POSTHOG_HOST` and `VITE_GITHUB_URL` (default: this repository) are not secrets: `vite build` inlines
 them into the browser bundle, so they must be in the environment of the build (the deploy job reads
 them from repository variables). Analytics is off entirely without `VITE_POSTHOG_KEY`.
 

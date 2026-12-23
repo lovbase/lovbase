@@ -7,6 +7,7 @@ import { HeroVisual } from './HeroVisual'
 import { HeroPrompt } from './HeroPrompt'
 import { TemplatesShowcase } from './TemplatesShowcase'
 import { BillingToggle, PlanCards, type Billing } from './PricingCards'
+import { GitHubLink } from '../GitHubLink'
 import { TeamsShowcase } from './TeamsShowcase'
 import { Container, MarketingFooter, MarketingHeader } from './MarketingChrome'
 
@@ -124,6 +125,7 @@ export function Landing() {
             className="inline-flex items-center gap-2 mt-10 h-12 px-6 rounded-full bg-fg text-panel text-[15px] font-medium hover:opacity-85 transition-opacity">
             {t('cta.startFree', 'Start free')} <ArrowRight className="size-4" />
           </Link>
+          <div className="mt-6"><GitHubLink from="landing_cta" className="text-[14px]" /></div>
         </Container>
       </section>
 

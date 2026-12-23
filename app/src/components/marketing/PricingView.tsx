@@ -3,14 +3,13 @@ import { useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect } from 'react'
 import { Check, ChevronDown, Minus } from 'lucide-react'
 import { installPricingBackGuard, pageMemory } from '../../lib/page-navigation'
+import { GITHUB_URL } from '../../lib/github'
 import { CREDIT_PACKS, FREE_WELCOME_CREDITS, PLANS, PLAN_IDS, type Plan } from '@lovbase/core/plans'
 import { TIERS, type Tier } from '@lovbase/core/billing'
 import { useT } from '../../lib/i18n'
 import { BillingToggle, PlanCards, fmtCount, fmtStorage, yearlySavingPct, type Billing, type Viewer } from './PricingCards'
 import {
   Container,
-  GITHUB_URL,
-  hasGithub,
   MarketingFooter,
   MarketingHeader,
   PrimaryLink,
@@ -367,17 +366,14 @@ export function PricingView({
               />
               <p className="text-[13px] text-fg-dim mt-5">
                 {t('pricing.faq.more.before', 'Anything else?')}{' '}
-                {hasGithub && (
-                  <a
-                    href={GITHUB_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-fg-mid hover:text-fg underline underline-offset-4 decoration-edge-strong"
-                  >
-                    GitHub
-                  </a>
-                )}{' '}
-                {t('pricing.faq.more.after', 'Open an issue.')}
+                <a
+                  href={`${GITHUB_URL}/issues`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-fg-mid hover:text-fg underline underline-offset-4 decoration-edge-strong"
+                >
+                  {t('pricing.faq.more.after', 'Ask on GitHub.')}
+                </a>
               </p>
             </div>
             <div className="rounded-2xl border border-edge bg-panel divide-y divide-edge overflow-hidden">
