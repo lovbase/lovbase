@@ -183,7 +183,7 @@ function Admin() {
           <section className="rounded-xl border border-edge overflow-hidden">
             <div className="px-5 py-3 border-b border-edge flex items-baseline justify-between">
               <h2 className="text-[14px] font-medium">{t('admin.stat.users', 'Users')}</h2>
-              <span className="text-[12px] text-fg-dim">{PLAN_IDS.map((p) => `${PLANS[p].name} ${t('account.creditsN', '{n} credits').replace('{n}', String(PLANS[p].credits))} / ${t('account.projectsN', '{n} projects').replace('{n}', String(PLANS[p].projects))}`).join(' · ')}</span>
+              <span className="text-[12px] text-fg-dim">{PLAN_IDS.map((p) => `${PLANS[p].name} ${t('account.creditsN', '{n} credits').replace('{n}', String(PLANS[p].credits))} / ${PLANS[p].projects === null ? t('account.projectsAny', 'unlimited projects') : t('account.projectsN', '{n} projects').replace('{n}', String(PLANS[p].projects))}`).join(' · ')}</span>
             </div>
             {/* A console table has more columns than a phone has millimetres; it scrolls sideways
                 inside its own card rather than squeezing every cell into two characters. */}
@@ -236,7 +236,7 @@ function Admin() {
                           <div className="flex flex-wrap gap-x-6 gap-y-1">
                             {rows.map((r, i) => (
                               <span key={i} className="text-[12.5px] text-fg-mid tabular-nums">
-                                {r.day} · {r.kind === 'build_app' ? t('account.kind.build', 'Interface builds') : r.kind === 'data_api' ? t('account.kind.dataApi', 'App traffic') : r.kind === 'composio' ? t('account.kind.composio', 'Composio usage') : t('account.kind.chat', 'Chat')} {t('account.turns', '{n} turns').replace('{n}', String(r.turns))} · {t('account.creditsN', '{n} credits').replace('{n}', String(r.credits))}
+                                {r.day} · {r.kind === 'build_app' ? t('account.kind.build', 'Interface builds') : r.kind === 'data_api' ? t('account.kind.dataApi', 'App traffic') : r.kind === 'storage' ? t('account.kind.storage', 'Extra storage') : r.kind === 'composio' ? t('account.kind.composio', 'Composio usage') : t('account.kind.chat', 'Chat')} {t('account.turns', '{n} turns').replace('{n}', String(r.turns))} · {t('account.creditsN', '{n} credits').replace('{n}', String(r.credits))}
                               </span>
                             ))}
                           </div>

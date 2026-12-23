@@ -1,6 +1,6 @@
 import { createIsomorphicFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
-import { PLANS } from '@lovbase/core/plans'
+import { OFFERED_PLANS, PLANS } from '@lovbase/core/plans'
 import { teamKinds, type TeamKind } from '@lovbase/core/teams'
 import { listedTemplates, type Template } from '@lovbase/core/templates'
 import type { Locale } from './i18n'
@@ -30,11 +30,11 @@ const COPY: Record<SeoPage, Record<Locale, SeoCopy>> = {
     en: {
       title: `Pricing: free, or $${PLANS.pro.price} a month for the whole team · Lovbase`,
       description:
-        `Build apps for your small team from $0. Pro is $${PLANS.pro.price} a month with no per-seat fees, and top-ups need no subscription: one credit is one cent.`,
+        `Build apps for your small team from $0. Pro is $${PLANS.pro.price} a month with no per-seat fees and no limit on projects or apps. Past what is included, pay for what you use.`,
     },
     zh: {
       title: `价格：免费开始，Pro 每月 $${PLANS.pro.price}，整个团队可用 · Lovbase`,
-      description: `小团队 $0 起步，Pro 每月 $${PLANS.pro.price}，不按人头收费。不订阅也能单独充值，1 额度就是 1 美分。`,
+      description: `小团队 $0 起步，Pro 每月 $${PLANS.pro.price}，不按人头收费，项目和应用数量不限。超出包含的部分，用多少付多少。`,
     },
   },
   templates: {
@@ -152,7 +152,7 @@ function siteGraph({ locale, urlLocale, origin }: GraphContext) {
       url,
       description: COPY.home[locale].description,
       // Straight from the plan table, so a price change cannot leave a stale one in search results.
-      offers: Object.values(PLANS).map((plan) => ({ '@type': 'Offer', name: plan.name, price: String(plan.price), priceCurrency: 'USD' })),
+      offers: OFFERED_PLANS.map((id) => PLANS[id]).map((plan) => ({ '@type': 'Offer', name: plan.name, price: String(plan.price), priceCurrency: 'USD' })),
     },
   ]
 }

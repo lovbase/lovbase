@@ -209,7 +209,7 @@ static-site publishing, and having to set up wildcard subdomains yourself.
 
 ### Payments (optional)
 
-Pro subscriptions and credit packs use Stripe Checkout; Business keeps its contact flow. See “Credits and plans” below for configuration and local sandbox testing.
+Pro subscriptions and credit packs use Stripe Checkout. See “Credits and plans” below for configuration and local sandbox testing.
 
 ## Structure
 
@@ -279,9 +279,9 @@ from /admin. Plans, prices, credits and caps are defined exactly once, in `core/
 
 One credit is one US cent. Pro costs $9/month or $96/year. Both grant 600 credits each month; annual billing does not grant a full year of credits upfront.
 Credit packs are 1,000/$10, 2,500/$25 and 10,000/$100, open to every plan including Free, and stored in a wallet that does not reset with the subscription period.
-Business remains contact-only. Pro and pack purchases show an unavailable state when payments are not configured.
+Business is no longer offered; accounts granted it by hand keep it. Pro and pack purchases show an unavailable state when payments are not configured.
 
-Free provides 2 projects, 200 MB account storage and 1 published app; Pro provides 25 projects, 5 GB and 25 published apps.
+Free provides 10 projects, 200 MB account storage and 1 published app. Pro has no limit on projects or published apps and includes 5 GB; storage and app traffic past the included amounts are paid for in credits.
 Pro also includes BYOK, custom publish subdomains, full database (SQLite SQL dump) and source export, and priority generation.
 Expiry preserves existing projects, data and published pages while restricting growth and exclusive capabilities.
 See [Free/Pro operations and validation](docs/free-pro-entitlements.md) for storage accounting, migration, configuration and tests.

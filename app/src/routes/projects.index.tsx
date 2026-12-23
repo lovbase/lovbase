@@ -82,7 +82,7 @@ function Projects() {
           <div className="flex items-end justify-between mb-6">
             <div>
               <h1 className="font-display text-[24px] font-semibold flex items-center gap-2">{folderName && <Folder className="size-5 text-fg-dim" />}{title}</h1>
-              <p className="text-fg-dim text-[13px] mt-1 tabular-nums">{shown.length} {t('nav.projectsUnit', 'projects')} · {projects.length} / {limit}</p>
+              <p className="text-fg-dim text-[13px] mt-1 tabular-nums">{shown.length} {t('nav.projectsUnit', 'projects')}{limit !== null && ` · ${projects.length} / ${limit}`}</p>
             </div>
             <button onClick={add} disabled={busy}
               className="flex items-center gap-1.5 px-3.5 py-2 bg-accent text-on-accent rounded-lg text-[13px] font-medium hover:bg-accent-soft disabled:opacity-50 transition-colors cursor-pointer">

@@ -1,5 +1,6 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, test, expect } from 'bun:test'
+import { PLANS } from '@lovbase/core/plans'
 import { localPool } from '@lovbase/core/platformdb/local'
 import { randomUUID } from 'node:crypto'
 import { writeFile, unlink, rm } from 'node:fs/promises'
@@ -70,10 +71,11 @@ describe('account entitlements on the platform database', () => {
     await db.onApplicationShutdown?.()
     await rm(cfg.env.DATA_DIR, { recursive: true, force: true })
   }, 30000)
-  test('expired Pro cannot create a third project or obtain exclusive capabilities', async () => {
+  test('expired Pro is held to the Free project limit and cannot obtain exclusive capabilities', async () => {
     const ctx = await fixture()
-    const p = await projects.create(ctx.user.id)
-    ids.push(p.id)
+    // Pro has no project limit, so an account can hold more than Free allows when it lapses.
+    const held = PLANS.free.projects! + 1
+    while ((await projects.listFor(ctx.user.id)).length < held) ids.push((await projects.create(ctx.user.id)).id)
     await pool.query(
       `UPDATE "user" SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`,
       [ctx.user.id, new Date(Date.now() - 1000).toISOString()],
@@ -81,7 +83,7 @@ describe('account entitlements on the platform database', () => {
     await expect(projects.create(ctx.user.id)).rejects.toThrow('Project limit')
     await expect(exports.sql(ctx)).rejects.toThrow('Pro')
     expect((await limits.usage(ctx.user.id)).plan).toBe('free')
-    expect((await projects.listFor(ctx.user.id)).length).toBe(2)
+    expect((await projects.listFor(ctx.user.id)).length).toBe(held)
   })
   test('account-wide concurrent reservations cannot spend the same capacity twice', async () => {
     const ctx = await fixture('free'),

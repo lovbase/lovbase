@@ -1,5 +1,6 @@
 import 'reflect-metadata'
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
+import { PLANS } from '@lovbase/core/plans'
 import { localPool } from '@lovbase/core/platformdb/local'
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
@@ -114,8 +115,7 @@ describe('3D template on the platform database + per-project SQLite', () => {
 
   test('expired Pro uses Free project limits when copying the template', async () => {
     const { id, userId } = await fixture()
-    const second = await projects.create(userId)
-    ids.add(second.id)
+    for (let n = 1; n < PLANS.free.projects!; n++) ids.add((await projects.create(userId)).id)
     await pool.query(`UPDATE "user" SET stripe_subscription_id='sub_expired',stripe_paid_until=$2 WHERE id=$1`, [userId, new Date(Date.now() - 1000).toISOString()])
     await expect(
       templates.create(userId, { templateId: 'product-3d', version: 1, name: 'Over limit', locale: 'zh', requestId: randomUUID() }),

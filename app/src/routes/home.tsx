@@ -3,7 +3,6 @@ import { CheckoutNotice } from '../components/CheckoutNotice'
 import { useEffect, useState } from 'react'
 import { createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
-import { PLANS } from '@lovbase/core/plans'
 import { templatesFor, type TeamId } from '@lovbase/core/teams'
 import { getProjects, newProject, saveTeam } from '../functions'
 import { TemplatesGallery } from '../components/TemplatesGallery'
@@ -116,7 +115,7 @@ function AppHomeBody({ user, projects, folders, limit, credits, tiers, team }: A
 
           {limitHit && (
             <div className="w-full max-w-[42rem] mt-4 flex items-center gap-4 text-left border border-accent/30 bg-accent/5 rounded-2xl px-4 py-3">
-              <p className="text-[13px] text-fg-mid flex-1">{t('home.limit.hint', 'Your plan allows {limit} projects. Pro includes {pro}.').replace('{limit}', String(limit)).replace('{pro}', String(PLANS.pro.projects))}</p>
+              <p className="text-[13px] text-fg-mid flex-1">{t('home.limit.hint', 'Your plan allows {limit} projects. Pro has no limit.').replace('{limit}', String(limit))}</p>
               <UpgradeButton plan={user.plan} source="home" className="px-3.5 py-1.5 bg-accent text-on-accent rounded-lg text-[12.5px] font-medium cursor-pointer shrink-0" />
             </div>
           )}

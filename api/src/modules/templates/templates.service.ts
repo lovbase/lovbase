@@ -73,7 +73,8 @@ export class TemplatesService {
       const account = await c.query('SELECT * FROM "user" WHERE id=$1', [userId])
       if (!account.rows[0]) throw new NotFound('Account not found')
       const count = await c.query('SELECT count(*) AS n FROM lb_projects WHERE owner_id=$1', [userId])
-      if (count.rows[0].n >= planOf(effectivePlan(account.rows[0])).projects)
+      const cap = planOf(effectivePlan(account.rows[0])).projects
+      if (cap !== null && count.rows[0].n >= cap)
         throw new PlanLimit('Project limit reached')
       await this.limits.lock(c, userId)
       await this.limits.assertAccount(userId, c)

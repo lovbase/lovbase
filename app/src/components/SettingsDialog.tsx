@@ -4,6 +4,7 @@ import { useServerFn } from '@tanstack/react-start'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { Cpu, CreditCard, Link2, SlidersHorizontal, User, Users, X } from 'lucide-react'
 import { accountStorage, billingPortal, buyCredits, getSettings, myCredits } from '../functions'
+import { USAGE_PRICES } from '@lovbase/core/billing'
 import { CREDIT_PACKS, planOf, type CreditPack } from '@lovbase/core/plans'
 import { Button } from '@/components/ui/button'
 import { useT } from '../lib/i18n'
@@ -21,7 +22,7 @@ import { UpgradeButton } from './UpgradeButton'
 import { ByokSettings } from './ByokSettings'
 import { TeamPanel } from './TeamSettings'
 import { Group, Item } from './settings-rows'
-import { fmtCount } from './marketing/PricingCards'
+import { fmtCount, fmtStorage } from './marketing/PricingCards'
 
 export const SETTINGS_TABS = ['account', 'team', 'preferences', 'billing', 'model', 'integrations'] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
@@ -48,7 +49,7 @@ type Data = {
 }
 
 /** Mounted once, in the sidebar, so every signed-in page can open it. */
-export function SettingsDialog({ used, limit }: { used: number; limit: number }) {
+export function SettingsDialog({ used, limit }: { used: number; limit: number | null }) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<SettingsTab>('account')
@@ -124,7 +125,7 @@ export function SettingsDialog({ used, limit }: { used: number; limit: number })
   )
 }
 
-function AccountPanel({ data, used, limit }: { data: Data; used: number; limit: number }) {
+function AccountPanel({ data, used, limit }: { data: Data; used: number; limit: number | null }) {
   const t = useT()
   const user = data.llm.user
   return (
@@ -136,7 +137,7 @@ function AccountPanel({ data, used, limit }: { data: Data; used: number; limit: 
       </Group>
       <Group title={t('settings.workspace', 'Workspace')}>
         <Item title={t('account.plan', 'Plan')}>{planOf(user.plan).name}</Item>
-        <Item title={t('account.projectQuota', 'Project quota')}><span className="tabular-nums">{used} / {limit}</span></Item>
+        <Item title={limit === null ? t('nav.projects', 'Projects') : t('account.projectQuota', 'Project quota')}><span className="tabular-nums">{limit === null ? used : `${used} / ${limit}`}</span></Item>
         <Item title={t('account.model', 'Current model')}><span className="font-mono text-[13px]">{data.llm.effective || t('account.notConfigured', 'Not configured')}</span></Item>
       </Group>
     </>
@@ -212,7 +213,7 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => v
             <Link to="/pricing" onClick={close} className="text-[13px] text-fg-mid hover:text-fg">{t('account.comparePlans', 'Compare plans')}</Link>
             {billing.enabled && subscription.hasCustomer
               ? <Button variant="outline" size="sm" onClick={() => portal().then((r) => { location.href = r.url }).catch(fail)}>{t('account.manage', 'Manage subscription')}</Button>
-              : user.plan !== 'business' && <UpgradeButton plan={user.plan} source="settings" className="inline-flex items-center h-8 px-3.5 rounded-lg bg-accent text-on-accent text-[13px] font-medium">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton>}
+              : <UpgradeButton plan={user.plan} source="settings" className="inline-flex items-center h-8 px-3.5 rounded-lg bg-accent text-on-accent text-[13px] font-medium">{t('nav.upgradePlan', 'Upgrade plan')}</UpgradeButton>}
           </span>
         </Item>
         {['past_due', 'unpaid'].includes(subscription.status ?? '') && <p className="py-3 text-[13px] text-red-500">{t('billing.pastDue', 'Renewal payment failed. Update your payment method to continue.')}</p>}
@@ -229,7 +230,7 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => v
             {t('account.planLeft', 'Plan remaining')} {b.includedLeft} / {b.included}
             {b.bonus > 0 && <> · {t('account.wallet', 'Wallet')} {b.bonus}</>}
             {Object.entries(byKind).map(([k, v]) => (
-              <span key={k}> · {k === 'build_app' ? t('account.kind.build', 'Interface builds') : k === 'composio' ? t('account.kind.composio', 'Composio usage') : k === 'data_api' ? t('account.kind.dataApi', 'App traffic') : t('account.kind.chat', 'Chat')} {v.credits}</span>
+              <span key={k}> · {k === 'build_app' ? t('account.kind.build', 'Interface builds') : k === 'composio' ? t('account.kind.composio', 'Composio usage') : k === 'data_api' ? t('account.kind.dataApi', 'App traffic') : k === 'storage' ? t('account.kind.storage', 'Extra storage') : t('account.kind.chat', 'Chat')} {v.credits}</span>
             ))}
           </p>
           {b.debt > 0 && <output className="block text-[13px] text-amber-600 dark:text-amber-400">
@@ -261,6 +262,9 @@ function BillingPanel({ data, onChange, close }: { data: Data; onChange: () => v
         <div className="py-4 space-y-3">
           <p className="text-[14px] tabular-nums">{mb(data.storage.used)} MB <span className="text-fg-dim">/ {(data.storage.limit / 1024 / 1024).toFixed(0)} MB</span></p>
           <div className="h-1.5 rounded-full bg-panel-2 overflow-hidden"><div className="h-full bg-fg" style={{ width: `${Math.min(100, (data.storage.used / Math.max(1, data.storage.limit)) * 100)}%` }} /></div>
+          <p className="text-[13px] text-fg-dim">{user.plan === 'free'
+            ? t('storage.note.free', 'At the limit, new data is refused and nothing is deleted. Pro includes {n}.').replace('{n}', fmtStorage(planOf('pro').storageMb))
+            : t('storage.note.paid', 'Past the included amount you can keep adding data for ${price} per GB a month, taken from your credits. If credits run out, new data waits and nothing is deleted.').replace('{price}', USAGE_PRICES.storageGbMonth.toFixed(2))}</p>
         </div>
       </Group>
 
