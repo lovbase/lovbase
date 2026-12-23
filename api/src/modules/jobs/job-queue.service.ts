@@ -8,7 +8,8 @@ import { JobRepository } from './job.repository'
 // ── Delivering jobs ──
 // `lb_jobs` is the queue: a job row is the source of truth, and claiming it (an atomic status
 // change) is what makes one worker its only executor. Delivery is only a nudge to go and claim:
-// on Cloudflare a Queue message (`{ jobId }`), locally a call into this process's runtime. Jobs
+// on Cloudflare a Workflow instance named after the job, locally a call into this process's runtime.
+// Every job starts at once: nothing here waits for another job to end. Jobs
 // whose nudge was lost are found again by `reconcile`, and jobs whose executor died are found by
 // their heartbeat going quiet. Priority is applied where capacity is actually scarce — the sandbox
 // lease queue orders waiting jobs by plan and age (sandbox-lease.service.ts).
@@ -39,9 +40,11 @@ export class JobQueueService {
 
   async enqueue(jobId: string): Promise<boolean> {
     try {
-      // Nudge first, then record it: if the send fails the job stays unenqueued and `reconcile`
-      // sends it again. A nudge recorded twice is harmless — claiming the job is atomic.
-      if (this.cf?.JOBS) await this.cf.JOBS.send({ jobId })
+      // Nudge first, then record it: if it fails the job stays unenqueued and `reconcile` asks again.
+      // Asking twice is harmless: a job has one instance, and a second one is refused.
+      if (this.cf?.JOB_RUNS) await this.cf.JOB_RUNS.create({ id: jobId, params: { jobId } }).catch((error) => {
+        if (!/already[._ ]exists/i.test(error instanceof Error ? error.message : String(error))) throw error
+      })
       else this.kick?.(jobId)
       await this.jobs.markEnqueued(jobId)
       return true

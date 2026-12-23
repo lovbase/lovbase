@@ -16,14 +16,18 @@
 
 | | 本地开发(`DATA=local`) | Cloudflare(`lovbase` Worker) |
 |---|---|---|
-| 投递 | `JobQueueService` 直接调用本进程的 `WorkerRuntimeService` | 发一条 Queue 消息到 `lovbase-jobs`(绑定 `JOBS`) |
-| 执行 | 本进程内,最多 `TURN_WORKER_CONCURRENCY`(默认 20)个并发 | Queue consumer,每次调用一条消息;并发由 `app/wrangler.jsonc` 的 `max_concurrency` 决定 |
+| 投递 | `JobQueueService` 直接调用本进程的 `WorkerRuntimeService` | 启动一个 Workflow 实例(绑定 `JOB_RUNS`),实例 ID 就是任务 ID |
+| 执行 | 本进程内,最多 `TURN_WORKER_CONCURRENCY`(默认 20)个并发 | 每个任务一个实例(`app/src/worker.ts` 的 `JobRun`),立即启动,互不等待 |
 | 周期维护 | 进程内定时器 | Cron Trigger:`* * * * *`,调用 `tick(scheduledTime)`;存储盘点每 5 分钟一次 |
 | 延迟任务唤醒 | 进程内 `setTimeout` | 带 `delaySeconds` 的 Queue 消息 `{ task: 'due' }` |
 | 运行录制 / 浏览器事件 | 内存 | `RunStream` / `EventsHub` Durable Object |
 
-`WorkerRuntimeService.onModuleInit` 看到 `JOBS` 绑定就不启动任何定时器,一切由 Worker 的
-`queue()`(→ `handle`)和 `scheduled()`(→ `tick`)驱动;没有绑定时它注册为本进程的投递目标并启动定时器。
+`WorkerRuntimeService.onModuleInit` 看到 `JOBS` 绑定就不启动任何定时器,一切由
+Workflow 实例(→ `runJob`)、Worker 的 `queue()`(→ `handle`)和 `scheduled()`(→ `tick`)驱动;没有绑定时它注册为
+本进程的投递目标并启动定时器。
+
+任务不在 Queue consumer 里执行:Queues 只在处理完一批消息之后才考虑增加 consumer,处理期间不会。一轮对话要跑
+几分钟,后来的任务就可能一直等着它。Queue 现在只送"有延迟任务到期"这种短消息。
 
 ## 2. `lb_jobs` 是队列
 
@@ -51,8 +55,8 @@ starting / running / finalizing              -> cancelling -> cancelled
 ## 3. 提交与投递
 
 `createTurn` 在一个事务里保存对话、写 `lb_runs`(稳定的 `runId`)并插入 `lb_jobs`,提交后才调用
-`JobQueueService.enqueue(jobId)`:写 `enqueued_at`,然后发 Queue 消息 `{ jobId }`(Cloudflare)或直接
-交给本进程的运行时(本地)。
+`JobQueueService.enqueue(jobId)`:启动 Workflow 实例(Cloudflare)或直接交给本进程的运行时(本地),然后写
+`enqueued_at`。同一个任务 ID 只能有一个实例,重复启动会被拒绝并视为已投递。
 
 投递失败时任务仍以 `queued` 留在数据库里。`reconcile()`(本地每 5 秒,Cloudflare 每分钟)重新投递
 `status = 'queued' AND enqueued_at IS NULL` 的任务,并结算执行者已经死掉的任务(见第 4 节)。
@@ -62,7 +66,7 @@ starting / running / finalizing              -> cancelling -> cancelled
 `execute(jobId)`:
 
 1. **领取**:一条条件 `UPDATE`,只有 `queued / waiting_capacity` 且未请求取消的任务能变成 `starting`,
-   并写入 `worker_id`。领取失败说明是重复投递(Queue 重试、重复提醒)或执行者已失联,此时
+   并写入 `worker_id`。领取失败说明是重复投递(Workflow 重新执行这一步)或执行者已失联,此时
    `interruptRedelivery` 把仍处于执行状态、但属于别的执行者的任务标记为 `interrupted`——
    **永远不重放已开始任务的副作用**。
 2. **心跳**:每 10 秒写一次 `lb_job_heartbeats`。心跳超过 90 秒没更新的任务由 `reconcile` 结算为
@@ -78,9 +82,9 @@ starting / running / finalizing              -> cancelling -> cancelled
 取消:`requestCancel` 对排队中的任务直接写 `cancelled`;执行中的任务写 `cancel_requested_at` 并转为
 `cancelling`,执行者在下一次轮询时中断。已经开始执行的应用操作不能取消。
 
-Cloudflare 上一次 consumer 调用处理一条消息,`handle` 自己捕获任务失败(任务已在数据库里结算),
-所以失败的任务不会被 Queue 重试;只有调用本身中途消失时消息才会重投,而重投会在第 1 步被识别出来。
-单次 consumer 调用有 15 分钟的墙钟上限,超过它的任务会失去执行者,由心跳超时结算。
+Cloudflare 上一个 Workflow 实例只有一个步骤,执行 `runJob`。任务失败由 `runJob` 自己处理(已在数据库里结算),
+不会重试;只有任务还没被领取就出错(例如数据库连不上)时才抛出,由 Workflow 按指数退避重试,前后约半小时。
+如果执行中途消失、步骤被重新执行,会在第 1 步被识别出来。这一步的时限是 30 分钟。
 
 ## 5. 容器槽位与租约
 
@@ -169,12 +173,11 @@ RUN_CHUNKS_TTL_SECONDS=7200
 RUN_CHUNKS_MAX_BYTES=33554432
 ```
 
-Cloudflare 上的 Queue(`lovbase-jobs`,consumer 的 `max_batch_size`、`max_concurrency`、`max_retries`)和
-Cron Trigger 在 `app/wrangler.jsonc` 中配置;部署步骤见 [DEPLOY.md](DEPLOY.md)。
+Cloudflare 上的 Workflow(`lovbase-jobs`)、Queue(同名,只送到期提醒)和 Cron Trigger 在 `app/wrangler.jsonc` 中配置;部署步骤见 [DEPLOY.md](DEPLOY.md)。
 
 ## 9. 测试
 
-- `api/tests/job-recovery.test.ts`:心跳超时结算、重复投递不重放;
+- `api/tests/job-recovery.test.ts`:心跳超时结算、重复投递不重放、每个任务只启动一次;
 - `api/tests/sandbox-lease.test.ts`:槽位分配、优先级与年龄排序、warm 复用、generation、过期回收;
 - `api/tests/run-stream.test.ts`:录制、重放与过期。
 
