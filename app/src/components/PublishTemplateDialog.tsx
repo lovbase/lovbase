@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/input'
 import { useI18n, useT } from '../lib/i18n'
 import { useDialogs } from './Dialogs'
 import { track } from '../lib/posthog'
+import { Loading } from './ui/loading'
+import { Spinner } from './ui/spinner'
 
 type Draft = Awaited<ReturnType<typeof getTemplateDraft>>
 
@@ -136,7 +138,7 @@ export function PublishTemplateDialog({ projectId, appId, appName, open, onOpenC
                 <Button render={<Link to="/projects/$projectId" params={{ projectId }} onClick={() => onOpenChange(false)} />}>{t('tpl.publish.openProject', 'Open project')}</Button>
               </div>
             </div>
-          ) : !draft && !error ? <p className="mt-6 text-[13.5px] text-fg-dim">{t('common.loading', 'Loading…')}</p> : !sent && (
+          ) : !draft && !error ? <Loading className="py-20" /> : !sent && (
             <form onSubmit={send} className="mt-6 space-y-5">
               <label className="block">
                 <span className="block text-[13px] font-medium mb-2">{t('tpl.field.name', 'Name')}</span>
@@ -173,8 +175,8 @@ export function PublishTemplateDialog({ projectId, appId, appName, open, onOpenC
                       {coverUrl && <img src={coverUrl} alt="" className="w-full h-full object-cover object-top" />}
                     </div>
                     <div className="min-w-0">
-                      <label className={`inline-flex h-8 items-center px-3.5 rounded-full border border-edge text-[13px] text-fg-mid hover:text-fg ${coverBusy ? 'opacity-50' : 'cursor-pointer'}`}>
-                        {coverBusy ? t('common.loading', 'Loading…') : t('tpl.cover.change', 'Upload a cover')}
+                      <label className={`inline-flex h-8 items-center gap-1.5 px-3.5 rounded-full border border-edge text-[13px] text-fg-mid hover:text-fg ${coverBusy ? 'opacity-50' : 'cursor-pointer'}`}>
+                        {coverBusy && <Spinner className="size-3.5" />}{coverBusy ? t('common.loading', 'Loading…') : t('tpl.cover.change', 'Upload a cover')}
                         <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={coverBusy}
                           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void changeCover(f) }} />
                       </label>

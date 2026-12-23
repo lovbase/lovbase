@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useT } from '../lib/i18n'
 import { PROVIDERS, ProviderGrid, type ProviderId } from './model-providers'
+import { Spinner } from './ui/spinner'
 
 /**
  * Bring your own model. Paid plans only: on Free this shows what the feature is and points at
@@ -104,7 +105,7 @@ export function ByokSettings({ llm, onUpgrade, onChange, compact }: { llm: Await
           <div className="flex gap-2">
             <Input type="password" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setCatalog(null) }} aria-label="API key"
               placeholder={keyPlaceholder} className="font-mono placeholder:font-sans" />
-            <Button variant="outline" onClick={fetchModels} disabled={fetching || !baseUrl}>{fetching ? t('admin.llm.fetching', 'Fetching…') : t('admin.llm.fetch', 'Fetch models')}</Button>
+            <Button variant="outline" onClick={fetchModels} disabled={fetching || !baseUrl}>{fetching && <Spinner />}{fetching ? t('admin.llm.fetching', 'Fetching…') : t('admin.llm.fetch', 'Fetch models')}</Button>
           </div>
           {catalogError ? <p className="mt-2 text-[13px] leading-5 text-warn break-words">{catalogError}</p>
             : llm.keyUnreadable && !apiKey && <p className="mt-2 text-[13px] leading-5 text-warn">{t('account.byok.unreadableShort', 'The saved key can no longer be read. Enter it again.')}</p>}

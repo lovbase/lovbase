@@ -3,6 +3,7 @@ import { useServerFn } from '@tanstack/react-start'
 import { analytics } from '../functions'
 import { useT } from '../lib/i18n'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Loading, LoadFailed } from './ui/loading'
 
 // ── Analytics: single-series line, KPI row selects the series, four breakdowns. ──
 // Monochrome: the line wears the ink colour; grid recedes; hover crosshair + tooltip.
@@ -21,13 +22,16 @@ export function AnalyticsPane({ projectId }: { projectId: string }) {
   const fetchA = useServerFn(analytics)
   const [days, setDays] = useState(7)
   const [data, setData] = useState<Data | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [metric, setMetric] = useState<Metric>('visitors')
   useEffect(() => {
     let alive = true
-    fetchA({ data: { projectId, days } }).then((d) => alive && setData(d))
-    const timer = setInterval(() => fetchA({ data: { projectId, days } }).then((d) => alive && setData(d)), 30_000)
+    const refresh = () => fetchA({ data: { projectId, days } }).then((d) => { if (alive) setData(d) }).catch(() => { if (alive) setFailed(true) })
+    setFailed(false); void refresh()
+    const timer = setInterval(refresh, 30_000)
     return () => { alive = false; clearInterval(timer) }
-  }, [projectId, days])
+  }, [projectId, days, attempt])
 
   const fmtDur = (ms: number) => ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`
   const tr = data?.traffic
@@ -41,7 +45,8 @@ export function AnalyticsPane({ projectId }: { projectId: string }) {
   ] : []
 
   return (
-    <div className="h-full overflow-auto bg-ink text-fg">
+    <div className="relative h-full overflow-auto bg-ink text-fg">
+      {!data && (failed ? <LoadFailed cover onRetry={() => setAttempt((n) => n + 1)} /> : <Loading cover />)}
       <div className="max-w-5xl mx-auto px-8 py-7 space-y-5">
         <div className="flex items-center justify-between gap-4">
           <h2 className="font-display text-[22px] font-semibold">{t('pane.analytics', 'Analytics')}</h2>
@@ -69,6 +74,7 @@ export function AnalyticsPane({ projectId }: { projectId: string }) {
           </p>
         )}
 
+        {data && <>
         <div className="rounded-xl border border-edge bg-panel overflow-hidden">
           <div className="grid grid-cols-5 border-b border-edge">
             {kpis.map((k) => {
@@ -82,7 +88,6 @@ export function AnalyticsPane({ projectId }: { projectId: string }) {
                 </button>
               )
             })}
-            {!data && Array.from({ length: 5 }).map((_, i) => <div key={i} className="px-5 py-4 border-r border-edge last:border-r-0"><div className="h-3 w-14 rounded bg-panel-2" /><div className="h-6 w-10 rounded bg-panel-2 mt-2" /></div>)}
           </div>
           <div className="p-5">
             {tr ? <LineChart points={tr.series.map((p) => ({ t: p.t, v: metric === 'visitors' ? p.visits : p.views }))} days={days} label={metric === 'visitors' ? t('analytics.visits', 'Visits') : t('analytics.pageviews', 'Page views')} /> : <div className="h-64" />}
@@ -99,6 +104,7 @@ export function AnalyticsPane({ projectId }: { projectId: string }) {
           {t('analytics.note.edge', 'Visits, page views and the four breakdowns above are counted by Cloudflare at the edge, cover only the published app{host}, and cannot be blocked by browser extensions.').replace('{host}', data?.host ? ` (${data.host})` : '')}
           {' '}{t('analytics.note.beacon', 'Pages per visit, visit duration and bounce rate come from an anonymous script inside the app — the only thing that can see a session: no cookies, the visitor id rotates daily, and no IP is stored.')}
         </p>
+        </>}
       </div>
     </div>
   )

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { useServerFn } from '@tanstack/react-start'
 import type { Computer } from '@lovbase/api'
-import { CircleCheck, Laptop, Loader2 } from 'lucide-react'
+import { CircleCheck, Laptop } from 'lucide-react'
 import { createComputerCode, disconnectComputer } from '../functions'
 import { useT } from '../lib/i18n'
 import { CopyBlock, Step } from './CommandSteps'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
+import { Loading } from './ui/loading'
+import { Spinner } from './ui/spinner'
 
 const POLL_MS = 2_000
 /** A code lasts ten minutes; the command on screen is replaced before it stops working. */
@@ -82,7 +84,7 @@ export function ComputersDialog({ open, onOpenChange, computers, refresh, onConn
                   <p className="truncate text-xs text-fg-dim">{c.online ? t('computers.online', 'Online') : t('computers.offline', 'Offline')} · {c.agent}</p>
                 </div>
                 <Button variant="ghost" size="sm" disabled={removing !== null} aria-label={`${t('computers.disconnect', 'Disconnect')} ${c.name}`} onClick={() => void remove(c.id)}>
-                  {removing === c.id && <Loader2 className="size-3.5 animate-spin" />}{t('computers.disconnect', 'Disconnect')}
+                  {removing === c.id && <Spinner className="size-3.5" />}{t('computers.disconnect', 'Disconnect')}
                 </Button>
               </li>
             ))}
@@ -100,10 +102,10 @@ export function ComputersDialog({ open, onOpenChange, computers, refresh, onConn
             <Step number={1}><p>{t('computers.step1', 'You need a Mac or Linux computer with Node.js 22.12 or newer, and Claude Code installed and signed in.')}</p></Step>
             <Step number={2}>
               <p>{t('computers.step2', 'Run this in its terminal within ten minutes. The first time, it also downloads the sandbox.')}</p>
-              {command ? <CopyBlock text={command} /> : !error && <div className="h-24 animate-pulse rounded-xl bg-panel-2" />}
+              {command ? <CopyBlock text={command} /> : !error && <Loading size={24} className="h-24 rounded-xl bg-panel-2 py-0" />}
             </Step>
             <Step number={3}><p>{t('computers.step3', 'Keep the terminal open while you build. If you close it, run the same command there to come back online.')}</p></Step>
-            {command && <output className="flex items-center gap-2 text-xs text-fg-dim"><Loader2 className="size-3.5 animate-spin" />{t('computers.waiting', 'Waiting for your computer…')}</output>}
+            {command && <output className="flex items-center gap-2 text-xs text-fg-dim"><Spinner className="size-3.5" />{t('computers.waiting', 'Waiting for your computer…')}</output>}
           </div>
         )}
         {error && <p role="alert" className="flex items-center gap-2 text-[13px] text-warn">{error}<Button variant="ghost" size="sm" onClick={() => setAttempt((n) => n + 1)}>{t('computers.retry', 'Try again')}</Button></p>}

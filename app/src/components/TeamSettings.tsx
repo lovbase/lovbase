@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 import { CURRENCIES, OTHER_TEAM, teamChoices, teamKindById, type TeamId, type TeamProfile } from '@lovbase/core/teams'
@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { getTeam, saveTeam } from '../functions'
 import { useI18n } from '../lib/i18n'
 import { Group, Item } from './settings-rows'
+import { Loading, LoadFailed } from './ui/loading'
 
 const NONE = 'none'
 
@@ -22,7 +23,11 @@ export function TeamPanel({ workspaceId }: { workspaceId: string }) {
   // The choice on the server, so trying another one does not make it disappear from the list.
   const [saved, setSaved] = useState<TeamId | null>(null)
   const [state, setState] = useState<'idle' | 'busy' | 'saved' | 'error'>('idle')
-  useEffect(() => { void load({ data: { workspaceId } }).then((next) => { setTeam(next); setSaved(next.kind) }).catch(() => setState('error')) }, [load, workspaceId])
+  const start = useCallback(() => {
+    setState('idle')
+    load({ data: { workspaceId } }).then((next) => { setTeam(next); setSaved(next.kind) }).catch(() => setState('error'))
+  }, [load, workspaceId])
+  useEffect(() => { start() }, [start])
 
   const change = (patch: Partial<TeamProfile>) => { setTeam((prev) => prev && { ...prev, ...patch }); setState('idle') }
   const kindName = (id: string) => (id === NONE ? t('team.unset', 'Not set')
@@ -41,7 +46,7 @@ export function TeamPanel({ workspaceId }: { workspaceId: string }) {
     } catch { setState('error') }
   }
 
-  if (!team) return <p className="text-[14px] text-fg-dim">{state === 'error' ? t('dialog.error', 'Something went wrong') : t('common.loading', 'Loading…')}</p>
+  if (!team) return state === 'error' ? <LoadFailed cover onRetry={start} /> : <Loading cover />
   return (
     <form onSubmit={submit}>
       <Group title={t('team.about.title', 'About your team')}>

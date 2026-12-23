@@ -15,6 +15,8 @@ import { useT } from '../lib/i18n'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useDialogs } from './Dialogs'
+import { Loading } from './ui/loading'
+import { Spinner } from './ui/spinner'
 
 /** Follow the app's dark class so the editor theme matches. */
 function useDark() {
@@ -134,7 +136,7 @@ export function CodePane({ projectId, appId, ddl, onSaved, openFile }: { project
             {Object.keys(virtual).map((p) => <FileTreeFile key={p} path={p} name={p} icon={iconFor(p)} />)}
           </FileTree>
           <p className="font-mono text-[10px] uppercase tracking-widest text-fg-dim px-3 pt-4 pb-1">app</p>
-          {files === null && !listErr && <p className="px-3 text-fg-dim">{t('code.loading', 'Loading…')}</p>}
+          {files === null && !listErr && <Loading size={24} label={t('code.loading', 'Loading…')} />}
           {listErr && (
             <div className="px-3 py-1 space-y-2 text-warn">
               <p className="break-words">{listErr}</p>
@@ -171,8 +173,8 @@ export function CodePane({ projectId, appId, ddl, onSaved, openFile }: { project
           )}
           {!readOnly && (
             <button onClick={save} disabled={!dirty || saving}
-              className="shrink-0 px-2.5 py-1 rounded-md bg-accent text-on-accent text-[11.5px] hover:bg-accent-soft disabled:opacity-40 transition-colors cursor-pointer">
-              {saving ? t('code.saving', 'Saving…') : `${t('code.save', 'Save')} ⌘S`}
+              className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-accent text-on-accent text-[11.5px] hover:bg-accent-soft disabled:opacity-40 transition-colors cursor-pointer">
+              {saving && <Spinner className="size-3" />}{saving ? t('code.saving', 'Saving…') : `${t('code.save', 'Save')} ⌘S`}
             </button>
           )}
         </div>

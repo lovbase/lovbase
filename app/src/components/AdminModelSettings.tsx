@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import { useI18n } from '../lib/i18n'
 import { Check, PROVIDERS, ProviderGrid, type ProviderId } from './model-providers'
 import { RateEditor, type Price } from './RateEditor'
+import { Spinner } from './ui/spinner'
 
 
 type Llm = { baseUrl: string; hasKey: boolean; key: { state: 'none' | 'ok' | 'env' | 'unreadable'; hint?: string }; models: string[]; tiers: Record<Tier, string>; defaultTier: Tier; effective: string; fromEnv: boolean }
@@ -183,11 +184,10 @@ export function AdminModelSettings({ llm, rates, margins: savedMargins }: { llm:
           <div className="flex gap-2">
             <Input type="password" value={apiKey} onChange={(e) => { setApiKey(e.target.value); stale() }} aria-label="API key"
               placeholder={keyPlaceholder} className="font-mono placeholder:font-sans" />
-            <Button variant="outline" onClick={fetchModels} disabled={fetching || !baseUrl}>{fetching ? t('admin.llm.fetching', 'Fetching…') : t('admin.llm.fetch', 'Fetch models')}</Button>
+            <Button variant="outline" onClick={fetchModels} disabled={fetching || !baseUrl}>{fetching && <Spinner />}{fetching ? t('admin.llm.fetching', 'Fetching…') : t('admin.llm.fetch', 'Fetch models')}</Button>
           </div>
           {catalogError ? <p className="mt-2 text-[12px] text-warn break-words">{catalogError}</p>
             : llm.key.state === 'unreadable' && !apiKey && <p className="mt-2 text-[12px] text-warn">{t('admin.llm.keyUnreadable', 'The saved key can no longer be decrypted (the encryption key changed). Enter it again.')}</p>}
-          {fetching && !catalog && <p className="mt-2 text-[12px] text-fg-dim">{t('admin.llm.fetching', 'Fetching…')}</p>}
         </div>
       </Step>
 
@@ -338,7 +338,7 @@ export function AdminModelSettings({ llm, rates, margins: savedMargins }: { llm:
           </button>
         )}
         <span className="flex-1 text-right text-[12.5px] text-fg-mid truncate">{msg}</span>
-        <Button variant="outline" onClick={test} disabled={testing || !baseUrl || !tierModels.length}>{testing ? t('admin.llm.testing', 'Testing…') : t('admin.llm.test', 'Test')}</Button>
+        <Button variant="outline" onClick={test} disabled={testing || !baseUrl || !tierModels.length}>{testing && <Spinner />}{testing ? t('admin.llm.testing', 'Testing…') : t('admin.llm.test', 'Test')}</Button>
         <Button onClick={save} disabled={busy || !baseUrl || !tierModels.length}>{t('account.save', 'Save')}</Button>
       </div>
     </section>

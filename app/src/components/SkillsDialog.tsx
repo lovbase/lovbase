@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useServerFn } from '@tanstack/react-start'
-import { Loader2, Lock, Search, Trash2, Upload, Wand2 } from 'lucide-react'
+import { Lock, Search, Trash2, Upload, Wand2 } from 'lucide-react'
 import { SKILL_MAX_BYTES, type SkillCatalogueItem } from '@lovbase/core/skills'
 import { deleteSkill, getSkills, importSkill, setSkillEnabled } from '../functions/skills'
 import { useT } from '../lib/i18n'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
+import { Loading } from './ui/loading'
+import { Spinner } from './ui/spinner'
 
 export function SkillsDialog({ open, onOpenChange, projectId }: {
   open: boolean; onOpenChange: (open: boolean) => void; projectId?: string
@@ -107,7 +109,7 @@ function SkillCatalogue({ projectId }: { projectId?: string }) {
         const file = e.target.files?.[0]; e.target.value = ''; void importFile(file)
       }} />
       <Button variant="outline" size="sm" disabled={busy || !projectId || !skills} onClick={() => input.current?.click()}>
-        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}{t('skills.import', 'Import SKILL.md')}
+        {busy ? <Spinner className="size-3.5" /> : <Upload className="size-3.5" />}{t('skills.import', 'Import SKILL.md')}
       </Button>
     </div>
     <div className="min-h-0 space-y-5 overflow-y-auto px-6 py-4" aria-busy={busy}>
@@ -116,7 +118,7 @@ function SkillCatalogue({ projectId }: { projectId?: string }) {
         <p>{error}</p>{!skills && <Button variant="ghost" size="sm" className="mt-2" onClick={() => { setError(''); setAttempt(n => n + 1) }}>{t('skills.retry', 'Try again')}</Button>}
       </div>}
       {notice && <output className="block text-xs text-emerald-600">{notice}</output>}
-      {!skills && !error && <output className="flex items-center gap-2 py-6 text-xs text-fg-dim"><Loader2 className="size-4 animate-spin" />{t('skills.loading', 'Loading skills…')}</output>}
+      {!skills && !error && <Loading className="py-20" label={t('skills.loading', 'Loading skills…')} />}
       {skills && <>
         {section('builtin', t('skills.builtin', 'Built-in skills'))}
         {projectId && section('project', `${t('skills.project', 'Project skills')} (${custom.length})`)}

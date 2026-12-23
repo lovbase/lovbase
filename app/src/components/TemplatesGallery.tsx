@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 import { Dialog } from '@base-ui/react/dialog'
-import { ArrowRight, Copy, ExternalLink, Loader2, Search, X } from 'lucide-react'
+import { ArrowRight, Copy, ExternalLink, Search, X } from 'lucide-react'
 import { listedTemplates, templates, type TemplateLocale } from '@lovbase/core/templates'
 import type { InventoryClient } from '@lovbase/core/inventory'
 import type { Product3dClient } from '@lovbase/core/product-3d'
@@ -14,6 +14,8 @@ import { useI18n } from '../lib/i18n'
 import { templatePath } from '../lib/seo'
 import { LocaleToggle } from './LocaleToggle'
 import { Logo } from './Logo'
+import { Loading } from './ui/loading'
+import { Spinner } from './ui/spinner'
 
 const InventoryApp = lazy(() =>
   import('../../../templates/inventory/src/InventoryApp').then((m) => ({
@@ -534,15 +536,12 @@ export function TemplatesGallery({
                 </button>
               </div>
             </div>
-            <div className="flex-1 min-h-0 overflow-auto bg-panel-2">
+            <div className="relative flex-1 min-h-0 overflow-auto bg-panel-2">
               {!picked ? (
                 error ? (
                   <p className="p-12 text-center">{t('error')}</p>
                 ) : (
-                  <p className="flex items-center justify-center gap-2 h-full text-fg-dim">
-                    <Loader2 className="animate-spin" size={18} />
-                    {t('loading')}
-                  </p>
+                  <Loading cover label={t('loading')} />
                 )
               ) : picked.liveUrl ? (
                 <iframe src={picked.liveUrl} title={picked.name} className="h-full w-full border-0 bg-white" sandbox="allow-scripts allow-same-origin allow-forms" />
@@ -591,14 +590,11 @@ export function TemplatesGallery({
                 </button>
               </div>
             </div>
-            <div className="flex-1 min-h-0 overflow-auto bg-panel-2">
+            <div className="relative flex-1 min-h-0 overflow-auto bg-panel-2">
               {loading && !data ? (
-                <p className="flex items-center justify-center gap-2 h-full text-fg-dim">
-                  <Loader2 className="animate-spin" size={18} />
-                  {t('loading')}
-                </p>
+                <Loading cover label={t('loading')} />
               ) : data ? (
-                <Suspense fallback={<p className="p-10">{t('loading')}</p>}>
+                <Suspense fallback={<Loading cover label={t('loading')} />}>
                   {data.templateId === 'inkwave' ? (
                     stage === 'preview' && (
                       <iframe
@@ -717,7 +713,7 @@ export function TemplatesGallery({
                   type="submit"
                   className="px-4 py-2 rounded-lg bg-fg text-ink inline-flex gap-2 items-center text-sm cursor-pointer disabled:opacity-50"
                 >
-                  {busy ? <Loader2 size={15} className="animate-spin" /> : <Copy size={15} />}{' '}
+                  {busy ? <Spinner className="size-[15px]" /> : <Copy size={15} />}{' '}
                   {t(busy ? 'creating' : 'confirm')}
                 </button>
               </div>

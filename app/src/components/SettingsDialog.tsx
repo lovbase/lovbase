@@ -22,6 +22,7 @@ import { WorkspacePanel } from './WorkspaceSettings'
 import { workspaceName } from '../lib/workspace'
 import { Group, Item } from './settings-rows'
 import { fmtCount, fmtStorage } from './marketing/PricingCards'
+import { Loading, LoadFailed } from './ui/loading'
 
 export const SETTINGS_TABS = ['account', 'preferences', 'workspace', 'team', 'billing', 'model'] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
@@ -53,6 +54,7 @@ export function SettingsDialog({ workspaceId, used, limit }: { workspaceId: stri
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<SettingsTab>('account')
   const [data, setData] = useState<Data | null>(null)
+  const [failed, setFailed] = useState(false)
   const loadSettings = useServerFn(getSettings)
   const loadCredits = useServerFn(myCredits)
   const loadStorage = useServerFn(workspaceStorage)
@@ -61,9 +63,10 @@ export function SettingsDialog({ workspaceId, used, limit }: { workspaceId: stri
     const [llm, credits, storage] = await Promise.all([loadSettings({ data: { workspaceId } }), loadCredits({ data: { workspaceId } }), loadStorage({ data: { workspaceId } })])
     setData({ llm, credits, storage })
   }, [loadSettings, loadCredits, loadStorage, workspaceId])
+  const start = useCallback(() => { setFailed(false); load().catch(() => setFailed(true)) }, [load])
 
   useEffect(() => {
-    const show = (next: SettingsTab) => { setTab(next); setData(null); setOpen(true); void load() }
+    const show = (next: SettingsTab) => { setTab(next); setData(null); setOpen(true); start() }
     const onEvent = (e: Event) => show((e as CustomEvent<{ tab?: SettingsTab }>).detail?.tab ?? 'account')
     window.addEventListener(OPEN_EVENT, onEvent)
     // Arriving from a link: open, then drop the parameter so a reload does not reopen it.
@@ -76,7 +79,7 @@ export function SettingsDialog({ workspaceId, used, limit }: { workspaceId: stri
       window.history.replaceState(window.history.state, '', window.location.pathname + (q ? `?${q}` : '') + window.location.hash)
     }
     return () => window.removeEventListener(OPEN_EVENT, onEvent)
-  }, [load])
+  }, [start])
 
   const nav: { id: SettingsTab; label: string; icon: ReactNode }[] = [
     { id: 'account', label: t('settings.tab.account', 'Account'), icon: <User /> },
@@ -105,10 +108,10 @@ export function SettingsDialog({ workspaceId, used, limit }: { workspaceId: stri
             ))}
           </nav>
           </div>
-          <div className="flex-1 min-w-0 overflow-y-auto">
+          <div className="relative flex-1 min-w-0 overflow-y-auto">
             <div className="max-w-[680px] px-6 sm:px-12 py-10">
               <h2 className="text-[22px] font-semibold tracking-tight mb-8">{current.label}</h2>
-              {!data ? <p className="text-[14px] text-fg-dim">{t('common.loading', 'Loading…')}</p>
+              {!data ? failed ? <LoadFailed cover onRetry={start} /> : <Loading cover />
                 : tab === 'account' ? <AccountPanel user={data.llm.user} />
                 : tab === 'workspace' ? <WorkspacePanel workspace={data.llm.user.workspace} model={data.llm.effective} used={used} limit={limit} close={() => setOpen(false)} />
                 : tab === 'team' ? <TeamPanel workspaceId={workspaceId} />

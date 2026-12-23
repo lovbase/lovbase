@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useServerFn } from '@tanstack/react-start'
-import { Check, ExternalLink, LayoutTemplate, Loader2, Lock, Pencil, Rocket, Trash2, Users } from 'lucide-react'
+import { Check, ExternalLink, LayoutTemplate, Lock, Pencil, Rocket, Trash2, Users } from 'lucide-react'
 import { appAccess, publishApp, renameSubdomain, unpublishApp } from '../functions'
 import type { PublishSnapshot, PublishTaskState } from '@lovbase/api'
 import { useSse } from '../lib/sse'
@@ -12,6 +12,7 @@ import { track } from '../lib/posthog'
 import { PublishTemplateDialog } from './PublishTemplateDialog'
 import { MembersDialog } from './MembersDialog'
 import type { AccessMode } from '@lovbase/api'
+import { Spinner } from './ui/spinner'
 
 // Publishing has three states and people need to tell them apart at a glance: never published,
 // working, and live. A live app shows its address as the control itself, so the address is the
@@ -121,7 +122,7 @@ export function PublishChip({ projectId, appId, appName = '', url, publishedAt, 
     return (
       <output title={t('publish.background', 'Publishing continues in the background. You can leave this page.')}
         className="flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] rounded-lg border border-edge bg-panel text-fg-mid">
-        <Loader2 className="size-3.5 animate-spin" /> {task && ['queued', 'waiting_capacity'].includes(task.status)
+        <Spinner className="size-3.5" /> {task && ['queued', 'waiting_capacity'].includes(task.status)
             ? t('publish.queued', 'Queued for publishing…') : t('builder.publishing', 'Publishing…')}
       </output>
     )

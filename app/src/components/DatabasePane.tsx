@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useServerFn } from '@tanstack/react-start'
 import { dbCommit, dbQuery, dbTables } from '../functions'
 import { ResizeHandle, useStoredResizable } from '../lib/use-resizable'
+import { Loading } from './ui/loading'
+import { Spinner } from './ui/spinner'
 
 // ── A small client for the project's SQLite database: catalog tree, editable grid, SQL console. ──
 // The console may change the schema too; schema changes can be undone like the agent's.
@@ -64,7 +66,8 @@ export function DatabasePane({ projectId, apiToken, refreshKey }: { projectId: s
         </div>
       </aside>
       <ResizeHandle {...side.handleProps} />
-      <div className="flex-1 min-w-0 min-h-0">
+      <div className="relative flex-1 min-w-0 min-h-0">
+        {!tables && !err && active !== 'sql' && <Loading cover />}
         {err && <p className="p-4 text-accent-soft text-sm">{err}</p>}
         {active === 'sql' && <SqlConsole projectId={projectId} onWrote={loadCatalog} />}
         {table && <TableGrid key={table.name} projectId={projectId} table={table} onCommitted={loadCatalog} />}
@@ -100,9 +103,11 @@ function TableGrid({ projectId, table, onCommitted }: { projectId: string; table
 
   const load = useCallback(async () => {
     setBusy(true)
-    const r = await query({ data: { projectId, sql } })
-    setRows(r.rows); setMeta({ ms: r.ms, sql, error: r.error ?? '' }); setEdits(emptyEdits()); setSel(new Set())
-    setBusy(false)
+    try {
+      const r = await query({ data: { projectId, sql } })
+      setRows(r.rows); setMeta({ ms: r.ms, sql, error: r.error ?? '' }); setEdits(emptyEdits()); setSel(new Set())
+    } catch (e) { setMeta({ ms: 0, sql, error: e instanceof Error ? e.message : String(e) }) }
+    finally { setBusy(false) }
   }, [projectId, sql])
   useEffect(() => { load() }, [load])
 
@@ -140,6 +145,8 @@ function TableGrid({ projectId, table, onCommitted }: { projectId: string; table
     await load(); onCommitted()
   }
 
+  // `meta.sql` is empty until the first answer: before that, no rows does not mean no data.
+  const loading = rows.length === 0 && edits.inserted.length === 0 && (busy || !meta.sql)
   const editable = (c: Column) => !c.pk && c.name !== 'created_at'
   return (
     <div className="h-full flex flex-col min-w-0">
@@ -157,7 +164,9 @@ function TableGrid({ projectId, table, onCommitted }: { projectId: string; table
         <Btn onClick={() => setEdits(emptyEdits())} disabled={!dirty}>{t('db.rollback', 'Roll back')}</Btn>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div className="relative flex-1 min-h-0">
+        {loading && <Loading cover />}
+        <div className="h-full overflow-auto" aria-busy={busy}>
         <table className="min-w-full text-[12.5px] border-collapse">
           <thead className="sticky top-0 bg-panel z-10">
             <tr>
@@ -198,11 +207,12 @@ function TableGrid({ projectId, table, onCommitted }: { projectId: string; table
                 ))}
               </tr>
             ))}
-            {rows.length === 0 && edits.inserted.length === 0 && (
+            {!loading && rows.length === 0 && edits.inserted.length === 0 && (
               <tr><td colSpan={table.columns.length + 1} className="px-4 py-10 text-center text-fg-dim font-sans">{t('db.noData', 'No data')}</td></tr>
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       <div className="h-9 shrink-0 flex items-center gap-4 px-3 border-t border-edge bg-panel/40 font-mono text-[11.5px] text-fg-dim">
@@ -269,7 +279,7 @@ function SqlConsole({ projectId, onWrote }: { projectId: string; onWrote: () => 
           onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') run() }}
           className="w-full bg-ink font-mono text-[13px] text-fg p-3 focus:outline-none resize-y" />
         <div className="h-9 flex items-center gap-3 px-3 bg-panel/40 font-mono text-[11.5px] text-fg-dim">
-          <Btn onClick={run} disabled={busy} primary>{t('db.run', 'Run')} ⌘↵</Btn>
+          <Btn onClick={run} disabled={busy} primary>{busy && <Spinner className="size-3" />}{t('db.run', 'Run')} ⌘↵</Btn>
           <span>{t('db.sqlHint', 'One SQLite statement (schema changes included), reads at most 1000 rows')}</span>
           {res && <span className="ml-auto">{res.error ? <span className="text-accent-soft">{res.error}</span> : `${res.kind === 'read' ? t('db.rows', '{n} rows').replace('{n}', String(res.rowCount)) : t('db.rowsAffected', '{n} rows affected').replace('{n}', String(res.rowCount))} · ${res.ms}ms`}</span>}
         </div>
@@ -297,7 +307,7 @@ function SqlConsole({ projectId, onWrote }: { projectId: string; onWrote: () => 
 function Btn({ children, onClick, disabled, primary }: { children: React.ReactNode; onClick: () => void; disabled?: boolean; primary?: boolean }) {
   return (
     <button onClick={onClick} disabled={disabled}
-      className={`px-2.5 py-1 rounded-md text-[12px] font-sans transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-sans transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
         primary ? 'bg-accent text-on-accent hover:bg-accent-soft' : 'border border-edge text-fg-mid hover:text-fg hover:border-edge-strong'
       }`}>{children}</button>
   )

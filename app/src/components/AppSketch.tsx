@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, Loader2 } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { useT } from '../lib/i18n'
 import { activePage, type AppSketch as Sketch, type PageStatus, type SketchBlock } from '../lib/sketch'
 import { cn } from '../lib/utils'
@@ -8,6 +8,7 @@ import { Button } from './ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Input } from './ui/input'
 import { Skeleton } from './ui/skeleton'
+import { Spinner } from './ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table'
 
 /**
@@ -72,7 +73,7 @@ function StatusMark({ status }: { status: PageStatus }) {
   const t = useT()
   if (status === 'waiting') return null
   return status === 'writing'
-    ? <Loader2 className="size-3.5 shrink-0 animate-spin" role="img" aria-label={t('sketch.page.writing', 'Being built')} />
+    ? <Spinner className="size-3.5" aria-hidden={false} role="img" aria-label={t('sketch.page.writing', 'Being built')} />
     : <Check className="size-3.5 shrink-0" role="img" aria-label={t('sketch.page.done', 'Built')} />
 }
 
@@ -90,7 +91,7 @@ function Progress({ sketch }: { sketch: Sketch }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4">
       <div role="status" className="flex max-w-full items-center gap-2 rounded-full border bg-card px-3.5 py-2 text-xs shadow-lg">
-        <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+        <Spinner className="size-3.5 text-muted-foreground" />
         <Badge variant="secondary">{t('sketch.badge', 'Sketch')}</Badge>
         <span className="truncate">{text}</span>
         {!sketch.drawing && !sketch.ready && <span className="shrink-0 text-muted-foreground tabular-nums">{done}/{total}</span>}

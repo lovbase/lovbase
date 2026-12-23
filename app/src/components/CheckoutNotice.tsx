@@ -4,6 +4,7 @@ import type { CheckoutResult } from '../lib/checkout-sync'
 import { useT } from '../lib/i18n'
 import { Button } from './ui/button'
 import { track } from '../lib/posthog'
+import { Spinner } from './ui/spinner'
 
 type CheckoutContext = {
   purchase_type?: 'subscription' | 'credit_pack'
@@ -52,7 +53,7 @@ export function CheckoutNotice({ sessionId, canceled, context }: { sessionId?: s
       : state === 'complete' ? t('billing.complete', 'Payment confirmed. Your account has been updated.')
       : state === 'failed' ? t('billing.failed', 'Payment was not completed. You can try again.')
       : state === 'delayed' ? t('billing.delayed', 'Payment confirmation is taking longer than expected. Refresh to check again.')
-      : t('billing.pending', 'Confirming payment…')}
+      : <span className="flex items-center gap-2"><Spinner />{t('billing.pending', 'Confirming payment…')}</span>}
     {sessionId && state === 'delayed' && <Button variant="ghost" onClick={retry}>{t('billing.refresh', 'Refresh')}</Button>}
   </output>
 }

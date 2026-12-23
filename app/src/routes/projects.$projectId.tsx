@@ -9,7 +9,7 @@ import { getProjectState, getProjects, switchWorkspace } from '../functions'
 import { getLayout } from '../functions/layout'
 import { takeStart } from '../lib/handoff'
 import { decodeLayout } from '../lib/layout-prefs'
-import { LogoLoader } from '../components/PreviewState'
+import { Loading } from '../components/ui/loading'
 import { Sidebar } from '../components/Sidebar'
 import { ShareChip } from '../components/ShareChip'
 import { AgentsTab } from '../components/AgentsTab'
@@ -63,8 +63,8 @@ export const Route = createFileRoute('/projects/$projectId')({
 function BuilderPending() {
   return (
     <div className="h-screen flex bg-ink text-fg antialiased">
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col panel-card overflow-hidden m-2 items-center justify-center">
-        <LogoLoader size={40} />
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col panel-card overflow-hidden m-2 relative">
+        <Loading cover />
       </div>
     </div>
   )

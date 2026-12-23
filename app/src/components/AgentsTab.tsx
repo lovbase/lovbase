@@ -17,7 +17,7 @@ import { useT } from '../lib/i18n'
 import { Composer, useComposerHint, useTier } from './Composer'
 import { track } from '../lib/posthog'
 import { chosenComputer, computerErrorKind } from '../lib/computer-choice'
-import { AppWindow, Database, FileCode, FileDiff, FilePen, FolderTree, Lightbulb, PencilRuler, Sparkles, Table2, Undo2, Wand2, ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronsDownUp, CircleAlert, CircleCheck, CircleX, Loader2, Copy, Pencil, RefreshCw, Search, Terminal, X } from 'lucide-react'
+import { AppWindow, Database, FileCode, FileDiff, FilePen, FolderTree, Lightbulb, PencilRuler, Sparkles, Table2, Undo2, Wand2, ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronsDownUp, CircleAlert, CircleCheck, CircleX, Copy, Pencil, RefreshCw, Search, Terminal, X } from 'lucide-react'
 import { Conversation, ConversationContent, ConversationScrollButton } from './ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from './ai-elements/message'
 import { Attachment, AttachmentPreview, Attachments } from './ai-elements/attachments'
@@ -29,6 +29,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collap
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { mergeSteps, sketchOf, type AppSketch, type FileStep } from '../lib/sketch'
 import { changedFiles, diffOf, editsOf, isFailed, tally, targetOf, type DiffLine, type Tally } from '../lib/chat-turn'
+import { Spinner } from './ui/spinner'
 
 type State = Awaited<ReturnType<typeof getProjectState>>
 
@@ -404,7 +405,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                         <div className="flex min-h-7 items-center gap-2 min-w-0">
                           {st.done
                             ? <Icon className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />
-                            : <Loader2 className="size-3.5 shrink-0 text-fg-dim animate-spin" strokeWidth={1.75} />}
+                            : <Spinner className="size-3.5 text-fg-dim" strokeWidth={1.75} />}
                           <span className="text-fg-mid truncate">{st.done ? label : `${label}…`}</span>
                         </div>
                         {building && <BorisPanel projectId={projectId} appId={appId} onSteps={onSteps} onFocus={onFocus} />}
@@ -419,7 +420,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
                   line under it saying "syncing" or "working" was the same news twice. */}
               {lastLive ? null : !jobState && !progress?.text && !progress?.steps?.length ? (
                 <div className="flex items-center gap-2 text-[12.5px] text-fg-dim">
-                  <Loader2 className="size-3.5 animate-spin" /> {t('chat.syncing', 'Syncing task progress…')}
+                  <Spinner className="size-3.5" /> {t('chat.syncing', 'Syncing task progress…')}
                 </div>
               ) : <LiveLine status={waitingForRun ? jobStatusLabel(t, jobState!) : t('chat.working', 'Working')} since={runStartedAt || undefined} />}
             </div>
@@ -439,7 +440,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
               <LiveLine status={liveStatus()} since={turnStartedAt || undefined} />
             </Message>
           )}
-          {checking && !creditNotice && <p role="status" className="text-[12.5px] text-fg-dim">{t('chat.checking', 'Checking task status…')}</p>}
+          {checking && !creditNotice && <p role="status" className="flex items-center gap-2 text-[12.5px] text-fg-dim"><Spinner className="size-3.5" />{t('chat.checking', 'Checking task status…')}</p>}
           {checkFailed && <p role="status" className="text-[12.5px] text-fg-dim">{t('chat.checkFailed', 'Could not confirm task status. Try again shortly; unsent content is still in the composer.')}</p>}
           {creditNotice && <OutOfCreditsSignal />}
           {error && tooBusy(error) && (
@@ -498,7 +499,7 @@ export function AgentsTab({ state, appId, initialPrompt, initialFiles, onPreview
             <div className="mb-2 flex items-center gap-2 px-1 text-[12px] text-fg-dim">
               {['failed', 'interrupted', 'cancelled'].includes(jobState.status)
                 ? <CircleX className="size-3.5 text-red-600" />
-                : <Loader2 className="size-3.5 animate-spin" />}
+                : <Spinner className="size-3.5" />}
               <span>{jobStatusLabel(t, jobState)}</span>
             </div>
           )}
@@ -824,7 +825,7 @@ function ToolStep({ part, onFocus, open, onToggle, live }: {
         <button type="button" onClick={act} aria-expanded={hasDetail ? open : undefined}
           className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-md pl-2 text-left cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
           {running
-            ? <Loader2 className="size-3.5 shrink-0 text-fg-dim animate-spin" strokeWidth={1.75} />
+            ? <Spinner className="size-3.5 text-fg-dim" strokeWidth={1.75} />
             : <Icon className="size-3.5 shrink-0 text-fg-dim" strokeWidth={1.75} />}
           <span className="shrink-0 text-fg-mid group-hover:text-fg">{running ? `${label}…` : label}</span>
           {target && <span className="size-[3px] shrink-0 rounded-full bg-fg-dim/60" />}
@@ -1537,7 +1538,7 @@ function BorisPanel({ projectId, appId, onSteps, onFocus }: LiveBuild & { onFocu
                   <button key={st.id ?? `${st.tool}-${i}`} onClick={() => st.path && onFocus?.('code', st.path)}
                     className="flex items-center gap-2 text-[12px] w-full text-left cursor-pointer group min-w-0">
                     {st.status === 'running'
-                      ? <Loader2 className="size-3.5 shrink-0 text-fg animate-spin" strokeWidth={1.75} />
+                      ? <Spinner className="size-3.5 text-fg" strokeWidth={1.75} />
                       : <Icon className={`size-3.5 shrink-0 ${st.status === 'failed' ? 'text-warn' : 'text-fg-dim'}`} strokeWidth={1.75} />}
                     <span className="truncate text-fg-mid group-hover:text-fg">{name}</span>
                     {/* A shell step's name is the command it ran; a file step's is the file. */}

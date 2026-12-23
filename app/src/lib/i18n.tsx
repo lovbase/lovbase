@@ -1134,6 +1134,8 @@ const zh: Dict = {
   'admin.llm.add': '添加',
   'nav.settingsDialog': '设置',
   'common.loading': '加载中…',
+  'common.loadFailed': '加载失败，请重试。',
+  'common.retry': '重试',
   'common.close': '关闭',
   'settings.title': '设置',
   'settings.tab.account': '账户',
