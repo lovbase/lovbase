@@ -18,6 +18,7 @@
     "wrangler": "^4.70.0"
   },
   "exports": {
+    "./browser-check": "./src/browser-check.ts",
     "./source-search": "./src/source-search.ts",
     "./snapshot-auth": "./src/snapshot-auth.ts",
     "./reference-policy": "./src/reference-policy.ts",

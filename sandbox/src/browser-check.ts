@@ -81,6 +81,24 @@ function dedupe(errors: BrowserError[]): BrowserError[] {
 /** Our browser has no GPU: a 3D app fails there and nowhere else, and is not the agent's to fix. */
 const noGpu = (e: BrowserError) => /webgl/i.test(e.message)
 
+function ofTheApp(errors: BrowserError[], notes: string[]) {
+  if (!errors.some(noGpu)) return errors
+  notes.push('This browser has no WebGL, so 3D content could not be checked; that is not a fault in the app.')
+  return errors.filter((e) => !noGpu(e))
+}
+
+/** The same check for a finished build, which has no dev server and no log: only what the browser saw. */
+export async function checkBuild(url: string, visit?: (url: string) => Promise<PageVisit>): Promise<PageCheck> {
+  if (!visit) return { opened: false, errors: [], earlier: [], note: 'No browser is available here.' }
+  try {
+    const page = await visit(url), notes: string[] = []
+    const errors = ofTheApp(dedupe(page.errors), notes)
+    return { opened: true, errors: errors.slice(0, MAX_ERRORS), earlier: [], ...(page.blank ? { blank: true } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) }
+  } catch (e) {
+    return { opened: false, errors: [], earlier: [], note: `The browser could not load the app: ${e instanceof Error ? e.message : String(e)}` }
+  }
+}
+
 /**
  * Load the preview and collect what went wrong.
  *
@@ -109,11 +127,7 @@ export async function checkPage(sb: SandboxBackend, visit?: (url: string) => Pro
   const logged = parseDevLog(after.length < before.length ? after : after.slice(before.length))
   // The log has the source positions; what the browser itself saw covers an app whose Vite is too
   // old to forward anything. A failed visit may still have logged why.
-  let errors = logged.length ? logged : dedupe(page?.errors ?? [])
-  if (errors.some(noGpu)) {
-    errors = errors.filter((e) => !noGpu(e))
-    notes.push('This browser has no WebGL, so 3D content could not be checked; that is not a fault in the app.')
-  }
+  const errors = ofTheApp(logged.length ? logged : dedupe(page?.errors ?? []), notes)
   const current = new Set(errors.map((e) => e.message))
   const earlier = parseDevLog(before.slice(mark <= before.length ? mark : 0)).filter((e) => !current.has(e.message))
   if (errors.length > MAX_ERRORS) notes.push(`${errors.length - MAX_ERRORS} more errors not shown.`)

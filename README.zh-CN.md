@@ -319,14 +319,21 @@ description: 统一项目界面规范。
 
 运行 `bun test api/tests/skills.test.ts`，验证格式校验、持久化、隔离和 Agent 上下文。
 
-### 用自己电脑上的 AI 回答
+### 在自己的电脑上搭建
 
-在对话框里打开模型菜单，选择 **连接本地电脑**，会得到一条命令，在装好并登录了
-[Claude Code](https://claude.com/claude-code) 的 Mac 或 Linux 电脑上运行。命令运行期间，选中这台电脑后发出的消息由它的
-Claude Code 回答，使用你自己的 Claude 账号，不消耗 Lovbase 额度。项目仍在 Lovbase，预览、撤销和对话记录都不变。
+在对话框里打开模型菜单，选择 **连接本地电脑**，会得到一条命令，在装有 Node.js 22.12 或更高版本、并安装和登录了
+[Claude Code](https://claude.com/claude-code) 的 Mac 或 Linux 电脑上运行。命令运行期间，选中这台电脑后发出的消息全部在本地处理，
+AI 和沙箱都在这台电脑上：Claude Code 在一个文件夹里修改应用、安装依赖、做类型检查并构建。不使用云端容器，也不消耗 Lovbase 额度。
+数据库、对话记录、构建后的预览和已发布的应用仍在 Lovbase。
 
-- 连接器是一个零依赖的文件 [`app/public/connect.mjs`](./app/public/connect.mjs)，只向外发请求。
-- 启动 Claude Code 时关闭了内置工具、个人设置、hooks 和其他 MCP 服务器。它只能使用 Lovbase 的工具，不能读取这台电脑的文件或执行命令。
-- 单轮最长 12 分钟。这类回合不能使用 `edit_app`。
+- 连接器只有一个文件 [`app/public/connect.mjs`](./app/public/connect.mjs)，只向外发请求。第一次启动时会把
+  [Anthropic 的沙箱](https://github.com/anthropic-experimental/sandbox-runtime)和 Bun 安装到 `~/.lovbase/tools`。
+- 应用保存在 `~/.lovbase/projects/<app>/app`。每轮开始前会取回在 Lovbase 上的改动；同一个文件两边都改过时，以 Lovbase 上的为准。
+  一轮结束或被停止时，源码和构建结果会传回 Lovbase。
+- 命令在操作系统的沙箱里运行（Mac 用 Seatbelt，Linux 用 bubblewrap：`apt install bubblewrap socat ripgrep`），
+  不能读写主目录里的其他内容，只能访问 `registry.npmjs.org` 和 `ui.shadcn.com`。连接器每次启动都会检查沙箱是否有效，无效就退出。
+  Claude Code 启动时不带你的个人设置、hooks 和 MCP 服务器，它运行的命令也拿不到登录凭据。
+- 每次构建后，服务器会用浏览器打开页面。构建失败或页面报错时，错误会交给 Claude Code 修复，最多两次。
+- 单轮最长 12 分钟，源码和构建结果各不超过 24 MB。这类回合不能使用 `edit_app`。
 - 服务端代码在 `api/src/modules/computers`。接入其他 agent 只需要把它的输出转换成 `turn-events.ts` 里的事件。
 

@@ -11,7 +11,8 @@ import { InjectPool, type Pool } from '../../database/pool.provider'
 import { isoIn, NOW, nowPlus } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
 import { AgentService, NAME_TOOL, type LocalTools } from '../agent/agent.service'
-import { AppsService } from '../apps/apps.service'
+import { AppsService, type AppFile } from '../apps/apps.service'
+import { appSourcePath } from '../agent/app-file-tools'
 import type { UserCtx } from '../auth/access.service'
 import { JobRepository } from '../jobs/job.repository'
 import type { JobRow } from '../jobs/job.types'
@@ -19,19 +20,24 @@ import { ProjectsService } from '../projects/projects.service'
 import { RunChunkStore } from '../projects/run-chunk.store'
 import { SandboxService } from '../sandbox/sandbox.service'
 import { AttachmentsService } from '../storage/attachments.service'
+import { CoversService } from '../storage/covers.service'
+import { snapshotBase, snapshotUrl } from '../storage/snapshot-url'
+import { starterFiles } from '../templates/registry'
 import { TurnTranslator, type TurnEvent } from './turn-events'
 
-// ── Turns answered by an agent on the user's own computer ──
+// ── Turns done on the user's own computer ──
 //
-// The job is an ordinary one: the worker claims it, holds the app's container, keeps the
-// transcript and takes the build snapshot. Only the model loop moves. The worker *offers* the run
-// to a computer; its connector claims it, starts the agent installed there, and that agent works
-// through the same tools a cloud turn has, served over MCP with a token good for this one run.
-// What the agent says comes back as numbered batches in a run recording, which is durable and
-// readable from any process, so the worker and the request handlers need not be the same one.
+// Both halves of a turn move there: the model loop, run by the agent installed on that computer,
+// and the sandbox it works in. Its connector (app/public/connect.mjs) keeps the app in a folder,
+// installs, type-checks and builds it there inside an operating system sandbox, and sends back the
+// source and the finished build. No container of ours is involved.
 //
-// The agent gets no tool that touches the computer itself: a project's contents are not trusted
-// to drive someone's shell.
+// The job itself is an ordinary one, so the transcript, stopping and replay are the same. The
+// worker *offers* the run to a computer; the connector claims it, fetches the source, and starts
+// the agent, which reaches the database and the rest of the project over MCP with a token good for
+// this one run. What the agent says comes back as numbered batches in a run recording, which is
+// durable and readable from any process, so the worker and the request handlers need not be the
+// same one.
 
 /** A computer polls at least this often, so one quieter than this has gone. */
 const ONLINE_MS = 60_000
@@ -42,11 +48,19 @@ const CLAIM_MS = 45_000
 /** The connector reports every few seconds; past this its computer slept or lost its network. */
 const QUIET_MS = 60_000
 /**
- * Inside the 15 minutes a queue consumer may run (app/wrangler.jsonc), with room to start the
- * container and save: a turn that ends itself keeps its work and says why, one that is cut off does not.
+ * Inside the 15 minutes a queue consumer may run (app/wrangler.jsonc), with room to save: a turn
+ * that ends itself keeps its work and says why, one that is cut off does not.
  */
 const BUDGET_MS = 12 * 60_000
 const CHECK_MS = 3_000
+/** How long a turn that is over waits for the computer to send what it has: the source and a build. */
+const SETTLE_MS = 30_000
+/** How long a tool that adds files waits for them to be in the computer's folder. */
+const PULL_MS = 20_000
+
+/** Lovbase's own files in a generated app, kept current here as the container keeps them there. */
+const PLATFORM_FILES = ['src/lib/lovbase.ts', 'src/lib/member-gate.tsx']
+const PLATFORM_DEPS = ['button', 'card', 'input', 'label'].map((n) => `src/components/ui/${n}.tsx`)
 
 const TOKEN_PREFIX = 'lb_computer_'
 const RUN_PREFIX = 'lb_local'
@@ -58,20 +72,36 @@ export type Computer = { id: string; name: string; agent: string; online: boolea
 type ComputerRow = { id: string; user_id: string; name: string; agent: string }
 type RunRow = {
   run_id: string; computer_id: string; job_id: string; user_id: string; project_id: string; app_id: string
-  generation: number; status: 'ready' | 'claimed' | 'done'; created_at: string; last_seen_at: string | null
+  status: 'ready' | 'claimed' | 'done'; stopping: number; source_version: number | null; created_at: string; last_seen_at: string | null
 }
+/** An app's source for the computer's folder. `locked` files are Lovbase's: changes to them are undone. */
+export type LocalSource = {
+  version: number; files: (AppFile & { locked?: true })[]
+  /** Written to the folder's `.env`, for the app to reach its data. */
+  env: Record<string, string>
+  /** What the build has to be made for, or null when there is nowhere to keep one. */
+  base: string | null
+  /** Whether there is something to show at that version and no build of it yet. */
+  unbuilt: boolean
+}
+export type SourceChange = { version: number; changed: AppFile[]; deleted: string[] }
+
+class SourceMoved extends DomainError {
+  readonly status = 409
+  constructor() { super('The app was changed in Lovbase in the meantime') }
+}
+
+const editable = (path: string) => { try { appSourcePath(path, true); return true } catch { return false } }
+
 /** What the connector needs to start the agent. */
 export type RunBrief = {
-  runId: string; mcp: { url: string; token: string }; system: string
+  runId: string; appId: string; mcp: { url: string; token: string }; system: string
   content: ({ type: 'text'; text: string } | { type: 'image'; mediaType: string; data: string })[]
 }
 
 @Injectable()
 export class ComputersService {
   private readonly log = new Logger('computers')
-  /** Runs whose container lease this process already speaks for. */
-  private readonly leased = new Set<string>()
-
   constructor(
     @InjectPool() private readonly pool: Pool,
     private readonly schema: SchemaService,
@@ -85,6 +115,7 @@ export class ComputersService {
     private readonly sandbox: SandboxService,
     private readonly attachments: AttachmentsService,
     private readonly workspaces: WorkspacesService,
+    private readonly covers: CoversService,
   ) {}
 
   private get origin() { return new URL(this.cfg.env.BETTER_AUTH_URL).origin }
@@ -183,21 +214,100 @@ export class ComputersService {
       const [project, job] = await Promise.all([this.projects.get(run.project_id), this.jobs.get(run.job_id)])
       if (!job) throw new NotFound('Task not found')
       const messages = await this.attachments.rehydrate(job.input.messages) as UIMessage[]
-      const { system, content } = await this.agent.localBrief(project, run.app_id, run.user_id, messages, () => this.hold(run))
-      return { runId: run.run_id, mcp: { url: `${this.origin}/api/computers/mcp`, token: this.runToken(run.run_id) }, system, content }
+      const { system, content } = await this.agent.localBrief(project, run.app_id, run.user_id, messages)
+      return { runId: run.run_id, appId: run.app_id, mcp: { url: `${this.origin}/api/computers/mcp`, token: this.runToken(run.run_id) }, system, content }
     } catch (error) {
       await this.record(run, 0, [{ t: 'fail', message: error instanceof Error ? error.message : 'Could not prepare this turn' }])
       throw error
     }
   }
 
-  /** A batch from the connector, or none at all to say it is still working. Answers whether to stop. */
-  async report(computer: ComputerRow, runId: string, seq: number, events: TurnEvent[]): Promise<{ stop: boolean }> {
+  /** The run a connector is working on, if it is its own and still open. */
+  private async claimed(computer: ComputerRow, runId: string): Promise<RunRow | undefined> {
     const r = await this.pool.query(`UPDATE lb_computer_runs SET last_seen_at=${NOW} WHERE run_id=$1 AND computer_id=$2 AND status='claimed' RETURNING *`, [runId, computer.id])
-    const run = r.rows[0] as RunRow | undefined
+    return r.rows[0] as RunRow | undefined
+  }
+
+  private async mustClaim(computer: ComputerRow, runId: string): Promise<RunRow> {
+    const run = await this.claimed(computer, runId)
+    if (!run) throw new NotFound('This turn is over')
+    // They may have left the workspace since the turn began.
+    const { workspace_id } = await this.projects.get(run.project_id)
+    if (!await this.workspaces.forMember(run.user_id, workspace_id)) throw new NotFound('This turn is over')
+    return run
+  }
+
+  /**
+   * A batch from the connector, or none at all to say it is still working. `version` is the source
+   * its folder holds; the answer has the one that is saved, and whether to stop.
+   */
+  async report(computer: ComputerRow, runId: string, seq: number, events: TurnEvent[], version?: number): Promise<{ stop: boolean; version?: number }> {
+    const run = await this.claimed(computer, runId)
     if (!run) return { stop: true }
     if (events.length) await this.record(run, seq, events)
-    return { stop: await this.jobs.cancelRequested(run.job_id) }
+    if (version !== undefined && version !== run.source_version)
+      await this.pool.query('UPDATE lb_computer_runs SET source_version=$2 WHERE run_id=$1', [runId, version])
+    const [cancelled, { sourceVersion }] = await Promise.all([this.jobs.cancelRequested(run.job_id), this.apps.versions(run.app_id)])
+    return { stop: !!run.stopping || cancelled, version: sourceVersion }
+  }
+
+  // ── The app's source and its build, between here and the computer's folder ──
+
+  /** The saved source, or the blank app when nothing has been saved yet. */
+  private async saved(appId: string) {
+    const { files, version } = await this.apps.versionedSnapshot(appId)
+    return { version, exists: !!files?.length, files: files?.length ? files : await starterFiles() }
+  }
+
+  async source(computer: ComputerRow, runId: string): Promise<LocalSource> {
+    const run = await this.mustClaim(computer, runId)
+    const [{ version, exists, files }, project, app, starter] = await Promise.all([
+      this.saved(run.app_id), this.projects.get(run.project_id).then((p) => this.projects.ensureApiToken(p)),
+      this.apps.get(run.project_id, run.app_id), starterFiles(),
+    ])
+    const snapshotVersion = Number(app.snapshot_version)
+    const tree = new Map(files.map((f) => [f.path, f]))
+    // Only for apps on the generic template, which is what has these files.
+    if (tree.has(PLATFORM_FILES[0])) for (const f of starter)
+      if (PLATFORM_FILES.includes(f.path) || (PLATFORM_DEPS.includes(f.path) && !tree.has(f.path))) tree.set(f.path, f)
+    return {
+      version, files: [...tree.values()].map((f) => (editable(f.path) ? f : { ...f, locked: true as const })),
+      env: { VITE_LOVBASE_URL: this.origin, VITE_LOVBASE_WORKSPACE: project.id, VITE_LOVBASE_TOKEN: project.api_token },
+      base: this.cfg.snapshotsConfigured ? snapshotBase(run.app_id) : null,
+      unbuilt: exists ? snapshotVersion < version : !app.snap_at && project.ir.entities.length > 0,
+    }
+  }
+
+  /** What the computer's folder changed since `version`. Refused when that is no longer the saved one. */
+  async saveSource(computer: ComputerRow, runId: string, change: SourceChange): Promise<{ version: number }> {
+    const run = await this.mustClaim(computer, runId)
+    return this.applyChange(run, change)
+  }
+
+  private async applyChange(run: RunRow, { version, changed, deleted }: SourceChange) {
+    const { version: current, files } = await this.saved(run.app_id)
+    if (version !== current) throw new SourceMoved()
+    const tree = new Map(files.map((f) => [f.path, f]))
+    for (const path of deleted) if (editable(path)) tree.delete(path)
+    for (const { path, content, encoding } of changed) if (editable(path)) tree.set(path, { path, content, ...(encoding ? { encoding } : {}) })
+    // Without these it is not an app, whatever happened to the folder.
+    if (!tree.has('package.json') || !tree.has('index.html')) throw new DomainError('The app is missing package.json or index.html, so it was not saved')
+    await this.apps.saveSnapshot(run.app_id, [...tree.values()].toSorted((a, b) => a.path.localeCompare(b.path)), { elsewhere: true })
+    return { version: (await this.apps.versions(run.app_id)).sourceVersion }
+  }
+
+  /** The build of `version`: stored, shown to the user, and opened in a browser when `check` is set. */
+  async saveBuild(computer: ComputerRow, runId: string, version: number, body: ReadableStream<Uint8Array>, check: boolean) {
+    const run = await this.mustClaim(computer, runId)
+    if (version !== (await this.apps.versions(run.app_id)).sourceVersion) throw new SourceMoved()
+    if (!this.cfg.snapshotsConfigured || !await this.sandbox.storeBuild(run.app_id, body)) return { errors: [] }
+    await this.apps.markSnapshotted(run.app_id, version)
+    if (!check) return { errors: [] }
+    try { return await this.sandbox.checkBuild((await snapshotUrl(this.cfg, run.app_id)).href) }
+    catch (error) {
+      this.log.warn(`check of ${run.app_id}: ${error instanceof Error ? error.message : String(error)}`)
+      return { errors: [] }
+    }
   }
 
   private record(run: RunRow, seq: number, events: TurnEvent[]) {
@@ -216,27 +326,28 @@ export class ComputersService {
     if (prefix !== RUN_PREFIX || !runId || !signature) throw new Unauthorized()
     const expected = Buffer.from(this.runToken(runId)), given = Buffer.from(token!)
     if (expected.length !== given.length || !timingSafeEqual(expected, given)) throw new Unauthorized()
-    const run = (await this.pool.query(`SELECT * FROM lb_computer_runs WHERE run_id=$1 AND status='claimed'`, [runId])).rows[0] as RunRow | undefined
+    const run = (await this.pool.query(`SELECT * FROM lb_computer_runs WHERE run_id=$1 AND status='claimed' AND stopping=0`, [runId])).rows[0] as RunRow | undefined
     if (!run || await this.jobs.cancelRequested(run.job_id)) throw new Unauthorized('This turn is over')
     const project = await this.projects.get(run.project_id)
     if (!await this.workspaces.forMember(run.user_id, project.workspace_id)) throw new Unauthorized()
-    return this.agent.localTools(project, run.app_id, run.user_id, () => this.hold(run))
+    return this.agent.localTools(project, run.app_id, run.user_id, (files) => this.addFiles(run, files))
   }
 
-  /** Speak for the job's container lease, and make sure the container holds the app's source. */
-  private async hold(run: RunRow): Promise<boolean> {
-    if (!this.sandbox.configured) return false
-    if (!this.leased.has(run.run_id)) {
-      await this.sandbox.claimLease(run.app_id, Number(run.generation))
-      this.leased.add(run.run_id)
+  /** Files from our side, saved first and then picked up by the connector, which sees the new version. */
+  private async addFiles(run: RunRow, changed: AppFile[]) {
+    const { version } = await this.applyChange(run, { version: (await this.apps.versions(run.app_id)).sourceVersion, changed, deleted: [] })
+    for (const deadline = Date.now() + PULL_MS; Date.now() < deadline;) {
+      const row = (await this.pool.query('SELECT source_version FROM lb_computer_runs WHERE run_id=$1', [run.run_id])).rows[0]
+      if (Number(row?.source_version ?? -1) >= version) return
+      await new Promise((resolve) => setTimeout(resolve, 300))
     }
-    return this.sandbox.restoreIfFresh(run.app_id, () => this.apps.loadSnapshot(run.app_id))
+    throw new DomainError('The files were saved but have not reached this computer')
   }
 
   // ── The worker's side ──
 
   /** Offer the job's turn to its computer and stream back what the agent does with it. */
-  open(job: JobRow, generation: number, signal: AbortSignal): ReadableStream<UIMessageChunk> {
+  open(job: JobRow, signal: AbortSignal): ReadableStream<UIMessageChunk> {
     const runId = job.run_id, computerId = job.input.computerId
     return new ReadableStream<UIMessageChunk>({
       start: async (controller) => {
@@ -246,14 +357,13 @@ export class ComputersService {
           if (!computerId) throw new DomainError('No computer was chosen')
           send(turn.start())
           await this.pool.query(`INSERT INTO lb_computer_runs(run_id,computer_id,job_id,user_id,project_id,app_id,generation,status)
-            VALUES($1,$2,$3,$4,$5,$6,$7,'ready')`, [runId, computerId, job.id, job.user_id, job.project_id, job.app_id, generation])
+            VALUES($1,$2,$3,$4,$5,$6,0,'ready')`, [runId, computerId, job.id, job.user_id, job.project_id, job.app_id])
           await this.events.publish(`computer:${computerId}`, 'run')
-          await this.follow(runId, turn, send, signal)
+          await this.follow(job, turn, send, signal)
         } catch (error) {
           this.log.warn(`run ${runId} on ${computerId}: ${error instanceof Error ? error.message : String(error)}`)
           send(turn.fail(error instanceof Error ? error.message : String(error)))
         } finally {
-          this.leased.delete(runId)
           // Closing the run is what tells the connector to stop its agent, and retires the run's token.
           await this.pool.query(`UPDATE lb_computer_runs SET status='done' WHERE run_id=$1`, [runId]).catch(() => {})
           await this.chunks.discard(recordingOf(runId))
@@ -263,28 +373,55 @@ export class ComputersService {
     })
   }
 
-  private async follow(runId: string, turn: TurnTranslator, send: (chunks: UIMessageChunk[]) => void, signal: AbortSignal) {
+  private async follow({ id: jobId, run_id: runId }: JobRow, turn: TurnTranslator, send: (chunks: UIMessageChunk[]) => void, signal: AbortSignal) {
     const startedAt = Date.now()
     const reader = await this.chunks.reader(recordingOf(runId))
-    let cursor = '0-0', checked = Date.now()
+    let cursor = '0-0', checked = Date.now(), settling = 0
     try {
-      while (!turn.ended) {
-        if (signal.aborted) return send(turn.abort())
+      for (;;) {
+        if (signal.aborted && !turn.ended) send(turn.abort())
         const rows = await reader.read(cursor)
         for (const row of rows) {
           cursor = row.id
-          if (row.kind === 'chunk') for (const event of JSON.parse(row.chunk) as TurnEvent[]) send(turn.push(event))
+          if (row.kind !== 'chunk') continue
+          for (const event of JSON.parse(row.chunk) as TurnEvent[]) {
+            // The connector's last word: by then it has sent the source and the build.
+            const last = event.t === 'end' || event.t === 'fail'
+            // It hears of a stop by itself, and can be done before `signal` says so here.
+            if (last && !turn.ended && await this.jobs.cancelRequested(jobId)) send(turn.abort())
+            send(turn.push(event))
+            if (last) return
+          }
+        }
+        // Over for the user (stopped, out of time, or waiting for an answer) but not on the computer,
+        // which still has the work. The job stays open until that is in, so nothing else can touch
+        // the app in between.
+        if (turn.ended) {
+          if (!settling) {
+            settling = Date.now()
+            const told = await this.pool.query(`UPDATE lb_computer_runs SET stopping=1 WHERE run_id=$1 AND status='claimed'`, [runId])
+            if (!told.rowCount) return
+          } else if (Date.now() - settling > SETTLE_MS) return
         }
         if (Date.now() - checked < CHECK_MS) continue
         checked = Date.now()
         const run = (await this.pool.query('SELECT * FROM lb_computer_runs WHERE run_id=$1', [runId])).rows[0] as RunRow | undefined
         const quiet = checked - new Date(run?.last_seen_at ?? startedAt).getTime()
         // Codes, not sentences: the chat says these in the reader's language.
-        if (!run || run.status === 'done') send(turn.fail('computer_lost'))
-        else if (run.status === 'ready' && quiet > CLAIM_MS) send(turn.fail('computer_offline'))
-        else if (run.status === 'claimed' && quiet > QUIET_MS) send(turn.fail('computer_lost'))
-        else if (checked - startedAt > BUDGET_MS) send(turn.fail('computer_timeout'))
+        const gone = !run || run.status === 'done' ? 'computer_lost'
+          : run.status === 'ready' && quiet > CLAIM_MS ? 'computer_offline'
+          : run.status === 'claimed' && quiet > QUIET_MS ? 'computer_lost' : null
+        if (gone) return send(turn.fail(gone))
+        if (checked - startedAt > BUDGET_MS) send(turn.fail('computer_timeout'))
       }
     } finally { reader.close() }
+  }
+
+  /** The end of a turn that changed the app: its picture, or a note that there is no build to show. */
+  async finishBuild(projectId: string, appId: string) {
+    if (!this.cfg.snapshotsConfigured) return
+    const { sourceVersion, snapshotVersion } = await this.apps.versions(appId)
+    if (snapshotVersion < sourceVersion) return this.apps.markRuntime(appId, 'snapshot_failed')
+    await this.covers.capture(projectId, appId, (await snapshotUrl(this.cfg, appId)).href)
   }
 }

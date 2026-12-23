@@ -173,6 +173,9 @@ const CORE: string[] = [
     created_at ${CREATED},
     updated_at ${CREATED}
   )`,
+  // Set when the source was changed without the app's container, so what a container still running
+  // (or a kept volume) holds is older than what is saved. See SandboxService.restoreIfFresh.
+  `ALTER TABLE lb_apps ADD COLUMN container_stale INTEGER NOT NULL DEFAULT 0`,
   `CREATE INDEX IF NOT EXISTS lb_apps_project ON lb_apps(project_id, created_at)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS lb_apps_slug ON lb_apps(slug) WHERE slug IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS lb_log (

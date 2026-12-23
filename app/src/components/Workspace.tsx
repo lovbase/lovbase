@@ -85,6 +85,14 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
     setLive(!newestStill(state.apps.find((x) => x.id === appId)))
   }, [appId])
   useEffect(() => { if (building) setLive(true) }, [building])
+  /** Switch to the stored build if it is of the current source. */
+  const showBuild = (r: Awaited<ReturnType<typeof appRuntime>>) => {
+    if (r.state !== 'snapshot' || !r.snapUrl || r.snapshotVersion < r.sourceVersion) return false
+    setFinalizedSnapshot(r.snapUrl)
+    setReady(false)
+    setLive(false)
+    return true
+  }
   useEffect(() => {
     if (!live) return
     let active = true
@@ -92,11 +100,7 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
       if (document.visibilityState !== 'visible') return
       const r = await runtime({ data: { projectId, appId } }).catch(() => null)
       if (!active || !r) return
-      if (r.state === 'snapshot' && r.snapUrl && r.snapshotVersion >= r.sourceVersion) {
-        setFinalizedSnapshot(r.snapUrl)
-        setReady(false)
-        setLive(false)
-      } else if (r.state === 'snapshot_failed') {
+      if (!showBuild(r) && r.state === 'snapshot_failed') {
         setErr(t('preview.snapshotFailed', 'Static preview generation failed; start the live preview to try again'))
       }
     }
@@ -139,12 +143,18 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
   // host stops answering, which used to surface as the sandbox's raw JSON error inside the iframe.
   // Re-boot on entering the pane instead — the call is idempotent and also restores the source.
   const booted = useRef<string>('')
+  /** Asked for with the reload button, as opposed to there being nothing else to show. */
+  const wantsLive = useRef(false)
   useEffect(() => {
     if (pane !== 'preview' || !hasApp || booting || !live) return
     if (booted.current === appId) return
     booted.current = appId
     setReady(false)
-    openPreview()
+    if (wantsLive.current) { wantsLive.current = false; void openPreview(); return }
+    // A turn on the user's own computer leaves a build without there having been anything live, and
+    // showing that takes no container.
+    void runtime({ data: { projectId, appId } }).catch(() => null)
+      .then((r) => { if (booted.current === appId && !(r && showBuild(r))) void openPreview() })
   }, [pane, hasApp, appId, live])
 
   /**
@@ -230,7 +240,7 @@ export function Workspace({ state, appId, previewUrl, onPreviewUrl, refreshKey =
             {/* One button, one meaning: show me the newest. From a still that means starting the
                 sandbox, from the sandbox it means reloading it — a distinction the person pressing
                 it has no reason to hold. */}
-            <button onClick={() => { if (showingRest) return setLive(true); return previewUrl ? setNonce((n) => n + 1) : openPreview() }} disabled={booting}
+            <button onClick={() => { if (showingRest) { wantsLive.current = true; return setLive(true) } return previewUrl ? setNonce((n) => n + 1) : openPreview() }} disabled={booting}
               title={t('preview.refresh', 'Reload preview')}
               className="size-8 grid place-items-center rounded-lg border border-edge text-fg-dim hover:text-fg hover:border-edge-strong disabled:opacity-40 transition-colors cursor-pointer">
               <RefreshIcon spinning={booting} />

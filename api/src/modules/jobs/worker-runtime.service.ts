@@ -199,8 +199,9 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
         row.input.operation || row.input.computerId ? null : this.llm.configFor({ userId: row.user_id, workspaceId: project.workspace_id }, row.input.tier),
       ])
       if (!cfg && !row.input.operation && !row.input.computerId) throw new Error('No model configured')
-      await this.jobs.markWaitingCapacity(row.id, this.workerId)
-      while (!lease) {
+      // The user's own computer is the sandbox of its turns: no container, and no waiting for one.
+      if (!row.input.computerId) await this.jobs.markWaitingCapacity(row.id, this.workerId)
+      while (!lease && !row.input.computerId) {
         if (await this.jobs.cancelRequested(row.id)) {
           await this.jobs.finish(row.id, 'cancelled')
           return
@@ -227,9 +228,8 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
         return
       }
       const turn = { runId: row.run_id, project, app, userId: row.user_id, stored: row.input.messages }
-      const { generation } = lease
       const input = row.input.computerId
-        ? { ...turn, open: (signal: AbortSignal) => this.computers!.open(row, generation, signal) }
+        ? { ...turn, open: (signal: AbortSignal) => this.computers!.open(row, signal) }
         : { ...turn, ...await this.cloudModel(row, project.workspace_id) }
       const before = row.input.computerId ? await this.apps.versions(row.app_id) : null
       if (!await this.jobs.markRunning(row.id, this.workerId)) {
@@ -255,7 +255,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
       const live = await this.turns.start(input)
       liveTurn = live
       await live.done
-      // A computer's tool calls are served by other requests, so what they changed is read back here.
+      // The source came in through other requests, so whether it changed is read back here.
       if (before) live.touched = (await this.apps.versions(row.app_id)).sourceVersion > before.sourceVersion
       if (leaseLost) {
         await this.jobs.finish(row.id, 'interrupted', 'Sandbox lease was lost')
@@ -269,7 +269,8 @@ export class WorkerRuntimeService implements OnModuleInit, OnApplicationShutdown
       else {
         if (live.touched) {
           await this.jobs.markFinalizing(row.id, this.workerId)
-          await this.agent.finishBuild(project, row.app_id)
+          if (row.input.computerId) await this.computers!.finishBuild(project.id, row.app_id)
+          else await this.agent.finishBuild(project, row.app_id)
         }
         await this.jobs.finish(row.id, 'succeeded', undefined, {
           appGenerated: live.touched,

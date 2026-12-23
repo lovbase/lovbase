@@ -31,7 +31,8 @@ export function App() {
       </aside>
       <main className="flex-1 min-w-0">
         <Routes>
-          <Route path="/" element={ir.entities[0] ? <Navigate to={`/t/${ir.entities[0].dbName}`} replace /> : <p className="p-8 text-muted-foreground">No tables yet</p>} />
+          {/* Not "/": the stored build opens at an address of its own. */}
+          <Route path="*" element={ir.entities[0] ? <Navigate to={`/t/${ir.entities[0].dbName}`} replace /> : <p className="p-8 text-muted-foreground">No tables yet</p>} />
           <Route path="/t/:table" element={<TableRoute ir={ir} />} />
         </Routes>
       </main>

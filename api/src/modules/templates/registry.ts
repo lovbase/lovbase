@@ -36,7 +36,9 @@ const implementations: Record<TemplateId, Implementation> = {
 // Packaged at build time (api/scripts/package-templates.mjs) into the web app's static files as
 // `/_templates/<id>.json`, rather than into the code: they run to megabytes. A Worker reads them
 // through its assets binding (worker-entry.ts sets that up); a Node process reads the file.
-type Source = (id: TemplateId) => Promise<AppFile[]>
+/** `starter` is the blank app every other one begins as (sandbox/template). */
+type Packaged = TemplateId | 'starter'
+type Source = (id: Packaged) => Promise<AppFile[]>
 
 /** Where packaged files are, from wherever the process was started (app, api, repo root, image). */
 const directories = ['dist/client/_templates', 'public/_templates', '../app/public/_templates', 'app/public/_templates']
@@ -47,7 +49,7 @@ const fromDisk: Source = async (id) => {
 }
 
 let source: Source = fromDisk
-const cache = new Map<TemplateId, Promise<AppFile[]>>()
+const cache = new Map<Packaged, Promise<AppFile[]>>()
 
 /** Replaces where packaged files are read from (a Worker's assets). */
 export function setTemplateSource(next: Source) {
@@ -55,7 +57,7 @@ export function setTemplateSource(next: Source) {
   cache.clear()
 }
 
-function templateFiles(id: TemplateId): Promise<AppFile[]> {
+function templateFiles(id: Packaged): Promise<AppFile[]> {
   let files = cache.get(id)
   if (!files) {
     files = source(id).catch((err) => { cache.delete(id); throw err })
@@ -63,6 +65,9 @@ function templateFiles(id: TemplateId): Promise<AppFile[]> {
   }
   return files
 }
+
+/** The files of a new app: what a container holds before anything is restored into it. */
+export const starterFiles = () => templateFiles('starter')
 
 export function templateDefinition(id: TemplateId, version = 1) {
   const metadata = templateById(id)

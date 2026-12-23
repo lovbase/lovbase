@@ -77,7 +77,7 @@ export class AppOperationsService {
     const { files, version } = await this.apps.versionedSnapshot(ctx.app.id)
     if (files?.length) return { files: files.filter(f => isSourcePath(f.path)).map(f => ({ path: f.path, size: Buffer.byteLength(f.content) })), version }
     return this.withLease(ctx.app.id, async sandbox => {
-      await sandbox.restoreIfFresh(ctx.app.id, () => this.apps.loadSnapshot(ctx.app.id))
+      await sandbox.restoreIfFresh(ctx.app.id, this.apps)
       const r = await sandbox.files(ctx.app.id)
       return { ...r, files: r.files.filter(f => isSourcePath(f.path)), version }
     })
@@ -90,7 +90,7 @@ export class AppOperationsService {
     if (file?.encoding === 'base64') throw new DomainError('Binary files cannot be edited as text; use source export to download them')
     if (file) return { path, content: file.content, version: snapshot.version }
     return this.withLease(ctx.app.id, async sandbox => {
-      await sandbox.restoreIfFresh(ctx.app.id, () => this.apps.loadSnapshot(ctx.app.id))
+      await sandbox.restoreIfFresh(ctx.app.id, this.apps)
       return { ...await sandbox.readFile(ctx.app.id,path), version: (await this.apps.versions(ctx.app.id)).sourceVersion }
     })
   }
@@ -100,7 +100,7 @@ export class AppOperationsService {
     return this.withLease(ctx.app.id, async sandbox => {
       const version = (await this.apps.versions(ctx.app.id)).sourceVersion
       if (expectedVersion !== undefined && expectedVersion !== version) throw new DomainError('File version conflict; read the latest version before writing')
-      await sandbox.restoreIfFresh(ctx.app.id, () => this.apps.loadSnapshot(ctx.app.id))
+      await sandbox.restoreIfFresh(ctx.app.id, this.apps)
       // Export before changing anything: the best-effort Agent snapshot helper may swallow
       // failures, which would acknowledge a write without advancing its durable version.
       const { files } = await sandbox.exportFiles(ctx.app.id)
@@ -123,7 +123,7 @@ export class AppOperationsService {
   perform(ctx: AppCtx, operation: 'preview' | 'build' | 'publish'): Promise<Record<string, unknown>>
   async perform(ctx: AppCtx, operation: 'preview' | 'build' | 'publish'): Promise<Awaited<ReturnType<SandboxService['preview']>> | Awaited<ReturnType<SandboxService['build']>> | { ok: boolean; slug: string; files: number; url: string; error?: string }> {
     const { app } = ctx
-    await this.sandbox.restoreIfFresh(app.id, () => this.apps.loadSnapshot(app.id))
+    await this.sandbox.restoreIfFresh(app.id, this.apps)
     if (operation === 'preview') {
       const project = await this.projects.ensureApiToken(ctx.project)
       return this.sandbox.preview(app.id,{ workspaceId: project.id, apiToken: project.api_token })

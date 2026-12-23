@@ -4,11 +4,11 @@ import { Hono, type ErrorHandler, type NotFoundHandler } from 'hono'
 import { validator } from 'hono/validator'
 import { transferFiles } from './build-transfer'
 import { mimeFor, shq, type SandboxBackend, type SandboxConfig, type SandboxCtx, type StaticStore } from './backend'
-import { END, pack, safeRel, unpack, unpackBytes, type AppFile } from './pack'
+import { END, fromBase64, pack, safeRel, unpack, unpackBytes, type AppFile } from './pack'
 import { referenceDestination, type ReferenceCopyFile } from './reference-policy'
 import { SOURCE_SEARCH_SCRIPT, type SourceSearchInput, type SourceSearchResult } from './source-search'
 import { boundedExec, stopAgentScript } from './bounded-exec'
-import { checkPage } from './browser-check'
+import { checkBuild, checkPage } from './browser-check'
 
 type Llm = { baseUrl: string; apiKey: string; model: string }
 type Target = { workspaceId: string; apiToken: string }
@@ -84,6 +84,18 @@ export const SNAP = 'snap'
 // The underscore is for the preview token — the sandbox SDK mints them with one in, and a guard
 // that did not know that turned every cover of an unpublished app into a silent `bad url`.
 const OURS_TO_SHOOT = /^[a-z0-9][a-z0-9_-]{1,60}\.lovbase\.app$/
+/**
+ * Only ever open our own apps. A browser that will fetch any URL an API caller hands it is an
+ * SSRF hole with a rendering engine attached.
+ */
+function oursToOpen(url: string) {
+  try {
+    const { protocol, hostname } = new URL(url)
+    return protocol === 'https:' && OURS_TO_SHOOT.test(hostname)
+  } catch { return false }
+}
+/** More files than any build of a generated app has. */
+const MAX_BUILD_FILES = 2000
 
 type Env = { Variables: { sandbox: SandboxCtx; sb: SandboxBackend } }
 
@@ -122,6 +134,29 @@ export const sandboxApi = new Hono<Env>()
     if ((supplied && supplied !== current) || (!supplied && current))
       return c.json({ error: 'stale sandbox generation' }, 409)
     await next()
+  })
+  /**
+   * A build made somewhere else (the user's own computer), kept where `/snapshot` would have put
+   * it. Not under `/apps/:id`, whose requests all go through the app's container: no container is
+   * involved here, and asking one for its generation would start it.
+   */
+  .put('/builds/:id', json<{ files: { path: string; content: string }[] }>(), async (c) => {
+    const store = c.var.sandbox.store
+    if (!store) return c.json({ ok: false as const, error: 'no static store bound' }, 501)
+    const id = c.req.param('id')
+    if (!/^[a-z0-9]+$/.test(id)) return c.json({ error: 'bad app id' }, 400)
+    const { files } = c.req.valid('json')
+    if (!Array.isArray(files) || !files.length || files.length > MAX_BUILD_FILES
+      || files.some((f) => typeof f.content !== 'string' || typeof f.path !== 'string' || safeRel(f.path) !== f.path)
+      || !files.some((f) => f.path === 'index.html')) return c.json({ error: 'Invalid build' }, 400)
+    const built = files.map((f) => ({ path: f.path, bytes: fromBase64(f.content) }))
+    return c.json(await replaceBuild(store, `${SNAP}/${id}`, built, quotaClient(c.var.sandbox, id, 'build')))
+  })
+  /** A stored build loaded in a browser, and what it threw. No container either. */
+  .post('/visit', json<{ url: string }>(), async (c) => {
+    const { url } = c.req.valid('json')
+    if (!oursToOpen(url)) return c.json({ error: 'bad url' }, 400)
+    return c.json(await checkBuild(url, c.var.sandbox.visit))
   })
   // Starting a turn and waiting for it are two requests, not one: see `startRun`.
   .post('/apps/:id/run', json<RunBody>(), async (c) => c.json(await startRun(c.var.sb, c.var.sandbox.config, c.req.valid('json'))))
@@ -267,13 +302,9 @@ export const sandboxApi = new Hono<Env>()
     const shoot = c.var.sandbox.shoot
     if (!shoot) return c.json({ error: 'no browser bound; covers are unavailable on this backend' }, 501)
     const { url } = c.req.valid('json')
-    let target: URL
-    try { target = new URL(url) } catch { return c.json({ error: 'bad url' }, 400) }
-    // Only ever photograph our own published apps. A browser that will fetch any URL an API
-    // caller hands it is an SSRF hole with a rendering engine attached.
-    if (target.protocol !== 'https:' || !OURS_TO_SHOOT.test(target.hostname)) return c.json({ error: 'bad url' }, 400)
+    if (!oursToOpen(url)) return c.json({ error: 'bad url' }, 400)
     try {
-      const png = await shoot(target.toString())
+      const png = await shoot(url)
       // 422 rather than an error: the page loaded, there was just nothing on it worth keeping.
       if (!png) return c.json({ error: 'blank' }, 422)
       return new Response(png, { headers: { 'content-type': 'image/png' } })
@@ -643,14 +674,6 @@ export async function buildInto(sb: SandboxBackend, store: StaticStore, prefix: 
     if (ms <= 0) throw new PreviewDeadline()
     return ms
   }
-  // Await every storage mutation before checking the deadline. Racing a put against a timer
-  // would let it finish AFTER rollback and silently overwrite the restored preview.
-  const checked = async <T,>(operation: () => Promise<T>) => {
-    remaining()
-    const result = await operation()
-    remaining()
-    return result
-  }
   const execute = (script: string, defaultTimeout?: number) => budgetMs === undefined
     ? sb.exec(script, defaultTimeout ? { timeoutMs: defaultTimeout } : undefined)
     : boundedExec(sb, script, remaining())
@@ -674,13 +697,30 @@ export async function buildInto(sb: SandboxBackend, store: StaticStore, prefix: 
   remaining()
   const files = packed.success ? unpackBytes(packed.stdout) : []
   if (files.length === 0) return { ok: false as const, error: 'The build produced no files', stderr: built.stdout.slice(-1500) }
+  return replaceBuild(store, prefix, files, quota, { remaining, buildMs })
+}
+
+/**
+ * Put a built tree under `prefix` in place of the one there, counting it against the account.
+ * Whatever fails, the build that was there before is the one that stays.
+ */
+async function replaceBuild(store: StaticStore, prefix: string, files: { path: string; bytes: Uint8Array }[],
+  quota?: ReturnType<typeof quotaClient>, { remaining = () => Infinity, buildMs = 0 } = {}) {
+  const startedAt = Date.now()
+  // Await every storage mutation before checking the deadline. Racing a put against a timer
+  // would let it finish AFTER rollback and silently overwrite the restored preview.
+  const checked = async <T,>(operation: () => Promise<T>) => {
+    remaining()
+    const result = await operation()
+    remaining()
+    return result
+  }
   const bytes=files.reduce((n,f)=>n+f.bytes.byteLength,0)
   let reservation: string | null = null
   const keep = new Set<string>()
   const backups=new Map<string,{bytes:Uint8Array;contentType:string}>()
   const written = new Set<string>()
   let mutated = false
-  const uploadStartedAt = Date.now()
   try {
     // Capture the reservation before checking time so an over-budget reserve is released too.
     remaining()
@@ -704,7 +744,7 @@ export async function buildInto(sb: SandboxBackend, store: StaticStore, prefix: 
     for (const file of files.filter(f => f.path === 'index.html')) await upload(file)
     const removed=await checked(() => store.deletePrefix(`${prefix}/`,written))
     if(reservation)await quota!.commit(reservation)
-    console.info('preview_saved', { prefix, buildMs, uploadMs: Date.now() - uploadStartedAt, totalMs: Date.now() - startedAt })
+    console.info('preview_saved', { prefix, buildMs, uploadMs: Date.now() - startedAt, totalMs: buildMs + Date.now() - startedAt })
     return {ok:true as const,files:written.size,removed,bytes}
   } catch(e) {
     const cleanupStartedAt = Date.now()
@@ -717,7 +757,7 @@ export async function buildInto(sb: SandboxBackend, store: StaticStore, prefix: 
       } catch (error) { throw new PreviewCleanupError(error) }
     }
     if(reservation)await quota!.abort(reservation)
-    console.info('preview_rolled_back', { prefix, buildMs, cleanupMs: Date.now() - cleanupStartedAt, totalMs: Date.now() - startedAt })
+    console.info('preview_rolled_back', { prefix, buildMs, cleanupMs: Date.now() - cleanupStartedAt, totalMs: buildMs + Date.now() - startedAt })
     throw e
   }
 }

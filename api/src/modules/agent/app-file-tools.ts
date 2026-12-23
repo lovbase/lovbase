@@ -87,7 +87,9 @@ type Dependencies = {
   checkPage?: () => Promise<PageCheck>
 }
 
-type AppFileToolName = 'list_app_files' | 'read_app_file' | 'read_app_files' | 'search_app_files' | 'edit_app_file' | 'edit_app_files' | 'write_app_file' | 'run_app_command' | 'check_app_preview'
+/** The tools that stand in for having the app's source in front of you. */
+export const APP_FILE_TOOLS = ['list_app_files', 'read_app_file', 'read_app_files', 'search_app_files', 'edit_app_file', 'edit_app_files', 'write_app_file', 'run_app_command', 'check_app_preview'] as const
+type AppFileToolName = (typeof APP_FILE_TOOLS)[number]
 
 export function appFileTools({ sandbox, appId, ensureSource, persist, onTouched, checkPage }: Dependencies): Record<AppFileToolName, Tool<any, any>> {
   let pendingWrite = Promise.resolve()
