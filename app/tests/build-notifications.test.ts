@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { buildNotificationUrl, claimBuildNotification, desktopNotificationsEnabled, setDesktopNotificationsEnabled, showBuildNotification } from '../src/lib/build-notifications'
+import { buildNotificationUrl, claimBuildNotification, desktopNotificationsEnabled, noticeHint, noticeOpensChat, noticeShownHere, noticeSubject, noticeTitle, setDesktopNotificationsEnabled, showBuildNotification } from '../src/lib/build-notifications'
 
 const originals = new Map(['localStorage','window','navigator','Notification'].map(key => [key,Object.getOwnPropertyDescriptor(globalThis,key)]))
 function global(key: string, value: unknown) { Object.defineProperty(globalThis,key,{value,configurable:true,writable:true}) }
@@ -50,4 +50,23 @@ test('browser delivery respects opt-in and permission and includes the app desti
   global('Notification',{permission:'denied'})
   await showBuildNotification('Done','App','job2',url)
   expect(deliveries).toHaveLength(1)
+})
+
+test('a result is not announced where it already shows, but a folded chat still gets it', () => {
+  const turn = { id: 'j', projectId: 'p', appId: 'a', appName: 'App', projectName: 'App', kind: 'failed', operation: null, reason: null, finishedAt: '' } as const
+  const publish = { ...turn, operation: 'publish' } as const
+  expect(noticeShownHere(turn, { projectId: 'p', appId: 'a', chatOpen: true })).toBe(true)
+  expect(noticeShownHere(turn, { projectId: 'p', appId: 'a', chatOpen: false })).toBe(false)
+  expect(noticeShownHere(turn, { projectId: 'other', appId: 'a', chatOpen: true })).toBe(false)
+  expect(noticeShownHere(turn, undefined)).toBe(false)
+  expect(noticeShownHere(publish, { projectId: 'p', appId: 'a', chatOpen: false })).toBe(true)
+  expect(noticeShownHere(publish, { projectId: 'p', appId: 'b', chatOpen: true })).toBe(false)
+  expect(noticeOpensChat(turn)).toBe(true)
+  expect(noticeOpensChat(publish)).toBe(false)
+  expect(noticeSubject(turn)).toBe('App')
+  expect(noticeSubject({ ...turn, projectName: 'Project' })).toBe('Project · App')
+  const t = (_: string, fallback: string) => fallback
+  expect(noticeTitle(t, publish)).toBe('Publishing failed')
+  expect(noticeHint(t, { ...turn, reason: 'computer_offline' })).toContain('offline')
+  expect(noticeHint(t, { ...turn, kind: 'completed' })).toBeNull()
 })

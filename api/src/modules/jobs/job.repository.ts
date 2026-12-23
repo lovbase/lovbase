@@ -7,7 +7,7 @@ import { randomId } from '../../common/ids'
 import { InjectPool, type Pool, type PoolClient } from '../../database/pool.provider'
 import { bool, date, inJson, isoIn, json, NOW } from '../../database/sql'
 import { SchemaService } from '../../database/schema.service'
-import type { JobRow, JobState, TurnJobInput, TurnRecovery } from './job.types'
+import type { JobNotice, JobRow, JobState, JobStatus, NoticeReason, TurnJobInput, TurnRecovery } from './job.types'
 import { dropEmptyTurns } from '../projects/conversation.service'
 import { EventsService } from '../../common/events.service'
 import { PushService } from '../push/push.service'
@@ -31,6 +31,14 @@ export function toJob(row: any): JobRow {
     created_at: date(row.created_at)!,
     updated_at: date(row.updated_at)!,
   }
+}
+
+function noticeReason(row: { status: JobStatus; error: string | null; termination: string | null }): NoticeReason | null {
+  if (row.termination === 'out_of_credits') return 'credits'
+  const computer = /\bcomputer_(?:offline|lost|timeout)\b/.exec(row.error ?? '')?.[0]
+  if (computer) return computer as NoticeReason
+  if (/No model configured/.test(row.error ?? '')) return 'no_model'
+  return row.status === 'interrupted' ? 'interrupted' : null
 }
 
 @Injectable()
@@ -294,16 +302,19 @@ export class JobRepository {
   }
 
   /** Only terminal results created by the notification-aware worker enter this feed. */
-  async notifications(userId: string) {
+  async notifications(userId: string): Promise<JobNotice[]> {
     await this.schema.ready()
     const result = await this.pool.query(`SELECT j.id,j.project_id AS "projectId",j.app_id AS "appId",
       a.name AS "appName",p.name AS "projectName",j.result->>'notification' AS kind,
-      j.finished_at AS "finishedAt"
+      j.finished_at AS "finishedAt",j.input->>'operation' AS operation,j.status,j.error,
+      j.result->>'terminationReason' AS termination
       FROM lb_jobs j JOIN lb_apps a ON a.id=j.app_id JOIN lb_projects p ON p.id=j.project_id
       WHERE j.user_id=$1 AND ${inMemberWorkspace('p', '$1')} AND j.notification_read_at IS NULL
         AND j.result->>'notification' IN ('completed','failed')
       ORDER BY j.finished_at DESC,j.id DESC LIMIT 20`, [userId])
-    return result.rows as { id: string; projectId: string; appId: string; appName: string; projectName: string; kind: 'completed' | 'failed'; finishedAt: string }[]
+    return result.rows.map(({ status, error, termination, ...row }) => ({
+      ...row, reason: row.kind === 'failed' ? noticeReason({ status, error, termination }) : null,
+    })) as JobNotice[]
   }
 
   async readNotifications(userId: string, ids: string[]) {

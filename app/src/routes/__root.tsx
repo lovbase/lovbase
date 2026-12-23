@@ -10,6 +10,7 @@ import { getLayout } from '../functions/layout'
 import { LayoutProvider } from '../lib/layout-context'
 import { Analytics } from '../components/Analytics'
 import { DialogsProvider } from '../components/Dialogs'
+import { ToastProvider } from '../components/ui/toast'
 import { chunkRecoveryScript } from '../lib/chunk-recovery'
 import { PageScrollRestoration } from '../components/PageScrollRestoration'
 import { PwaStatus } from '../components/PwaStatus'
@@ -73,7 +74,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <I18nProvider initial={locale}><LayoutProvider value={layout}><TooltipProvider><DialogsProvider><CheckoutSyncProvider>{children}</CheckoutSyncProvider><PwaStatus /></DialogsProvider></TooltipProvider></LayoutProvider><Analytics /></I18nProvider>
+        <I18nProvider initial={locale}><LayoutProvider value={layout}><TooltipProvider><ToastProvider><DialogsProvider><CheckoutSyncProvider>{children}</CheckoutSyncProvider><PwaStatus /></DialogsProvider></ToastProvider></TooltipProvider></LayoutProvider><Analytics /></I18nProvider>
         <TanStackDevtools
           config={{
             position: 'bottom-right',
