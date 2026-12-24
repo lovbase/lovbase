@@ -102,6 +102,17 @@ test('an existing customer must match the verified account and mode', async () =
   await expect(f.service.portalUrl(f.id)).rejects.toThrow('migration is required')
 })
 
+test('a buyer who leaves while the Stripe account is being checked does not block the next one', async () => {
+  const f = await fixture()
+  const checked = f.fake.accounts.retrieve
+  let asked = false
+  f.fake.accounts.retrieve = () => { asked = true; return new Promise<never>(() => {}) }
+  void f.service.portalUrl(f.id)
+  while (!asked) await new Promise((r) => setTimeout(r, 1))
+  f.fake.accounts.retrieve = checked
+  expect(await f.service.portalUrl(f.id)).toContain('billing.stripe.com')
+})
+
 test('post-commit sync failure stays durable and duplicate delivery can recover it', async () => {
   const f = await fixture()
   f.paidSubscription()

@@ -19,7 +19,6 @@ const TTL_MS = 6 * 60 * 60_000
 const RETRY_MS = 5 * 60_000
 const log = new Logger('public-prices')
 let cache: { at: number; ok: boolean; index: Map<string, PublicPrice> } | null = null
-let inflight: Promise<Map<string, PublicPrice>> | null = null
 
 /** `openai/gpt-5.1-2025-11-13` and `gpt-5-1` are the same key. */
 export const priceKey = (id: string) =>
@@ -55,6 +54,6 @@ async function load(): Promise<Map<string, PublicPrice>> {
 /** Cached for hours; a failed fetch is retried after minutes rather than on every call. */
 export async function publicPrices(): Promise<Map<string, PublicPrice>> {
   if (cache && Date.now() - cache.at < (cache.ok ? TTL_MS : RETRY_MS)) return cache.index
-  inflight ??= load().finally(() => { inflight = null })
-  return inflight
+  // Not shared while in flight: in a Worker the promise belongs to one request and dies with it.
+  return load()
 }
