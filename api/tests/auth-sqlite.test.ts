@@ -78,3 +78,25 @@ describe('an instance whose set-up never finished', () => {
     expect(await shared.api.getSession({ headers: new Headers() })).toBeNull()
   })
 })
+
+describe('a request that ended in the middle of a query', () => {
+  // The Worker drops the request, and with it whatever it was waiting for.
+  test('does not keep the database from the ones that come after it', async () => {
+    let hang = true
+    const leaving = createAuth(cfg, { ...pool, connect: () => pool.connect(), end: () => pool.end(),
+      query: (sql: string, params?: unknown[]) => {
+        if (!hang) return pool.query(sql, params)
+        hang = false
+        return new Promise<never>(() => {})
+      } } as typeof pool)
+    const signIn = () => leaving.handler(new Request('http://localhost:3000/api/auth/sign-in/email', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'nobody@example.com', password: 'whatever-it-is-1' }),
+    }))
+    void signIn()
+    await Bun.sleep(20)
+    expect(hang).toBe(false)
+    const second = await Promise.race([signIn().then((r) => r.status), Bun.sleep(2000).then(() => 'stuck')])
+    expect(second).toBe(401)
+  })
+})

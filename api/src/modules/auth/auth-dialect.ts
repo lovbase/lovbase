@@ -67,10 +67,21 @@ class PoolDriver implements Driver {
   async destroy() {}
 }
 
+/**
+ * Kysely takes SQLite to be one connection and queues every query on a lock. Ours is not: the pool
+ * runs statements side by side and keeps each transaction in a session of its own. In a Worker the
+ * lock is also a promise shared between requests, which must not happen: whoever waits for a lock
+ * another request holds fails when that request ends, and a request dropped while holding it never
+ * gives it back, so nobody served by that isolate can sign in or be recognised again.
+ */
+class PlatformAdapter extends SqliteAdapter {
+  override get supportsMultipleConnections() { return true }
+}
+
 /** A Kysely dialect over the platform pool. The pool's lifetime is the pool provider's business. */
 export class PlatformDialect implements Dialect {
   constructor(private readonly pool: Pool) {}
-  createAdapter() { return new SqliteAdapter() }
+  createAdapter() { return new PlatformAdapter() }
   createDriver() { return new PoolDriver(this.pool) }
   createQueryCompiler() { return new SqliteQueryCompiler() }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
