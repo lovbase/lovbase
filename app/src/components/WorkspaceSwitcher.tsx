@@ -10,6 +10,7 @@ import {
 import { createWorkspace, switchWorkspace } from '../functions'
 import { useT } from '../lib/i18n'
 import { track } from '../lib/posthog'
+import { ROW_OFF, SIDEBAR_ROW } from '../lib/sidebar-row'
 import { workspaceName } from '../lib/workspace'
 import { Badge } from './Badge'
 import { useDialogs } from './Dialogs'
@@ -26,6 +27,7 @@ export function WorkspaceSwitcher({ workspace, workspaces, open, onProject }: {
   const create = useServerFn(createWorkspace)
   const [busy, setBusy] = useState(false)
   const name = workspaceName(workspace, t)
+  const fade = `transition-opacity duration-200 ${open ? 'opacity-100' : 'opacity-0'}`
   const about = (w: Workspace) => `${planOf(w.plan).name} · ${memberCount(w.members, t)}`
 
   async function run(action: () => Promise<unknown>) {
@@ -52,14 +54,12 @@ export function WorkspaceSwitcher({ workspace, workspaces, open, onProject }: {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger disabled={busy} render={<button title={open ? undefined : name} aria-label={t('workspace.switch', 'Workspace: {name}').replace('{name}', name)}
-        className={`h-11 flex items-center rounded-[10px] transition-colors cursor-pointer text-left overflow-hidden whitespace-nowrap disabled:opacity-60 hover:bg-fg/5 data-popup-open:bg-fg/5 ${open ? 'w-full gap-2 pl-1.5 pr-2' : 'w-10 mx-auto justify-center'}`} />}>
-        <Badge name={name} size="lg" />
-        <span className={`flex-1 min-w-0 ${open ? '' : 'hidden'}`}>
-          <span className="block text-[13px] font-medium truncate leading-tight">{name}</span>
-          <span className="block text-[11px] text-fg-dim leading-tight mt-0.5">{about(workspace)}</span>
-        </span>
-        <ChevronsUpDown className={`size-4 text-fg-dim shrink-0 ${open ? '' : 'hidden'}`} />
+      <DropdownMenuTrigger disabled={busy} render={<button title={name} aria-label={t('workspace.switch', 'Workspace: {name}').replace('{name}', name)}
+        className={`w-full gap-2 px-2 cursor-pointer text-left disabled:opacity-60 data-popup-open:bg-fg/5 ${SIDEBAR_ROW} ${ROW_OFF}`} />}>
+        {/* One line, like the rows under it; the plan and the member count are in the menu. */}
+        <Badge name={name} />
+        <span className={`flex-1 truncate font-medium text-fg ${fade}`}>{name}</span>
+        <ChevronsUpDown className={`size-3.5 text-fg-dim shrink-0 ${fade}`} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={4} className="w-(--anchor-width) min-w-60 p-1.5">
         <DropdownMenuGroup>
