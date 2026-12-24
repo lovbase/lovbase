@@ -1,6 +1,6 @@
 import { UpgradeButton } from '../components/UpgradeButton'
 import { CheckoutNotice } from '../components/CheckoutNotice'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 import { templatesFor, type TeamId } from '@lovbase/core/teams'
@@ -28,6 +28,9 @@ function greeting(hour: number, t: T): string {
   return t('home.greeting.evening', 'Good evening')
 }
 
+/** The hour where the person is. The server's clock is in UTC, so there it is not known. */
+const useHour = () => useSyncExternalStore<number | null>(() => () => {}, () => new Date().getHours(), () => null)
+
 // The signed-in home. `/` is the public landing and redirects here for anyone with a session,
 // so neither page has to render the other's shell first.
 export const Route = createFileRoute('/home')({
@@ -45,6 +48,7 @@ function HomeRoute() {
 
 function AppHomeBody({ user, workspaces, projects, folders, limit, credits, tiers, team }: Awaited<ReturnType<typeof getProjects>>) {
   const router = useRouter()
+  const hour = useHour()
   const create = useServerFn(newProject)
   const save = useServerFn(saveTeam)
   const t = useT()
@@ -118,8 +122,9 @@ function AppHomeBody({ user, workspaces, projects, folders, limit, credits, tier
       <main className={`flex-1 min-w-0 m-2 sm:ml-0 panel-card overflow-hidden flex-col relative lb-rise-slow ${starting ? 'hidden' : 'flex'}`}>
         <section className="flex-1 flex flex-col items-center justify-center px-4 sm:px-6 pt-16 pb-16 relative z-10">
           <Logo size={44} />
-          <h1 className="font-display text-[40px] sm:text-[52px] font-medium tracking-tight leading-none mt-6 text-fg">
-            {greeting(new Date().getHours(), t)}{user.name ? `, ${user.name}` : ''}
+          {/* Held in place, unseen, until the hour is known: the server's guess wished people good night at ten in the morning. */}
+          <h1 className={`font-display text-[40px] sm:text-[52px] font-medium tracking-tight leading-none mt-6 text-fg ${hour === null ? 'invisible' : ''}`}>
+            {greeting(hour ?? 9, t)}{user.name ? `, ${user.name}` : ''}
           </h1>
 
           <div className="w-full max-w-[42rem] mt-10 text-left">

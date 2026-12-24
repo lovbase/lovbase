@@ -15,6 +15,7 @@ import { AdminBuildRequests } from '../components/AdminBuildRequests'
 import { seoNoIndex } from '../lib/seo'
 import { AdminModelSettings } from '../components/AdminModelSettings'
 import { AdminTemplates } from '../components/AdminTemplates'
+import { AdminUnavailable } from '../components/AdminUnavailable'
 import { Loading } from '../components/ui/loading'
 
 /** The page grew one section at a time into a single long scroll; these are its rooms. */
@@ -37,6 +38,7 @@ export const Route = createFileRoute('/admin')({
   validateSearch: (s: Record<string, unknown>): { tab?: AdminTab } =>
     ADMIN_TABS.some((x) => x.id === s.tab) ? { tab: s.tab as AdminTab } : {},
   component: Admin,
+  errorComponent: AdminUnavailable,
   head: () => seoNoIndex('Admin · Lovbase'),
 })
 
