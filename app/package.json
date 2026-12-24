@@ -9,7 +9,7 @@
     "dev": "node scripts/dev.mjs",
     "generate-routes": "tsr generate",
     "build": "vite build",
-    "build:cloudflare": "LOVBASE_TARGET=cloudflare vite build",
+    "build:cloudflare": "LOVBASE_TARGET=cloudflare vite build && node scripts/check-client.mjs",
     "deploy": "bun run --cwd ../api build && bun run build:cloudflare && wrangler deploy",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

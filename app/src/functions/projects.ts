@@ -1,12 +1,13 @@
 import { createServerFn } from '@tanstack/react-start'
 import { planOf } from '@lovbase/core/plans'
 import {
-  AnalyticsService, AppsService, AttachmentsService, ConversationService, CoversService,
-  CreditsService, EdgeAnalyticsService, FILES_PREFIX, FoldersService, JobRepository, LlmService, ProjectsService,
+  AnalyticsService, AppsService, AttachmentsService, CoversService,
+  CreditsService, EdgeAnalyticsService, FILES_PREFIX, FoldersService, LlmService, ProjectsService,
   ProjectDataService, SandboxLeaseService, SandboxService, TeamProfileService, WorkspacesService, assertWorkspaceOwner, svc, type Workspace,
 } from '@lovbase/api'
 import { ConfigService, type ProjectCtx } from '@lovbase/api'
 import { requireProject, requireUser } from './_ctx'
+import { historyOf, NOTHING_YET, type History } from './_history'
 import { randomShareToken } from './_ids'
 
 /** The plan's project cap. A workspace that is not someone's own has none to give until it has a plan. */
@@ -120,18 +121,6 @@ export const getProjectState = createServerFn()
     const { user, project } = await requireProject(data.projectId)
     return stateOf(user, project)
   })
-
-/** What has happened in a project so far. */
-async function historyOf(projectId: string) {
-  const [projects, conversation, jobs] = await Promise.all([svc(ProjectsService), svc(ConversationService), svc(JobRepository)])
-  const [log, chat, job, legacyLive] = await Promise.all([
-    projects.history(projectId), conversation.getChat(projectId), jobs.stateForProject(projectId), conversation.liveRun(projectId),
-  ])
-  return { log, chat, job, legacyLive }
-}
-type History = Awaited<ReturnType<typeof historyOf>>
-/** A project created a moment ago: known without asking. */
-const NOTHING_YET: History = { log: [], chat: [], job: null, legacyLive: null }
 
 /**
  * Everything the builder needs to open a project. The person is waiting for this, and every query
