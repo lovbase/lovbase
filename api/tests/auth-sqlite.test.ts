@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { localPool } from '@lovbase/core/platformdb/local'
 import type { ConfigService } from '../src/config/config.service'
 import { SchemaService } from '../src/database/schema.service'
-import { createAuth } from '../src/modules/auth/auth.provider'
+import { createAuth, settledAuth } from '../src/modules/auth/auth.provider'
 
 // Better Auth on the platform's SQLite database, through the Kysely dialect over the pool facade.
 
@@ -51,5 +51,30 @@ describe('Better Auth on SQLite', () => {
   test('refuses a wrong password and a duplicate sign-up', async () => {
     await expect(auth.api.signInEmail({ body: { email: 'ada@example.com', password: 'wrong password!!' } })).rejects.toThrow()
     await expect(auth.api.signUpEmail({ body: { email: 'ada@example.com', password: 'another password', name: 'Ada 2' } })).rejects.toThrow()
+  })
+})
+
+describe('an instance whose set-up never finished', () => {
+  // In a Worker the set-up belongs to the first visitor's request, and dies with it if they leave.
+  test('does not take later requests down with it, and the first that finishes is kept', async () => {
+    let made = 0
+    const shared = settledAuth(() => {
+      const real = createAuth(cfg, pool)
+      return ++made === 1 ? { ...real, $context: new Promise<never>(() => {}) } : real
+    })
+    void shared.api.getSession({ headers: new Headers() })
+    expect(await shared.api.getSession({ headers: new Headers() })).toBeNull()
+    expect((await shared.handler(new Request('http://localhost:3000/api/auth/get-session'))).status).toBe(200)
+    expect(made).toBe(2)
+  })
+
+  test('a set-up that failed is tried again by the next request', async () => {
+    let made = 0
+    const shared = settledAuth(() => {
+      const real = createAuth(cfg, pool)
+      return ++made === 1 ? { ...real, $context: Promise.reject(new Error('no database yet')) } : real
+    })
+    await expect(shared.api.getSession({ headers: new Headers() })).rejects.toThrow('no database yet')
+    expect(await shared.api.getSession({ headers: new Headers() })).toBeNull()
   })
 })

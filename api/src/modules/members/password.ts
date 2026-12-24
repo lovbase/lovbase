@@ -32,12 +32,12 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return diff === 0
 }
 
-let dummy: Promise<string> | null = null
+let dummy: string | null = null
 /**
  * A hash to check against when the username does not exist, so an unknown name costs as long as
  * a wrong password and the timing does not say which usernames are real.
  */
-export const dummyHash = () => (dummy ??= hashPassword('lovbase-not-a-member'))
+export const dummyHash = async () => (dummy ??= await hashPassword('lovbase-not-a-member'))
 
 export async function sha256Hex(value: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)))

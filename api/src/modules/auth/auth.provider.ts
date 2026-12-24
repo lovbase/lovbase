@@ -6,11 +6,34 @@ import { PLATFORM_POOL, type Pool } from '../../database/pool.provider'
 import { authDatabase } from './auth-dialect'
 
 export const BETTER_AUTH = Symbol('BETTER_AUTH')
-export type BetterAuth = ReturnType<typeof betterAuth>
+type FullAuth = ReturnType<typeof betterAuth>
+/** The part of Better Auth the app uses; see `settledAuth` for why it is not the instance itself. */
+export type BetterAuth = { api: Pick<FullAuth['api'], 'getSession'>; handler: FullAuth['handler'] }
 
 /** Better Auth owns sessions, passwords and OAuth; its tables are created by SchemaService. */
 export function provideAuth(c: Container) {
-  c.provide(BETTER_AUTH, (di) => createAuth(di.get(ConfigService), di.get<Pool>(PLATFORM_POOL)))
+  c.provide(BETTER_AUTH, (di) => settledAuth(() => createAuth(di.get(ConfigService), di.get<Pool>(PLATFORM_POOL))))
+}
+
+/**
+ * Better Auth starts setting itself up the moment it is created and keeps the promise. In a Worker
+ * that promise belongs to the request that created it: if that visitor leaves first it never
+ * settles, and every signed-in request of the isolate fails from then on. So, as with the schema
+ * (SchemaService.ready), only an instance that finished is kept. Requests that overlap before
+ * then each make their own.
+ */
+export function settledAuth(create: () => BetterAuth & { $context: Promise<unknown> }): BetterAuth {
+  let settled: BetterAuth | null = null
+  const get = async () => {
+    if (settled) return settled
+    const auth = create()
+    await auth.$context
+    return settled ??= auth
+  }
+  return {
+    api: { getSession: (async (input: never) => (await get()).api.getSession(input)) as BetterAuth['api']['getSession'] },
+    handler: async (req) => (await get()).handler(req),
+  }
 }
 
 export function createAuth(cfg: ConfigService, pool: Pool) {

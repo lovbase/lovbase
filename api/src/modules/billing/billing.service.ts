@@ -39,7 +39,12 @@ type PackPayment = { pack: NonNullable<ReturnType<typeof packOf>>; paymentIntent
 @Injectable()
 export class BillingService {
   private client: Stripe | undefined
-  private identity: Promise<void> | undefined
+  /**
+   * The Stripe account was checked and is ours. The outcome, never the promise: in a Worker a promise
+   * dies with the request that started it, and a buyer closing the page mid-check would block
+   * every later payment of the isolate.
+   */
+  private identified = false
   private readonly log = new Logger('billing')
 
   constructor(
@@ -63,11 +68,11 @@ export class BillingService {
     await this.schema.ready()
     const control = await this.pool.query('SELECT paused FROM lb_billing_control WHERE id=1')
     if (bool(control.rows[0]?.paused)) throw new BillingDisabled()
-    this.identity ??= this.stripe.accounts.retrieve(null).then(account => {
-      if (account.id !== this.cfg.env.STRIPE_ACCOUNT_ID || (this.cfg.env.STRIPE_MODE === 'live' && !account.charges_enabled))
-        throw new DomainError('Stripe account is not ready or does not match configuration')
-    }).catch(error => { this.identity = undefined; throw error })
-    await this.identity
+    if (this.identified) return
+    const account = await this.stripe.accounts.retrieve(null)
+    if (account.id !== this.cfg.env.STRIPE_ACCOUNT_ID || (this.cfg.env.STRIPE_MODE === 'live' && !account.charges_enabled))
+      throw new DomainError('Stripe account is not ready or does not match configuration')
+    this.identified = true
   }
 
   private async assertBinding(row: Record<string, any>) {
