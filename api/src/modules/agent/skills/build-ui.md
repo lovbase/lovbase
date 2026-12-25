@@ -4,7 +4,7 @@ description: How the generated app is built — stack, hard rules, design rules 
 ---
 # Building the app's interface
 
-The app is a Vite + React 19 + TypeScript frontend on Tailwind CSS v4 and shadcn/ui (Base UI build). Components live in `src/components/ui/`: button, card, input, table, badge, dialog, select, tabs, textarea, label, separator, dropdown-menu, sheet, skeleton, checkbox, switch, tooltip, empty. Icons from `lucide-react`; the `cn()` helper is in `src/lib/utils.ts`. Routing is `react-router` (`<Routes>/<Route>`, `NavLink`, `useParams`).
+The app is a Vite + React 19 + TypeScript frontend on Tailwind CSS v4 and shadcn/ui (Base UI build). Components live in `src/components/ui/`: button, card, input, table, badge, dialog, select, tabs, textarea, label, separator, dropdown-menu, sheet, skeleton, checkbox, switch, tooltip, empty. Page layout pieces (`Page`, `PageHeader`, `Stats`, `Stat`) are in `src/components/page.tsx`. Icons from `lucide-react`; the `cn()` helper is in `src/lib/utils.ts`. Routing is `react-router` (`<Routes>/<Route>`, `NavLink`, `useParams`).
 
 Data only ever through `sql()` (SQLite, rows only) and `schema()` in `src/lib/lovbase.ts`; the `IR / Entity / Field` types are there too. Who is signed in: `useMember()` in `src/lib/member-gate.tsx`.
 
@@ -33,11 +33,17 @@ For an explicitly requested faithful port, preserve the source design, colours, 
 
 For repository ports, fetch once and pass referenceIds with fidelity:true to Boris without first reading/copying the repository in the outer Agent. Boris should reuse those IDs, inspect only needed license/dependency/entrypoint/service files, batch-copy directories and licenses in one call, and edit only runtime adaptations. Unchanged files can be copied without reading them. Avoid reading vendor bundles, assets or every game module; use targeted local searches before running imported code. Reuse prior review findings, and paginate only when a specific task needs more content. Platform component library conventions above still apply to newly written controls.
 
-- shadcn's semantic colours only: `bg-background / text-foreground / text-muted-foreground / border / bg-card / bg-primary`. No hex colours, no inline styles.
-- Page shape: a title row (`text-2xl font-semibold tracking-tight` plus one line of `text-muted-foreground`) followed by content cards. Spacing `p-6 md:p-8`, `space-y-6`, `gap-4`.
-- Lists use `Table`, status uses `Badge`, actions use `Button` (`size="sm"`, icons `size-4`), forms go in a `Dialog` or `Sheet`, numbers get `tabular-nums`.
-- Metric cards: `CardHeader` for the label (`text-sm font-medium text-muted-foreground`), `CardContent` for the number (`text-2xl font-semibold`).
-- Empty states use the `Empty` component or one centred `text-muted-foreground` line; loading uses `Skeleton`.
+- The look is set in `src/index.css`: ivory page, white cards, hairline borders, warm greys, one clay accent, serif titles. Use its tokens only (`bg-background`, `bg-card`, `bg-muted`, `border`, `text-foreground`, `text-muted-foreground`, `bg-primary`, `chart-1`…`chart-5`): no hex colours, Tailwind palette colours (`blue-500`, `gray-100`) or inline styles in components. When the user gives a brand colour or style, change the tokens in `src/index.css` once instead of overriding them page by page.
+- An app that already has its own pages keeps the look it has. Match it, do not mix the two, and restyle only when asked.
+- Page shape: `Page`, `PageHeader` (title, one factual line, actions on the right), `Stats` and `Stat` from `src/components/page.tsx`; when an older app has no such file, follow the pages it has. Do not repeat the page title as a card title.
+- Hierarchy comes from type, space and hairlines. Serif (`font-serif`) is for page titles, dialog titles and headline figures; everything else is sans, `text-sm`, two weights. No gradients, glows, emoji, decorative icons, coloured card backgrounds, cards inside cards, or shadows on anything that does not float.
+- One `Button` in the primary colour per view, for the main action; the others are `outline` or `ghost`. The accent is otherwise for the selected or urgent thing only.
+- Status is a `Badge` coloured by meaning, the same everywhere in the app: `success` done or won, `warning` waiting or due soon, `info` in progress, `destructive` overdue or lost, `secondary` neutral.
+- Lists: a `Table` directly inside `<Card className="gap-0 py-0">`. First column `font-medium` and may carry a second muted line; numbers right-aligned with `tabular-nums`; dates short, relative when they are near; never show an id. Leave out columns nobody scans for and open the full record in a `Sheet` from the row. Above a list that can grow: search, plus a filter on its main status.
+- Choose the form the work needs: a board for stages, a timeline for history, a list grouped by day for what is due, `Stats` only for figures someone acts on. Not every table deserves its own page.
+- Forms go in a `Dialog`, or a `Sheet` when long: labels above, related short fields side by side, required fields marked.
+- Navigation: a different fitting icon per page, a quiet `bg-sidebar-accent` for the current one. Below `sm` the sidebar becomes a `Sheet` behind a menu button, and nothing but a table or board scrolls sideways.
+- Every page has its states: `Skeleton` in the shape of the content while loading, `Empty` with one sentence and the action that fills it, and an error with a retry.
 - Write the interface copy in the language the user wrote in. Keep it restrained — do not pile on features nobody asked for.
 
 ## Code style
