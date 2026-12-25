@@ -26,21 +26,21 @@ export function AppSketch({ sketch, appName }: { sketch: Sketch; appName: string
   const page = sketch.pages[index]
   return (
     <div className="lb-sketch @container relative flex h-full bg-background text-foreground">
-      <aside className="hidden w-52 shrink-0 flex-col border-r bg-muted/40 @2xl:flex">
-        <div className="flex h-14 items-center gap-2 border-b px-4 text-sm font-semibold">
-          <span className="size-6 shrink-0 rounded-md bg-primary" />
+      <aside className="hidden w-52 shrink-0 flex-col border-r bg-(--sidebar) @2xl:flex">
+        <div className="flex items-center gap-2.5 px-4 pt-5 pb-4 text-sm font-semibold">
+          <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary font-serif font-medium text-primary-foreground">{[...appName.trim()][0]?.toUpperCase()}</span>
           <span className="truncate">{appName}</span>
         </div>
-        <nav className="space-y-0.5 p-2" aria-label={t('sketch.pages', 'Pages')}>
+        <nav className="space-y-0.5 px-2" aria-label={t('sketch.pages', 'Pages')}>
           {sketch.pages.map((p, i) => (
             <button key={i} type="button" onClick={() => setPicked(i)} aria-current={i === index ? 'page' : undefined}
-              className={cn('lb-rise flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left text-sm',
-                i === index ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60')}>
+              className={cn('lb-rise flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm',
+                i === index ? 'bg-(--sidebar-accent) font-medium' : 'text-muted-foreground hover:bg-(--sidebar-accent)/60')}>
               <span className="min-w-0 flex-1 truncate">{p.title}</span>
               <StatusMark status={p.status} />
             </button>
           ))}
-          {sketch.drawing && <Skeleton className="mx-3 my-2.5 h-4 w-24" />}
+          {sketch.drawing && <Skeleton className="mx-2.5 my-2 h-4 w-24" />}
         </nav>
       </aside>
 
@@ -48,12 +48,12 @@ export function AppSketch({ sketch, appName }: { sketch: Sketch; appName: string
         <div key={index} className="space-y-6 p-6 pb-20 @4xl:p-8 @4xl:pb-20">
           {page ? (
             <>
-              <div className="lb-rise flex items-start justify-between gap-4">
+              <div className="lb-rise flex items-end justify-between gap-4">
                 <div className="min-w-0 space-y-1">
-                  <h2 className="truncate text-2xl font-semibold tracking-tight">{page.title}</h2>
+                  <h2 className="truncate font-serif text-3xl font-medium tracking-tight">{page.title}</h2>
                   {page.description && <p className="text-sm text-muted-foreground">{page.description}</p>}
                 </div>
-                {page.action && <Button size="sm" tabIndex={-1} aria-hidden className="lb-rise pointer-events-none">{page.action}</Button>}
+                {page.action && <Button tabIndex={-1} aria-hidden className="lb-rise pointer-events-none">{page.action}</Button>}
               </div>
               {/* A block whose kind has arrived and whose words have not is the placeholder below, not an empty box. */}
               {page.blocks.filter((b) => b.labels.length > 0).map((block, i) => <div key={i} className="lb-rise"><Block block={block} /></div>)}
@@ -104,19 +104,19 @@ function Progress({ sketch }: { sketch: Sketch }) {
 const WIDTHS = ['w-3/4', 'w-1/2', 'w-2/3', 'w-2/5', 'w-3/5']
 const Bar = ({ n, className }: { n: number; className?: string }) => <Skeleton className={cn('h-3', WIDTHS[n % WIDTHS.length], className)} />
 
-const STAT_COLUMNS: Record<number, string> = { 1: '@2xl:grid-cols-1', 2: '@2xl:grid-cols-2', 3: '@2xl:grid-cols-3' }
-
 function Block({ block }: { block: SketchBlock }) {
   const { type, title, labels } = block
   if (type === 'stats') return (
-    <div className={cn('grid grid-cols-2 gap-4', STAT_COLUMNS[labels.length] ?? '@2xl:grid-cols-4')}>
-      {labels.map((label, i) => (
-        <Card key={i} className="lb-rise">
-          <CardHeader><CardTitle className="truncate text-sm font-medium text-muted-foreground">{label}</CardTitle></CardHeader>
-          <CardContent><Skeleton className="h-7 w-16" /></CardContent>
-        </Card>
-      ))}
-    </div>
+    <Card className="@container gap-0 py-0">
+      <div className="flex flex-wrap gap-px bg-border">
+        {labels.map((label, i) => (
+          <div key={i} className="lb-rise flex-1 basis-[calc(50%-1px)] space-y-2.5 bg-card px-5 py-4 @lg:basis-24">
+            <p className="truncate text-xs text-muted-foreground">{label}</p>
+            <Skeleton className="h-7 w-16" />
+          </div>
+        ))}
+      </div>
+    </Card>
   )
   if (type === 'board') return (
     <section className="space-y-3">
@@ -147,18 +147,18 @@ function Block({ block }: { block: SketchBlock }) {
     </Card>
   )
   return (
-    <Card>
-      {title && <CardHeader><CardTitle>{title}</CardTitle></CardHeader>}
-      <CardContent>
+    <section className="space-y-3">
+      {title && <h3 className="text-sm font-medium">{title}</h3>}
+      <Card className="gap-0 py-0">
         <Table>
-          <TableHeader><TableRow>{labels.map((label, i) => <TableHead key={i} className="lb-rise">{label}</TableHead>)}</TableRow></TableHeader>
+          <TableHeader><TableRow>{labels.map((label, i) => <TableHead key={i} className="lb-rise px-4 text-xs text-muted-foreground">{label}</TableHead>)}</TableRow></TableHeader>
           <TableBody>
             {labels.length > 0 && Array.from({ length: 5 }, (_, row) => (
-              <TableRow key={row}>{labels.map((_label, i) => <TableCell key={i} className="py-3"><Bar n={row + i * 2} /></TableCell>)}</TableRow>
+              <TableRow key={row}>{labels.map((_label, i) => <TableCell key={i} className="px-4 py-3.5"><Bar n={row + i * 2} /></TableCell>)}</TableRow>
             ))}
           </TableBody>
         </Table>
-      </CardContent>
-    </Card>
+      </Card>
+    </section>
   )
 }

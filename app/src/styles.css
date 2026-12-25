@@ -275,18 +275,20 @@ body.is-resizing, body.is-resizing * { cursor: col-resize !important; user-selec
    paper a generated app sits on. */
 .lb-sketch {
   color-scheme: light;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.955 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
+  --background: #faf9f5;
+  --foreground: #1f1e1b;
+  --card: #ffffff;
+  --card-foreground: #1f1e1b;
+  --primary: #b85636;
+  --primary-foreground: #ffffff;
+  --secondary: #f0eee6;
+  --secondary-foreground: #3a3933;
+  --muted: #f0eee6;
+  --muted-foreground: #6b6a62;
+  --border: #e6e3d9;
+  --input: #dcd9cd;
+  --sidebar: #f5f3ec;
+  --sidebar-accent: #e9e6db;
   --radius: 0.625rem;
 }
 /* In the base layer, so a component that sets its own border colour keeps it. */
